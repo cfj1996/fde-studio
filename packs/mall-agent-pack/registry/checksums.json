@@ -1,0 +1,16 @@
+{
+  "manifest.json": "8fbf3bbd8a8d51ec69ebcf67bdeb9ab9cec781ca4a10479307f7b326d5ce9c36",
+  "modules/admin/fde-permissions/guide.md": "52ea9835e6325f4a276016ad217d2b05d1972d00f96a93f0756c63ae70dc34c1",
+  "modules/admin/fde-permissions/module.json": "4504c18337973d9f48a64e12ac253a13f5ac96d39d14d273fd2036cdffcd1763",
+  "modules/orders/after-sale-detail/guide.md": "a562d6e89600744a9796009b6ff9c7561dd1e6f6aea447b49d29d49b9bd5c13a",
+  "modules/orders/after-sale-detail/module.json": "3aed36fcc7f192b4ce7c6b0da2b5e685af02dbdc2e0bcb8d82a8991cac19b353",
+  "modules/orders/detail/guide.md": "439c52c0c5995fde76db2150c7824191a65191b21a9107dbb136d7ac35833e9d",
+  "modules/orders/detail/module.json": "26e2da74a40eef8a5e53a22a477effd7f0a19fe7e4579b06a3e398d21707aced",
+  "modules/orders/refund/contract.json": "40895f0eb9eff32ab282fc522a879515dd77d81c912e738487554959a7c1f234",
+  "modules/orders/refund/guide.md": "428acd519f3cbdafabe70a848586de92a308c6e1e996d3d9569767dc5eca3d5b",
+  "modules/orders/refund/module.json": "7660ec75739bb867113ac3b05a3fcb3694f0d1d9658735cffc1c7600de21a452",
+  "modules/orders/refund/tests/refund.spec.json": "07c20c10124ceb8d45cc27e7ffa8482c09b65ef62516ffae261de0eefab676af",
+  "modules/orders/refund/ui-spec.json": "35f2f7243a2a5262b82445a5d6753e5ade295c88e5fb48aed1868fd92ca6f2c4",
+  "modules/orders/refund-options/guide.md": "602c87e92c600b81d453fe8589da86c6e44480d78780718d01e56d8bf73f2404",
+  "modules/orders/refund-options/module.json": "8950bc1fff204659804d3a2c8dca68acaaf3d8754091ed876614167923e7a27b"
+}

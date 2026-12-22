@@ -1,0 +1,67 @@
+{
+  "spec_version": "1.0.0",
+  "module_id": "mall.orders.refund",
+  "targets": {
+    "native_react": true,
+    "hosted_web": true,
+    "text_fallback": true
+  },
+  "views": {
+    "input_form": {
+      "component": "SeseForm",
+      "title": "发起商家主动退款",
+      "fields": [
+        {
+          "id": "refund_mode",
+          "label": "退款方式",
+          "type": "radio",
+          "required": true,
+          "options": [
+            { "label": "全款退回", "value": "full" },
+            { "label": "部分退款", "value": "partial" }
+          ]
+        },
+        {
+          "id": "refund_amount",
+          "label": "退款金额（元）",
+          "type": "number",
+          "required": true,
+          "min": 0.01,
+          "max_from": "upstream.refund_options.max_amount",
+          "visible_when": {
+            "field": "refund_mode",
+            "equals": "partial"
+          }
+        },
+        {
+          "id": "reason_code",
+          "label": "退款原因",
+          "type": "select",
+          "required": true,
+          "options_from": "upstream.refund_options.reasons"
+        },
+        {
+          "id": "include_freight",
+          "label": "是否退还运费",
+          "type": "checkbox",
+          "required": false
+        }
+      ]
+    },
+    "approval_card": {
+      "component": "ApprovalCard",
+      "title": "请确认主动退款变更",
+      "diff_fields": ["order_no", "suborder_id", "refund_mode", "refund_amount", "reason_code"],
+      "risk_notice": "资金将原路退回买家账户，确认后不可撤回。"
+    },
+    "result_card": {
+      "component": "InfoCard",
+      "title": "主动退款处理结果",
+      "truth_bindings": ["readback.refund_id", "readback.refund_status", "readback.refunded_amount"]
+    },
+    "text_fallback": {
+      "prompt_template": "请打开固定退款表单与审批页完成操作：{{approval_url}}",
+      "approval_link_template": "请核对退款信息后点击确认链接（10分钟内有效）：{{approval_url}}"
+    }
+  }
+}

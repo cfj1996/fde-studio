@@ -1,0 +1,15 @@
+{
+  "module_id": "mall.orders.after-sale-detail",
+  "system_id": "mall",
+  "domain": "orders",
+  "title": "售后单详情与退款去向",
+  "kind": "read",
+  "version": "1.0.0",
+  "status": "runtime_validated",
+  "keywords": ["售后详情", "退款进度", "退款去向", "售后单号"],
+  "required_permissions": ["mall:orders:read"],
+  "unauthorized_policy": "explain",
+  "pii_fields": ["buyer_phone"],
+  "upstream": [],
+  "downstream": ["finance.transactions"]
+}

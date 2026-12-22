@@ -1,0 +1,16 @@
+{
+  "module_id": "mall.admin.fde-permissions",
+  "system_id": "mall",
+  "domain": "admin",
+  "title": "FDE 组织树授权管理",
+  "kind": "mutation",
+  "version": "1.0.0",
+  "status": "runtime_validated",
+  "keywords": ["FDE权限", "团队授权", "撤权", "成员权限"],
+  "required_permissions": ["mall:admin:fde:manage"],
+  "unauthorized_policy": "hidden",
+  "pii_fields": ["email", "phone"],
+  "risk_notice": "变更团队成员模块授权将实时影响其全部会话与外部 Agent 客户端。",
+  "upstream": [],
+  "downstream": []
+}

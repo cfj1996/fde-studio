@@ -1,0 +1,15 @@
+{
+  "module_id": "mall.orders.refund-options",
+  "system_id": "mall",
+  "domain": "orders",
+  "title": "可退金额与原因字典查询",
+  "kind": "read",
+  "version": "1.0.0",
+  "status": "runtime_validated",
+  "keywords": ["可退金额", "退款上限", "退款原因", "能否退款"],
+  "required_permissions": ["mall:orders:refund:read"],
+  "unauthorized_policy": "explain",
+  "pii_fields": [],
+  "upstream": ["mall.orders.detail"],
+  "downstream": ["mall.orders.refund"]
+}

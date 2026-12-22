@@ -1,0 +1,171 @@
+{
+  "pack_name": "mall-agent-pack",
+  "system_id": "mall",
+  "version": "1.0.0",
+  "module_count": 5,
+  "modules": [
+    {
+      "module_id": "mall.admin.fde-permissions",
+      "system_id": "mall",
+      "domain": "admin",
+      "title": "FDE 组织树授权管理",
+      "kind": "mutation",
+      "version": "1.0.0",
+      "status": "runtime_validated",
+      "keywords": [
+        "FDE权限",
+        "团队授权",
+        "撤权",
+        "成员权限"
+      ],
+      "required_permissions": [
+        "mall:admin:fde:manage"
+      ],
+      "unauthorized_policy": "hidden",
+      "pii_fields": [
+        "email",
+        "phone"
+      ],
+      "risk_notice": "变更团队成员模块授权将实时影响其全部会话与外部 Agent 客户端。",
+      "upstream": [],
+      "downstream": [],
+      "path": "modules/admin/fde-permissions",
+      "has_guide": true,
+      "has_ui_spec": false,
+      "has_contract": false
+    },
+    {
+      "module_id": "mall.orders.after-sale-detail",
+      "system_id": "mall",
+      "domain": "orders",
+      "title": "售后单详情与退款去向",
+      "kind": "read",
+      "version": "1.0.0",
+      "status": "runtime_validated",
+      "keywords": [
+        "售后详情",
+        "退款进度",
+        "退款去向",
+        "售后单号"
+      ],
+      "required_permissions": [
+        "mall:orders:read"
+      ],
+      "unauthorized_policy": "explain",
+      "pii_fields": [
+        "buyer_phone"
+      ],
+      "upstream": [],
+      "downstream": [
+        "finance.transactions"
+      ],
+      "path": "modules/orders/after-sale-detail",
+      "has_guide": true,
+      "has_ui_spec": false,
+      "has_contract": false
+    },
+    {
+      "module_id": "mall.orders.detail",
+      "system_id": "mall",
+      "domain": "orders",
+      "title": "订单详情查询",
+      "kind": "read",
+      "version": "1.0.0",
+      "status": "runtime_validated",
+      "keywords": [
+        "订单详情",
+        "查订单",
+        "子订单号",
+        "订单金额"
+      ],
+      "required_permissions": [
+        "mall:orders:read"
+      ],
+      "unauthorized_policy": "explain",
+      "pii_fields": [
+        "buyer_phone",
+        "receiver_mobile",
+        "receiver_address"
+      ],
+      "upstream": [],
+      "downstream": [
+        "mall.orders.refund-options",
+        "mall.orders.refund"
+      ],
+      "path": "modules/orders/detail",
+      "has_guide": true,
+      "has_ui_spec": false,
+      "has_contract": false
+    },
+    {
+      "module_id": "mall.orders.refund",
+      "system_id": "mall",
+      "domain": "orders",
+      "title": "商家主动退款",
+      "kind": "mutation",
+      "version": "1.0.0",
+      "status": "runtime_validated",
+      "contract_digest": "sha256:refund-v1",
+      "keywords": [
+        "退款",
+        "退钱",
+        "部分退款",
+        "全额退款",
+        "主动退款",
+        "订单退款"
+      ],
+      "required_permissions": [
+        "mall:orders:refund:create"
+      ],
+      "unauthorized_policy": "explain",
+      "pii_fields": [
+        "buyer_phone",
+        "bank_account",
+        "receiver_address"
+      ],
+      "risk_notice": "主动退款将直接触发资金退回，确认后不可撤销；请仔细核对订单号、退款方式与实退金额。",
+      "upstream": [
+        "mall.orders.detail",
+        "mall.orders.refund-options"
+      ],
+      "downstream": [
+        "mall.orders.after-sale-detail",
+        "finance.transactions"
+      ],
+      "path": "modules/orders/refund",
+      "has_guide": true,
+      "has_ui_spec": true,
+      "has_contract": true
+    },
+    {
+      "module_id": "mall.orders.refund-options",
+      "system_id": "mall",
+      "domain": "orders",
+      "title": "可退金额与原因字典查询",
+      "kind": "read",
+      "version": "1.0.0",
+      "status": "runtime_validated",
+      "keywords": [
+        "可退金额",
+        "退款上限",
+        "退款原因",
+        "能否退款"
+      ],
+      "required_permissions": [
+        "mall:orders:refund:read"
+      ],
+      "unauthorized_policy": "explain",
+      "pii_fields": [],
+      "upstream": [
+        "mall.orders.detail"
+      ],
+      "downstream": [
+        "mall.orders.refund"
+      ],
+      "path": "modules/orders/refund-options",
+      "has_guide": true,
+      "has_ui_spec": false,
+      "has_contract": false
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "pack_name": "mall-agent-pack",
+  "system_id": "mall",
+  "display_name": "聚宝赞商城运营包",
+  "version": "1.0.0",
+  "core_version": "^1.0.0",
+  "ui_spec_version": "1.0.0",
+  "auth_center_url": "https://auth.company.internal",
+  "approval_center_url": "https://ops.company.internal/ui/approve",
+  "api_base_url": "https://mall-api.company.internal",
+  "exposed_tools": [
+    "whoami",
+    "list_modules",
+    "discover_module",
+    "execute_read",
+    "stage_mutation",
+    "get_change_status"
+  ]
+}
