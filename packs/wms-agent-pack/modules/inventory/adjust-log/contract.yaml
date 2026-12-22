@@ -1,0 +1,45 @@
+openapi: "3.1.0"
+info:
+  title: Warehouse Inventory Adjustment Log Query
+  version: "1.0.0"
+x-fde:
+  module_id: wms.inventory.adjust-log
+  action: read
+paths:
+  /micro/wms-inventory/adjust/log:
+    get:
+      operationId: getInventoryAdjustLog
+      parameters:
+        - name: adjust_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: warehouse_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Inventory adjustment log record
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - adjust_id
+                  - sku_code
+                  - final_qty
+                  - adjust_status
+                properties:
+                  adjust_id:
+                    type: string
+                  sku_code:
+                    type: string
+                  final_qty:
+                    type: integer
+                  adjust_status:
+                    type: string
+                  operator_phone:
+                    type: string

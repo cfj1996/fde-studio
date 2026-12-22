@@ -1,0 +1,63 @@
+openapi: "3.1.0"
+info:
+  title: Warehouse Stock Detail Query
+  version: "1.0.0"
+x-fde:
+  module_id: wms.inventory.stock-detail
+  action: read
+paths:
+  /micro/wms-inventory/stock/detail:
+    get:
+      operationId: getWarehouseStockDetail
+      parameters:
+        - name: sku_code
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: warehouse_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Warehouse stock detail and adjustment constraints
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - sku_code
+                  - warehouse_id
+                  - available_qty
+                  - locked_qty
+                  - max_adjust_delta
+                  - adjust_reasons
+                properties:
+                  sku_code:
+                    type: string
+                  warehouse_id:
+                    type: string
+                  available_qty:
+                    type:
+                      - integer
+                      - "null"
+                  locked_qty:
+                    type: integer
+                  max_adjust_delta:
+                    type:
+                      - integer
+                      - "null"
+                  adjust_reasons:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - code
+                        - label
+                      properties:
+                        code:
+                          type: string
+                        label:
+                          type: string

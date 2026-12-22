@@ -1,0 +1,16 @@
+{
+  "manifest.json": "4cfd8ff881360bbcd84dba7bcd593907132649af930a543762ca7a5166cb7928",
+  "modules/inventory/adjust/contract.yaml": "ca9be0757a4fb1f4d43ce3eaaff5b86a03d4b6fc83a250f0d1ef64f879f63684",
+  "modules/inventory/adjust/evals/adjust.eval.json": "89d367cbbaefde899d53295cc0dec663c44c9e1e7c4e3aafbe85549722b71ccc",
+  "modules/inventory/adjust/guide.md": "b910423422082b725751591c8746ddbdf6e2f73ba695ce914cb3e79923b5a619",
+  "modules/inventory/adjust/module.json": "fe10171abb349c84475c67a7a1877b695dcf679eff10689bd1f59a1e2c9d4145",
+  "modules/inventory/adjust/ui-spec.json": "65fb1dc9248c1100da4441b7192a91f13b47afd943270b6c37fd27f7c1eb7a98",
+  "modules/inventory/adjust-log/contract.yaml": "1ba2faa6cc28ecff28bf69e84f265b1893fa6dc71a124a6d30177e30c090fc58",
+  "modules/inventory/adjust-log/evals/adjust-log.eval.json": "fba6cb1e9cdd5f5921f10ef28f6b09d427523657b3a70cbff3cb0be83bc8df84",
+  "modules/inventory/adjust-log/guide.md": "6c85d934abe50388ac8928238013776202f0d48e9f13690f117fc297d545d573",
+  "modules/inventory/adjust-log/module.json": "740b6f5a7c61c5dcc3df0ee0a6b7beb5568893930d36a935b2de323163697c21",
+  "modules/inventory/stock-detail/contract.yaml": "fc8f8bc6507a263fef53d2f981b2b23fa880fe95d0303aa00643049ba63e2f2a",
+  "modules/inventory/stock-detail/evals/stock-detail.eval.json": "3346279893f0e2b695fc4c404f7773be46a86b1b7950646e8f90ae0988ea117d",
+  "modules/inventory/stock-detail/guide.md": "f29d9324d8bbdf96a9dd9a4e1c58f98bcf7fe8c8ae6ca3c16b9c8cd61cdcfbaf",
+  "modules/inventory/stock-detail/module.json": "c611d0885f6e9b51b47917820adfaa2bae4ab822187dceef265a9e40598b5e17"
+}

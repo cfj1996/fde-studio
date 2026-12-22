@@ -1,0 +1,21 @@
+{
+  "module_id": "wms.inventory.adjust-log",
+  "title": "库存调账流水与回读查询",
+  "kind": "read",
+  "version": "1.0.0",
+  "status": "published",
+  "owner": {
+    "fde": "fde_wang",
+    "business": "wms_chen"
+  },
+  "actions": ["read"],
+  "keywords": ["调账流水", "调账记录", "库存变更记录", "调账回读"],
+  "unauthorized_policy": "explain",
+  "data_scope_dimension": "site",
+  "pii_fields": ["operator_phone"],
+  "idempotent": true,
+  "risk_level": "low",
+  "upstream": [],
+  "downstream": [],
+  "evidence_refs": ["yapi:wms-adjust-log-v1"]
+}

@@ -1,0 +1,11 @@
+{
+  "pack_name": "wms-agent-pack",
+  "system_id": "wms",
+  "display_name": "智能仓配运营包",
+  "version": "1.0.0",
+  "protocol_version": "1.0.0",
+  "ui_spec_version": "1.0.0",
+  "auth_center_url": "https://auth.company.internal",
+  "approval_center_url": "https://ops.company.internal/ui/approve",
+  "api_base_url": "https://wms-api.company.internal"
+}

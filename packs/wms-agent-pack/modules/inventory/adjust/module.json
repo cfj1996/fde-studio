@@ -1,0 +1,22 @@
+{
+  "module_id": "wms.inventory.adjust",
+  "title": "仓库库存调账",
+  "kind": "mutation",
+  "version": "1.0.0",
+  "status": "published",
+  "owner": {
+    "fde": "fde_wang",
+    "business": "wms_chen"
+  },
+  "actions": ["stage"],
+  "keywords": ["库存调账", "盘盈盘亏", "调整库存", "库存增减"],
+  "unauthorized_policy": "explain",
+  "data_scope_dimension": "site",
+  "pii_fields": [],
+  "idempotent": true,
+  "risk_level": "high",
+  "risk_notice": "库存调账将直接变更仓库账面与可用库存，请仔细核对 SKU、仓库编号、调账方向与调账数量。",
+  "upstream": ["wms.inventory.stock-detail"],
+  "downstream": ["wms.inventory.adjust-log"],
+  "evidence_refs": ["yapi:wms-inventory-adjust-v1", "kb:wms-adjust-rules"]
+}

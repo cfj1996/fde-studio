@@ -1,0 +1,72 @@
+openapi: "3.1.0"
+info:
+  title: Warehouse Inventory Adjustment
+  version: "1.0.0"
+x-fde:
+  module_id: wms.inventory.adjust
+  action: stage
+  readback_module: wms.inventory.adjust-log
+  readback:
+    method: GET
+    path: /micro/wms-inventory/adjust/log
+    response_schema:
+      type: object
+      required:
+        - adjust_id
+        - sku_code
+        - final_qty
+        - adjust_status
+      properties:
+        adjust_id:
+          type: string
+        sku_code:
+          type: string
+        final_qty:
+          type: integer
+        adjust_status:
+          type: string
+paths:
+  /micro/wms-inventory/stock/adjust:
+    post:
+      operationId: adjustWarehouseInventory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - sku_code
+                - warehouse_id
+                - adjust_type
+                - adjust_qty
+                - reason_code
+              properties:
+                sku_code:
+                  type: string
+                warehouse_id:
+                  type: string
+                adjust_type:
+                  type: string
+                  enum:
+                    - increase
+                    - decrease
+                adjust_qty:
+                  type: integer
+                  minimum: 1
+                reason_code:
+                  type: string
+                remark:
+                  type: string
+      responses:
+        "200":
+          description: Inventory adjustment submitted
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - adjust_id
+                properties:
+                  adjust_id:
+                    type: string

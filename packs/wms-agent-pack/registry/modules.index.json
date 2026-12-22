@@ -1,0 +1,126 @@
+{
+  "pack_name": "wms-agent-pack",
+  "system_id": "wms",
+  "version": "1.0.0",
+  "module_count": 3,
+  "modules": [
+    {
+      "module_id": "wms.inventory.adjust",
+      "title": "仓库库存调账",
+      "kind": "mutation",
+      "version": "1.0.0",
+      "status": "published",
+      "owner": {
+        "fde": "fde_wang",
+        "business": "wms_chen"
+      },
+      "actions": [
+        "stage"
+      ],
+      "keywords": [
+        "库存调账",
+        "盘盈盘亏",
+        "调整库存",
+        "库存增减"
+      ],
+      "unauthorized_policy": "explain",
+      "data_scope_dimension": "site",
+      "pii_fields": [],
+      "idempotent": true,
+      "risk_level": "high",
+      "risk_notice": "库存调账将直接变更仓库账面与可用库存，请仔细核对 SKU、仓库编号、调账方向与调账数量。",
+      "upstream": [
+        "wms.inventory.stock-detail"
+      ],
+      "downstream": [
+        "wms.inventory.adjust-log"
+      ],
+      "evidence_refs": [
+        "yapi:wms-inventory-adjust-v1",
+        "kb:wms-adjust-rules"
+      ],
+      "path": "modules/inventory/adjust",
+      "contract_digest": "sha256:e5e8af046b078a06",
+      "has_guide": true,
+      "has_ui_spec": true,
+      "has_contract": true,
+      "eval_file_count": 1
+    },
+    {
+      "module_id": "wms.inventory.adjust-log",
+      "title": "库存调账流水与回读查询",
+      "kind": "read",
+      "version": "1.0.0",
+      "status": "published",
+      "owner": {
+        "fde": "fde_wang",
+        "business": "wms_chen"
+      },
+      "actions": [
+        "read"
+      ],
+      "keywords": [
+        "调账流水",
+        "调账记录",
+        "库存变更记录",
+        "调账回读"
+      ],
+      "unauthorized_policy": "explain",
+      "data_scope_dimension": "site",
+      "pii_fields": [
+        "operator_phone"
+      ],
+      "idempotent": true,
+      "risk_level": "low",
+      "upstream": [],
+      "downstream": [],
+      "evidence_refs": [
+        "yapi:wms-adjust-log-v1"
+      ],
+      "path": "modules/inventory/adjust-log",
+      "contract_digest": "sha256:3aa243e67f711625",
+      "has_guide": true,
+      "has_ui_spec": false,
+      "has_contract": true,
+      "eval_file_count": 1
+    },
+    {
+      "module_id": "wms.inventory.stock-detail",
+      "title": "仓库库存详情与调账上限查询",
+      "kind": "read",
+      "version": "1.0.0",
+      "status": "published",
+      "owner": {
+        "fde": "fde_wang",
+        "business": "wms_chen"
+      },
+      "actions": [
+        "read"
+      ],
+      "keywords": [
+        "库存详情",
+        "查库存",
+        "可用库存",
+        "调账上限"
+      ],
+      "unauthorized_policy": "explain",
+      "data_scope_dimension": "site",
+      "pii_fields": [],
+      "idempotent": true,
+      "risk_level": "low",
+      "upstream": [],
+      "downstream": [
+        "wms.inventory.adjust"
+      ],
+      "evidence_refs": [
+        "yapi:wms-stock-detail-v1"
+      ],
+      "path": "modules/inventory/stock-detail",
+      "contract_digest": "sha256:bdb288a8b94567a5",
+      "has_guide": true,
+      "has_ui_spec": false,
+      "has_contract": true,
+      "eval_file_count": 1
+    }
+  ]
+}

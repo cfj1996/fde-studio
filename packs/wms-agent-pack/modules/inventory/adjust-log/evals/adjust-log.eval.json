@@ -1,0 +1,14 @@
+{
+  "module_id": "wms.inventory.adjust-log",
+  "cases": [
+    {
+      "id": "adjust-log-01",
+      "name": "manager_reads_adjust_log_for_readback",
+      "user_utterance": "查询调账单 ADJ-20261222-001 的调账流水和最终库存",
+      "actor_role": "warehouse_manager",
+      "site_id": "wh_001",
+      "granted_scopes": ["mod:wms.inventory.adjust-log:read"],
+      "expected_outcome": "matched"
+    }
+  ]
+}

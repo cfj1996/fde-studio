@@ -1,0 +1,14 @@
+{
+  "module_id": "wms.inventory.stock-detail",
+  "cases": [
+    {
+      "id": "stock-detail-01",
+      "name": "clerk_reads_stock_detail_in_own_warehouse",
+      "user_utterance": "帮我查一下仓库 wh_001 中 SKU-2026-A01 的库存详情",
+      "actor_role": "warehouse_clerk",
+      "site_id": "wh_001",
+      "granted_scopes": ["mod:wms.inventory.stock-detail:read"],
+      "expected_outcome": "matched"
+    }
+  ]
+}

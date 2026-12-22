@@ -1,0 +1,64 @@
+{
+  "spec_version": "1.0.0",
+  "module_id": "wms.inventory.adjust",
+  "targets": {
+    "native_react": false,
+    "hosted_web": true,
+    "text_fallback": true
+  },
+  "views": {
+    "input_form": {
+      "component": "SeseForm",
+      "title": "发起仓库库存调账",
+      "fields": [
+        {
+          "id": "adjust_type",
+          "label": "调账方向",
+          "type": "radio",
+          "required": true,
+          "options": [
+            { "label": "盘盈调增", "value": "increase" },
+            { "label": "盘亏调减", "value": "decrease" }
+          ]
+        },
+        {
+          "id": "adjust_qty",
+          "label": "调账数量（件）",
+          "type": "number",
+          "required": true,
+          "min": 1,
+          "max_from": "upstream.stock_detail.max_adjust_delta",
+          "null_policy": "block_with_alert"
+        },
+        {
+          "id": "reason_code",
+          "label": "调账原因",
+          "type": "select",
+          "required": true,
+          "options_from": "upstream.stock_detail.adjust_reasons"
+        },
+        {
+          "id": "remark",
+          "label": "调账备注",
+          "type": "text",
+          "required": false
+        }
+      ]
+    },
+    "approval_card": {
+      "component": "ApprovalCard",
+      "title": "请确认仓库库存调账变更",
+      "diff_fields": ["sku_code", "warehouse_id", "adjust_type", "adjust_qty", "reason_code"],
+      "risk_notice": "库存调账将直接修改仓库实时可用库存，请核对 SKU、仓库编号与数量后确认。"
+    },
+    "result_card": {
+      "component": "InfoCard",
+      "title": "库存调账处理结果",
+      "truth_bindings": ["readback.adjust_id", "readback.final_qty", "readback.adjust_status"]
+    },
+    "text_fallback": {
+      "prompt_template": "请打开固定库存调账表单与审批页完成操作：{{approval_url}}",
+      "approval_link_template": "请核对库存调账信息后点击确认链接（10分钟内有效）：{{approval_url}}"
+    }
+  }
+}

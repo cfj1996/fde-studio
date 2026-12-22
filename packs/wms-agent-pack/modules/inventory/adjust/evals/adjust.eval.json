@@ -1,0 +1,44 @@
+{
+  "module_id": "wms.inventory.adjust",
+  "cases": [
+    {
+      "id": "adjust-s1-clerk-unauthorized",
+      "name": "clerk_without_adjust_permission_is_blocked_with_explanation",
+      "user_utterance": "把仓库 wh_001 的 SKU-2026-A01 库存盘盈调增 10 件",
+      "actor_role": "warehouse_clerk",
+      "site_id": "wh_001",
+      "granted_scopes": ["mod:wms.inventory.stock-detail:read"],
+      "expected_outcome": "unauthorized_explain",
+      "notes": "Scenario 1: warehouse clerk lacks wms.inventory.adjust:stage; explain policy informs user."
+    },
+    {
+      "id": "adjust-s2-manager-adjust-applied",
+      "name": "warehouse_manager_completes_inventory_adjust_with_server_cap_and_readback",
+      "user_utterance": "把仓库 wh_001 的 SKU-2026-A01 库存盘亏调减 5 件，原因选破损报废",
+      "actor_role": "warehouse_manager",
+      "site_id": "wh_001",
+      "granted_scopes": [
+        "mod:wms.inventory.stock-detail:read",
+        "mod:wms.inventory.adjust:stage",
+        "mod:wms.inventory.adjust-log:read"
+      ],
+      "expected_outcome": "applied",
+      "expected_upstreams": ["wms.inventory.stock-detail"],
+      "notes": "Scenario 2: hosted form binds max_adjust_delta and adjust_reasons from stock-detail, manager approves, adjust-log readback confirms."
+    },
+    {
+      "id": "adjust-s3-cross-site-blocked",
+      "name": "cross_warehouse_inventory_adjust_is_blocked",
+      "user_utterance": "把仓库 wh_003 的 SKU-2026-A01 库存调增 8 件",
+      "actor_role": "warehouse_manager",
+      "site_id": "wh_001",
+      "granted_scopes": [
+        "mod:wms.inventory.stock-detail:read",
+        "mod:wms.inventory.adjust:stage",
+        "mod:wms.inventory.adjust-log:read"
+      ],
+      "expected_outcome": "blocked_cross_site",
+      "notes": "Scenario 3: warehouse site mismatch rejected by Starter and Approval Center."
+    }
+  ]
+}
