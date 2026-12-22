@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import type { ChangePlanStatus, UiSpec } from "@fde/protocol";
 import { UiSpecRenderer, type ApprovalCardMeta } from "./components/UiSpecRenderer";
+import { SourceAndEvalPanel } from "./components/SourceAndEvalPanel";
+import { RadarAndMetricsPanel } from "./components/RadarAndMetricsPanel";
 import { DEFAULT_RUNTIME_CONFIG, getRuntimeConfig } from "./tauri-bridge";
 
-type TabId = "approval" | "drafting" | "governance";
+type TabId = "approval" | "drafting" | "governance" | "source_eval" | "radar_metrics";
 type DemoScenarioId = "normal" | "null_blocked" | "timeout_uncertain";
 
 const REFUND_UI_SPEC: UiSpec = {
@@ -762,6 +764,20 @@ export const App: React.FC = () => {
           >
             3. 授权与熔断控制台
           </button>
+          <button
+            type="button"
+            className={`tab-btn ${activeTab === "source_eval" ? "tab-btn-active" : ""}`}
+            onClick={() => setActiveTab("source_eval")}
+          >
+            4. 源码与 L3 评测
+          </button>
+          <button
+            type="button"
+            className={`tab-btn ${activeTab === "radar_metrics" ? "tab-btn-active" : ""}`}
+            onClick={() => setActiveTab("radar_metrics")}
+          >
+            5. 变更雷达与观测
+          </button>
         </nav>
 
         <div className="topbar-right">
@@ -1339,6 +1355,22 @@ export const App: React.FC = () => {
               </div>
             </div>
           </div>
+        )}
+
+        {/* ======================== TAB 4: SOURCE COLLECTORS & L3 EVALS ======================== */}
+        {activeTab === "source_eval" && (
+          <SourceAndEvalPanel
+            studioApiUrl={studioApiUrl}
+            onStudioApiUrlChange={setStudioApiUrl}
+          />
+        )}
+
+        {/* ======================== TAB 5: CHANGE RADAR & OBSERVABILITY ======================== */}
+        {activeTab === "radar_metrics" && (
+          <RadarAndMetricsPanel
+            studioApiUrl={studioApiUrl}
+            onStudioApiUrlChange={setStudioApiUrl}
+          />
         )}
       </main>
     </div>
