@@ -1,17 +1,22 @@
 {
   "module_id": "mall.orders.refund",
-  "system_id": "mall",
-  "domain": "orders",
   "title": "商家主动退款",
   "kind": "mutation",
   "version": "1.0.0",
-  "status": "runtime_validated",
-  "contract_digest": "sha256:refund-v1",
+  "status": "reviewed",
+  "owner": {
+    "fde": "fde_zhang",
+    "business": "mall_li"
+  },
+  "actions": ["stage"],
   "keywords": ["退款", "退钱", "部分退款", "全额退款", "主动退款", "订单退款"],
-  "required_permissions": ["mall:orders:refund:create"],
   "unauthorized_policy": "explain",
+  "data_scope_dimension": "site",
   "pii_fields": ["buyer_phone", "bank_account", "receiver_address"],
+  "idempotent": false,
+  "risk_level": "funds",
   "risk_notice": "主动退款将直接触发资金退回，确认后不可撤销；请仔细核对订单号、退款方式与实退金额。",
   "upstream": ["mall.orders.detail", "mall.orders.refund-options"],
-  "downstream": ["mall.orders.after-sale-detail", "finance.transactions"]
+  "downstream": ["mall.orders.after-sale-detail", "finance.transactions.list"],
+  "evidence_refs": ["yapi:mall-merchant-refund-v1", "kb:mall-refund-rules"]
 }

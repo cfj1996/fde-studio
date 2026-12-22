@@ -1,0 +1,14 @@
+{
+  "module_id": "mall.orders.after-sale-detail",
+  "cases": [
+    {
+      "id": "after-sale-01",
+      "name": "query_refund_progress_by_refund_id",
+      "user_utterance": "查一下售后单 RF-999 的退款进度",
+      "actor_role": "clerk",
+      "site_id": "site_001",
+      "granted_scopes": ["mod:mall.orders.after-sale-detail:read"],
+      "expected_outcome": "matched"
+    }
+  ]
+}

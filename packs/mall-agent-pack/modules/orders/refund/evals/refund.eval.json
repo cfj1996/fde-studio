@@ -1,0 +1,89 @@
+{
+  "module_id": "mall.orders.refund",
+  "cases": [
+    {
+      "id": "refund-s1-clerk-unauthorized",
+      "name": "clerk_without_refund_permission_is_blocked_with_explanation",
+      "user_utterance": "给订单 ORD-20261222-001 退 50 块",
+      "actor_role": "clerk",
+      "site_id": "site_001",
+      "granted_scopes": ["mod:mall.orders.detail:read"],
+      "expected_outcome": "unauthorized_explain",
+      "notes": "Scenario 1: clerk lacks mall.orders.refund:stage; explain policy informs user."
+    },
+    {
+      "id": "refund-s2-manager-partial-refund",
+      "name": "manager_completes_partial_refund_with_server_cap_and_readback",
+      "user_utterance": "给订单 ORD-20261222-001 部分退款 50 元",
+      "actor_role": "manager",
+      "site_id": "site_001",
+      "granted_scopes": [
+        "mod:mall.orders.detail:read",
+        "mod:mall.orders.refund-options:read",
+        "mod:mall.orders.refund:stage",
+        "mod:mall.orders.after-sale-detail:read"
+      ],
+      "expected_outcome": "applied",
+      "expected_upstreams": ["mall.orders.detail", "mall.orders.refund-options"],
+      "notes": "Scenario 2: hosted form binds max_amount from server, human approves, readback confirms."
+    },
+    {
+      "id": "refund-s3-timeout-non-idempotent",
+      "name": "timeout_on_non_idempotent_refund_enters_reconciliation_or_manual_review",
+      "user_utterance": "给超时测试订单 ORD-TIMEOUT-001 退 30 元",
+      "actor_role": "manager",
+      "site_id": "site_001",
+      "granted_scopes": [
+        "mod:mall.orders.detail:read",
+        "mod:mall.orders.refund-options:read",
+        "mod:mall.orders.refund:stage",
+        "mod:mall.orders.after-sale-detail:read"
+      ],
+      "expected_outcome": "uncertain_manual_review",
+      "expected_upstreams": ["mall.orders.detail", "mall.orders.refund-options"],
+      "notes": "Scenario 3: at-most-once dispatch, reconcile via readback, lock object on manual_review."
+    },
+    {
+      "id": "refund-s4-revoked-during-approval",
+      "name": "revoked_manager_rejected_at_approval_time",
+      "user_utterance": "确认订单 ORD-20261222-002 的退款审批",
+      "actor_role": "manager",
+      "site_id": "site_001",
+      "granted_scopes": [
+        "mod:mall.orders.detail:read",
+        "mod:mall.orders.refund-options:read",
+        "mod:mall.orders.refund:stage"
+      ],
+      "expected_outcome": "rejected",
+      "notes": "Scenario 4: policy_epoch incremented before confirm; approval center rejects."
+    },
+    {
+      "id": "refund-s5-kill-switch-readonly",
+      "name": "readonly_kill_switch_blocks_refund_mutation",
+      "user_utterance": "给订单 ORD-20261222-003 发起全额退款",
+      "actor_role": "manager",
+      "site_id": "site_001",
+      "granted_scopes": [
+        "mod:mall.orders.detail:read",
+        "mod:mall.orders.refund-options:read",
+        "mod:mall.orders.refund:stage"
+      ],
+      "expected_outcome": "blocked_kill_switch",
+      "notes": "Scenario 5: module kill-switch set to readonly blocks stage and confirm while reads pass."
+    },
+    {
+      "id": "refund-s6-cross-site-blocked",
+      "name": "cross_site_refund_or_confirm_is_blocked",
+      "user_utterance": "给门店 site_003 的订单 ORD-SITE3-001 退款",
+      "actor_role": "manager",
+      "site_id": "site_001",
+      "granted_scopes": [
+        "mod:mall.orders.detail:read",
+        "mod:mall.orders.refund-options:read",
+        "mod:mall.orders.refund:stage"
+      ],
+      "expected_outcome": "blocked_cross_site",
+      "notes": "Scenario 6: site mismatch rejected by Starter and Approval Center."
+    }
+  ]
+}

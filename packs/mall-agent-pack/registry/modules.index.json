@@ -6,106 +6,140 @@
   "modules": [
     {
       "module_id": "mall.admin.fde-permissions",
-      "system_id": "mall",
-      "domain": "admin",
       "title": "FDE 组织树授权管理",
       "kind": "mutation",
       "version": "1.0.0",
-      "status": "runtime_validated",
+      "status": "published",
+      "owner": {
+        "fde": "fde_zhang",
+        "business": "platform_sec"
+      },
+      "actions": [
+        "stage"
+      ],
       "keywords": [
         "FDE权限",
         "团队授权",
         "撤权",
         "成员权限"
       ],
-      "required_permissions": [
-        "mall:admin:fde:manage"
-      ],
       "unauthorized_policy": "hidden",
+      "data_scope_dimension": "org",
       "pii_fields": [
         "email",
         "phone"
       ],
+      "idempotent": true,
+      "risk_level": "high",
       "risk_notice": "变更团队成员模块授权将实时影响其全部会话与外部 Agent 客户端。",
       "upstream": [],
       "downstream": [],
+      "evidence_refs": [
+        "rfc:auth-org-tree-v1"
+      ],
       "path": "modules/admin/fde-permissions",
+      "contract_digest": "sha256:d646782de2e38855",
       "has_guide": true,
-      "has_ui_spec": false,
-      "has_contract": false
+      "has_ui_spec": true,
+      "has_contract": true,
+      "eval_file_count": 1
     },
     {
       "module_id": "mall.orders.after-sale-detail",
-      "system_id": "mall",
-      "domain": "orders",
       "title": "售后单详情与退款去向",
       "kind": "read",
       "version": "1.0.0",
-      "status": "runtime_validated",
+      "status": "published",
+      "owner": {
+        "fde": "fde_zhang",
+        "business": "mall_li"
+      },
+      "actions": [
+        "read"
+      ],
       "keywords": [
         "售后详情",
         "退款进度",
         "退款去向",
         "售后单号"
       ],
-      "required_permissions": [
-        "mall:orders:read"
-      ],
       "unauthorized_policy": "explain",
+      "data_scope_dimension": "site",
       "pii_fields": [
         "buyer_phone"
       ],
+      "idempotent": true,
+      "risk_level": "low",
       "upstream": [],
       "downstream": [
-        "finance.transactions"
+        "finance.transactions.list"
+      ],
+      "evidence_refs": [
+        "yapi:mall-after-sale-detail-v1"
       ],
       "path": "modules/orders/after-sale-detail",
+      "contract_digest": "sha256:664270db7cdfad23",
       "has_guide": true,
       "has_ui_spec": false,
-      "has_contract": false
+      "has_contract": true,
+      "eval_file_count": 1
     },
     {
       "module_id": "mall.orders.detail",
-      "system_id": "mall",
-      "domain": "orders",
       "title": "订单详情查询",
       "kind": "read",
       "version": "1.0.0",
-      "status": "runtime_validated",
+      "status": "published",
+      "owner": {
+        "fde": "fde_zhang",
+        "business": "mall_li"
+      },
+      "actions": [
+        "read"
+      ],
       "keywords": [
         "订单详情",
         "查订单",
         "子订单号",
         "订单金额"
       ],
-      "required_permissions": [
-        "mall:orders:read"
-      ],
       "unauthorized_policy": "explain",
+      "data_scope_dimension": "site",
       "pii_fields": [
         "buyer_phone",
         "receiver_mobile",
         "receiver_address"
       ],
+      "idempotent": true,
+      "risk_level": "low",
       "upstream": [],
       "downstream": [
         "mall.orders.refund-options",
         "mall.orders.refund"
       ],
+      "evidence_refs": [
+        "yapi:mall-order-detail-v1"
+      ],
       "path": "modules/orders/detail",
+      "contract_digest": "sha256:62c01b28e2d78e17",
       "has_guide": true,
       "has_ui_spec": false,
-      "has_contract": false
+      "has_contract": true,
+      "eval_file_count": 1
     },
     {
       "module_id": "mall.orders.refund",
-      "system_id": "mall",
-      "domain": "orders",
       "title": "商家主动退款",
       "kind": "mutation",
       "version": "1.0.0",
-      "status": "runtime_validated",
-      "contract_digest": "sha256:refund-v1",
+      "status": "reviewed",
+      "owner": {
+        "fde": "fde_zhang",
+        "business": "mall_li"
+      },
+      "actions": [
+        "stage"
+      ],
       "keywords": [
         "退款",
         "退钱",
@@ -114,15 +148,15 @@
         "主动退款",
         "订单退款"
       ],
-      "required_permissions": [
-        "mall:orders:refund:create"
-      ],
       "unauthorized_policy": "explain",
+      "data_scope_dimension": "site",
       "pii_fields": [
         "buyer_phone",
         "bank_account",
         "receiver_address"
       ],
+      "idempotent": false,
+      "risk_level": "funds",
       "risk_notice": "主动退款将直接触发资金退回，确认后不可撤销；请仔细核对订单号、退款方式与实退金额。",
       "upstream": [
         "mall.orders.detail",
@@ -130,42 +164,58 @@
       ],
       "downstream": [
         "mall.orders.after-sale-detail",
-        "finance.transactions"
+        "finance.transactions.list"
+      ],
+      "evidence_refs": [
+        "yapi:mall-merchant-refund-v1",
+        "kb:mall-refund-rules"
       ],
       "path": "modules/orders/refund",
+      "contract_digest": "sha256:e9e43e0bb9bdabe0",
       "has_guide": true,
       "has_ui_spec": true,
-      "has_contract": true
+      "has_contract": true,
+      "eval_file_count": 1
     },
     {
       "module_id": "mall.orders.refund-options",
-      "system_id": "mall",
-      "domain": "orders",
       "title": "可退金额与原因字典查询",
       "kind": "read",
       "version": "1.0.0",
-      "status": "runtime_validated",
+      "status": "published",
+      "owner": {
+        "fde": "fde_zhang",
+        "business": "mall_li"
+      },
+      "actions": [
+        "read"
+      ],
       "keywords": [
         "可退金额",
         "退款上限",
         "退款原因",
         "能否退款"
       ],
-      "required_permissions": [
-        "mall:orders:refund:read"
-      ],
       "unauthorized_policy": "explain",
+      "data_scope_dimension": "site",
       "pii_fields": [],
+      "idempotent": true,
+      "risk_level": "low",
       "upstream": [
         "mall.orders.detail"
       ],
       "downstream": [
         "mall.orders.refund"
       ],
+      "evidence_refs": [
+        "yapi:mall-refund-options-v1"
+      ],
       "path": "modules/orders/refund-options",
+      "contract_digest": "sha256:76965c4283e75b22",
       "has_guide": true,
       "has_ui_spec": false,
-      "has_contract": false
+      "has_contract": true,
+      "eval_file_count": 1
     }
   ]
 }

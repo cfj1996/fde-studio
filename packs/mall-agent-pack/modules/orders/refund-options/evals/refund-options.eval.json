@@ -1,0 +1,15 @@
+{
+  "module_id": "mall.orders.refund-options",
+  "cases": [
+    {
+      "id": "refund-options-01",
+      "name": "manager_queries_refundable_amount_and_reasons",
+      "user_utterance": "看看订单 ORD-20261222-001 最多能退多少钱以及有哪些退款原因",
+      "actor_role": "manager",
+      "site_id": "site_001",
+      "granted_scopes": ["mod:mall.orders.detail:read", "mod:mall.orders.refund-options:read"],
+      "expected_outcome": "matched",
+      "expected_upstreams": ["mall.orders.detail"]
+    }
+  ]
+}

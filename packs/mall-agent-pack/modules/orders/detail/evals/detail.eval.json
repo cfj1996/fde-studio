@@ -1,0 +1,14 @@
+{
+  "module_id": "mall.orders.detail",
+  "cases": [
+    {
+      "id": "detail-01",
+      "name": "clerk_reads_order_detail_in_own_site",
+      "user_utterance": "帮我查一下订单 ORD-20261222-001 的详情",
+      "actor_role": "clerk",
+      "site_id": "site_001",
+      "granted_scopes": ["mod:mall.orders.detail:read"],
+      "expected_outcome": "matched"
+    }
+  ]
+}

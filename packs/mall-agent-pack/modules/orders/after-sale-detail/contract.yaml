@@ -1,0 +1,52 @@
+openapi: "3.1.0"
+info:
+  title: After-Sale Detail Readback
+  version: "1.0.0"
+x-fde:
+  module_id: mall.orders.after-sale-detail
+  action: read
+paths:
+  /micro/mall-extend/refund/combine/getByRefundId:
+    get:
+      operationId: getAfterSaleDetail
+      parameters:
+        - name: refund_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: order_no
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: site_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Authoritative refund readback record
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - refund_id
+                  - order_no
+                  - refund_status
+                  - refunded_amount
+                properties:
+                  refund_id:
+                    type: string
+                  order_no:
+                    type: string
+                  refund_status:
+                    type: string
+                  refunded_amount:
+                    type: number
+                  buyer_phone:
+                    type: string
+                  created_at:
+                    type: string

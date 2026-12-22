@@ -1,0 +1,63 @@
+openapi: "3.1.0"
+info:
+  title: FDE Org Tree Permission Grant
+  version: "1.0.0"
+x-fde:
+  module_id: mall.admin.fde-permissions
+  action: stage
+  readback:
+    method: GET
+    path: /api/v1/grants/{grant_id}
+    response_schema:
+      type: object
+      required:
+        - grant_id
+        - policy_epoch
+      properties:
+        grant_id:
+          type: string
+        policy_epoch:
+          type: integer
+paths:
+  /api/v1/grants:
+    post:
+      operationId: upsertOrgGrant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - org_node_id
+                - module_id
+                - actions
+                - site_ids
+              properties:
+                org_node_id:
+                  type: string
+                module_id:
+                  type: string
+                actions:
+                  type: array
+                  items:
+                    type: string
+                site_ids:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        "200":
+          description: Grant updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - grant_id
+                  - policy_epoch
+                properties:
+                  grant_id:
+                    type: string
+                  policy_epoch:
+                    type: integer

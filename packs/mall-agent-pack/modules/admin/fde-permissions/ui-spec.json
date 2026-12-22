@@ -1,0 +1,26 @@
+{
+  "spec_version": "1.0.0",
+  "module_id": "mall.admin.fde-permissions",
+  "targets": {
+    "native_react": false,
+    "hosted_web": true,
+    "text_fallback": true
+  },
+  "views": {
+    "approval_card": {
+      "component": "ApprovalCard",
+      "title": "确认组织树模块授权变更",
+      "diff_fields": ["org_node_id", "module_id", "actions", "site_ids"],
+      "risk_notice": "变更将实时生效并递增策略版本号。"
+    },
+    "result_card": {
+      "component": "InfoCard",
+      "title": "授权变更结果",
+      "truth_bindings": ["readback.grant_id", "readback.policy_epoch"]
+    },
+    "text_fallback": {
+      "prompt_template": "请打开授权确认页完成操作：{{approval_url}}",
+      "approval_link_template": "请核对授权变更后点击确认链接：{{approval_url}}"
+    }
+  }
+}

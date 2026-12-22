@@ -1,15 +1,21 @@
 {
   "module_id": "mall.orders.detail",
-  "system_id": "mall",
-  "domain": "orders",
   "title": "订单详情查询",
   "kind": "read",
   "version": "1.0.0",
-  "status": "runtime_validated",
+  "status": "published",
+  "owner": {
+    "fde": "fde_zhang",
+    "business": "mall_li"
+  },
+  "actions": ["read"],
   "keywords": ["订单详情", "查订单", "子订单号", "订单金额"],
-  "required_permissions": ["mall:orders:read"],
   "unauthorized_policy": "explain",
+  "data_scope_dimension": "site",
   "pii_fields": ["buyer_phone", "receiver_mobile", "receiver_address"],
+  "idempotent": true,
+  "risk_level": "low",
   "upstream": [],
-  "downstream": ["mall.orders.refund-options", "mall.orders.refund"]
+  "downstream": ["mall.orders.refund-options", "mall.orders.refund"],
+  "evidence_refs": ["yapi:mall-order-detail-v1"]
 }

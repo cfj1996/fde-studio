@@ -1,0 +1,51 @@
+openapi: "3.1.0"
+info:
+  title: Order Detail Query
+  version: "1.0.0"
+x-fde:
+  module_id: mall.orders.detail
+  action: read
+paths:
+  /micro/mall-extend/order/detail:
+    get:
+      operationId: getOrderDetail
+      parameters:
+        - name: order_no
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: site_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Order detail with suborders
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - order_no
+                  - suborder_id
+                  - paid_amount
+                  - order_status
+                properties:
+                  order_no:
+                    type: string
+                  suborder_id:
+                    type: string
+                  paid_amount:
+                    type: number
+                  freight_amount:
+                    type: number
+                  buyer_phone:
+                    type: string
+                  receiver_mobile:
+                    type: string
+                  receiver_address:
+                    type: string
+                  order_status:
+                    type: string

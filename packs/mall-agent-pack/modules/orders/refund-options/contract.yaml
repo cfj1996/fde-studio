@@ -1,0 +1,58 @@
+openapi: "3.1.0"
+info:
+  title: Refund Options Query
+  version: "1.0.0"
+x-fde:
+  module_id: mall.orders.refund-options
+  action: read
+paths:
+  /micro/mall-extend/merchant/refund/options:
+    get:
+      operationId: getRefundOptions
+      parameters:
+        - name: order_no
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: suborder_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: site_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Authoritative refundable cap and reason dictionary
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - max_amount
+                  - reasons
+                  - supports_freight_refund
+                properties:
+                  max_amount:
+                    type:
+                      - number
+                      - "null"
+                    description: "null means unverified; must block mutation instead of treating as 0"
+                  reasons:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - label
+                        - value
+                      properties:
+                        label:
+                          type: string
+                        value:
+                          type: string
+                  supports_freight_refund:
+                    type: boolean

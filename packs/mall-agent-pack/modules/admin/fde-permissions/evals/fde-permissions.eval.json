@@ -1,0 +1,14 @@
+{
+  "module_id": "mall.admin.fde-permissions",
+  "cases": [
+    {
+      "id": "fde-perm-01",
+      "name": "clerk_cannot_discover_hidden_fde_permissions_module",
+      "user_utterance": "帮我打开 FDE 权限管理",
+      "actor_role": "clerk",
+      "site_id": "site_001",
+      "granted_scopes": ["mod:mall.orders.detail:read"],
+      "expected_outcome": "unauthorized_hidden"
+    }
+  ]
+}

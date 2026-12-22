@@ -2,7 +2,7 @@
   "spec_version": "1.0.0",
   "module_id": "mall.orders.refund",
   "targets": {
-    "native_react": true,
+    "native_react": false,
     "hosted_web": true,
     "text_fallback": true
   },
@@ -28,6 +28,7 @@
           "required": true,
           "min": 0.01,
           "max_from": "upstream.refund_options.max_amount",
+          "null_policy": "block_with_alert",
           "visible_when": {
             "field": "refund_mode",
             "equals": "partial"
