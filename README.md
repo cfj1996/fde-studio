@@ -5,7 +5,7 @@
 FDE Studio 把业务系统的能力加工成 AI 可以安全使用的**标准模块**（以全局唯一的 `module_id` 标识，如 `mall.orders.refund`），并管理模块从采集、起草、门禁、发布、授权到运行观测的全生命周期。
 
 - **1 平台 1 独立业务包**：每个业务系统独立维护和发布自己的 `*-agent-pack`。
-- **统一授权标准**：按模块和数据范围发证，先裁剪再发现；业务系统通过 Java Starter 校验，不依赖网关。
+- **统一授权标准**：按模块和数据范围发证，先裁剪再发现；平台发布标准授权协议规范，各业务系统自行按协议校验，不依赖网关。
 - **写操作统一审批**：读请求直连业务系统；写操作走"暂存 → 人工确认 → 执行 → 回读"，由审批中心执行。
 - **接入层可插拔**：sese-bot、Codex、WorkBuddy 等客户端通过薄适配层接入，平台不以任何一种接入协议为中心。
 
@@ -20,17 +20,17 @@ FDE Studio 把业务系统的能力加工成 AI 可以安全使用的**标准模
 
 ```mermaid
 flowchart TB
-    subgraph Studio["研发态：FDE Studio"]
+    subgraph Studio["研发态：FDE Studio 桌面 App（Tauri + React + TS）"]
         S1["源头采集"] --> S2["模块起草与复核"] --> S3["门禁与评测"] --> S4["打包发布"]
     end
-    subgraph Control["运行态控制面"]
+    subgraph Control["运行态控制面（Node + TS + Fastify · PG + Redis）"]
         AUTH["授权中心<br/>组织树 · 发证 · 撤权 · 熔断"]
         APPR["审批中心<br/>暂存 · 确认 · 执行 · 回读 · 审计"]
-        UI["托管页"]
+        UI["审批交互界面（Tauri / React）"]
         CDN["模块包分发"]
     end
-    subgraph Biz["业务系统"]
-        SDK["授权校验 Starter"]
+    subgraph Biz["业务系统（按授权协议接入）"]
+        AUTHZ["授权协议校验层"]
         API["业务接口"]
     end
     Host["Agent 宿主<br/>sese-bot / Codex / WorkBuddy"]
@@ -38,10 +38,10 @@ flowchart TB
     S4 --> CDN
     S4 --> AUTH
     Host -- "登录 / 换取凭证" --> AUTH
-    Host -- "读请求直连" --> SDK --> API
+    Host -- "读请求直连" --> AUTHZ --> API
     Host -- "暂存写操作" --> APPR
     APPR --> UI
-    APPR -- "人工确认后执行写入" --> SDK
+    APPR -- "人工确认后执行写入" --> AUTHZ
 ```
 
 ---
