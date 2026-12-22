@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import type { ChangePlanStatus, UiSpec } from "@fde/protocol";
 import { UiSpecRenderer, type ApprovalCardMeta } from "./components/UiSpecRenderer";
+import { DEFAULT_RUNTIME_CONFIG, getRuntimeConfig } from "./tauri-bridge";
 
 type TabId = "approval" | "drafting" | "governance";
 type DemoScenarioId = "normal" | "null_blocked" | "timeout_uncertain";
@@ -613,7 +614,20 @@ export const App: React.FC = () => {
   };
 
   /* ---------------- Tab 3: Auth & Kill-Switch Console ---------------- */
-  const [authApiUrl, setAuthApiUrl] = useState("http://localhost:4001");
+  const [authApiUrl, setAuthApiUrl] = useState(DEFAULT_RUNTIME_CONFIG.auth_center_url);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getRuntimeConfig().then((cfg) => {
+      if (cancelled) return;
+      setAuthApiUrl(cfg.auth_center_url);
+      setApprovalApiUrl(cfg.approval_center_url);
+      setStudioApiUrl(cfg.studio_api_url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [grants, setGrants] = useState<GrantRecord[]>(DEFAULT_LOCAL_GRANTS);
   const [killSwitches, setKillSwitches] = useState<KillSwitchRecord[]>([]);
   const [revokeUserId, setRevokeUserId] = useState("u_manager_01");
