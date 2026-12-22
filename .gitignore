@@ -1,12 +1,8 @@
-__pycache__/
-*.py[cod]
-.venv/
 node_modules/
 dist/
-build/
+*.tsbuildinfo
 .DS_Store
-.env
-.env.*
-!.env.example
-.idea/
-.vscode/
+coverage/
+.superpowers/
+__pycache__/
+*.pyc
