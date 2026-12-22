@@ -11,3 +11,5 @@ export {
   type LoadedModuleInfo,
   createApprovalCenterServer,
 } from "./server.js";
+export * from "./store.js";
+export * from "./pg-redis-store.js";
