@@ -54,13 +54,18 @@ export const AgentJwtClaimsSchema = z
     (claims) => {
       try {
         const scopes = parseScope(claims.scope);
-        return scopes.length > 0 && scopes.every((s) => s.action !== "approve");
+        return (
+          scopes.length > 0 &&
+          scopes.every(
+            (s) => s.action !== "approve" && s.moduleId.startsWith(`${claims.aud}.`),
+          )
+        );
       } catch {
         return false;
       }
     },
     {
-      message: "Agent JWT scope must contain valid mod:<module_id>:<read|stage> tokens and never approve",
+      message: "Agent JWT scope must target aud system with mod:<aud>.*:<read|stage> and never approve",
       path: ["scope"],
     },
   );

@@ -277,8 +277,8 @@ export function lintPack(packDir: string): LintReport {
     loadedById.set(moduleId, { meta, file: modFile, uiSpec });
   }
 
-  // Referential integrity for intra-pack upstream/downstream
-  for (const [moduleId, { meta }] of loadedById) {
+  // Referential integrity for intra-pack upstream/downstream & x-fde.readback_module
+  for (const [moduleId, { meta, file }] of loadedById) {
     for (const refType of ["upstream", "downstream"] as const) {
       for (const target of meta[refType]) {
         if (target.startsWith(`${systemId}.`) && !loadedById.has(target)) {
@@ -290,6 +290,20 @@ export function lintPack(packDir: string): LintReport {
           });
         }
       }
+    }
+    const xFde = file.parsedContract?.["x-fde"] as Record<string, unknown> | undefined;
+    const readbackModule = xFde?.readback_module;
+    if (
+      typeof readbackModule === "string" &&
+      readbackModule.startsWith(`${systemId}.`) &&
+      !loadedById.has(readbackModule)
+    ) {
+      errors.push({
+        code: "BROKEN_REFERENCE",
+        severity: "error",
+        moduleId,
+        message: `Broken x-fde.readback_module reference '${readbackModule}' in ${moduleId}`,
+      });
     }
   }
 
@@ -318,13 +332,15 @@ export function lintPack(packDir: string): LintReport {
   for (const [moduleId, { meta, file, uiSpec }] of loadedById) {
     if (!uiSpec) continue;
 
-    // Build lookup of upstream action slug (normalized hyphen->underscore) -> response properties
-    const upstreamPropsBySlug = new Map<string, Set<string>>();
+    // Build lookup of upstream action slug (normalized hyphen->underscore) -> matching modules & response properties
+    const upstreamMatchesBySlug = new Map<string, Array<{ upId: string; props: Set<string> }>>();
     for (const upId of meta.upstream) {
       const upEntry = loadedById.get(upId);
       if (!upEntry) continue;
       const actionSlug = upId.split(".")[2].replaceAll("-", "_");
-      upstreamPropsBySlug.set(actionSlug, extractOpenApiResponseProps(upEntry.file.parsedContract));
+      const list = upstreamMatchesBySlug.get(actionSlug) ?? [];
+      list.push({ upId, props: extractOpenApiResponseProps(upEntry.file.parsedContract) });
+      upstreamMatchesBySlug.set(actionSlug, list);
     }
 
     const inputFields = uiSpec.views.input_form?.fields ?? [];
@@ -342,8 +358,22 @@ export function lintPack(packDir: string): LintReport {
           continue;
         }
         const [, slug, propName] = parts;
-        const props = upstreamPropsBySlug.get(slug);
-        if (!props || !props.has(propName)) {
+        const matches = upstreamMatchesBySlug.get(slug);
+        if (!matches || matches.length === 0) {
+          errors.push({
+            code: "DANGLING_UI_BINDING",
+            severity: "error",
+            moduleId,
+            message: `Field '${field.id}' binding '${binding}' not found in declared upstream contracts`,
+          });
+        } else if (matches.length > 1) {
+          errors.push({
+            code: "AMBIGUOUS_UI_BINDING",
+            severity: "error",
+            moduleId,
+            message: `Field '${field.id}' binding '${binding}' matches multiple upstreams: ${matches.map((m) => m.upId).join(", ")}`,
+          });
+        } else if (!matches[0].props.has(propName)) {
           errors.push({
             code: "DANGLING_UI_BINDING",
             severity: "error",

@@ -91,4 +91,75 @@ describe("@fde/protocol", () => {
     expect(computeContractDigest(yamlA)).toMatch(/^sha256:[0-9a-f]{16}$/);
     expect(computeContractDigest(yamlA)).not.toBe(computeContractDigest(yamlC));
   });
+
+  it("blocks inline HTML/style in ui-spec while allowing benign query strings like only=1", () => {
+    const htmlInjection = UiSpecSchema.safeParse({
+      spec_version: "1.0.0",
+      module_id: "mall.orders.refund",
+      targets: { native_react: false, hosted_web: true, text_fallback: true },
+      views: {
+        input_form: {
+          component: "SeseForm",
+          title: "<iframe src='https://evil.example'></iframe>",
+          fields: [{ id: "mode", label: "方式", type: "text" }],
+        },
+      },
+    });
+    expect(htmlInjection.success).toBe(false);
+
+    const benignQuery = UiSpecSchema.safeParse({
+      spec_version: "1.0.0",
+      module_id: "mall.orders.refund",
+      targets: { native_react: false, hosted_web: true, text_fallback: true },
+      views: {
+        text_fallback: {
+          prompt_template: "打开链接：{{approval_url}}",
+          approval_link_template: "https://ops.company.internal/ui/approve?only=1&id={{id}}",
+        },
+      },
+    });
+    expect(benignQuery.success).toBe(true);
+  });
+
+  it("rejects JWT claims whose scope references a different system than aud", () => {
+    const res = AgentJwtClaimsSchema.safeParse({
+      iss: "https://auth.company.internal",
+      sub: "u_10086",
+      aud: "mall",
+      act: { client_id: "codex" },
+      site: "site_001",
+      data_scope: { site_ids: ["site_001"] },
+      scope: "mod:finance.transactions.list:read",
+      pe: 1,
+      exp: 1766400000,
+      jti: "jti_2",
+    });
+    expect(res.success).toBe(false);
+  });
+
+  it("rejects mismatched kind and actions in ModuleMetaSchema", () => {
+    const readWithStage = ModuleMetaSchema.safeParse({
+      module_id: "mall.orders.detail",
+      title: "订单详情",
+      kind: "read",
+      version: "1.0.0",
+      status: "published",
+      owner: { fde: "fde_zhang", business: "mall_li" },
+      actions: ["stage"],
+      keywords: ["订单详情"],
+    });
+    expect(readWithStage.success).toBe(false);
+
+    const mutationWithReadOnly = ModuleMetaSchema.safeParse({
+      module_id: "mall.orders.refund",
+      title: "退款",
+      kind: "mutation",
+      version: "1.0.0",
+      status: "reviewed",
+      owner: { fde: "fde_zhang", business: "mall_li" },
+      actions: ["read"],
+      keywords: ["退款"],
+    });
+    expect(mutationWithReadOnly.success).toBe(false);
+  });
 });

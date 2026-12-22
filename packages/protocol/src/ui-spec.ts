@@ -1,13 +1,14 @@
 import { z } from "zod";
 import { MODULE_ID_REGEX } from "./module.js";
 
-const UNSAFE_UI_PATTERN = /<script|javascript:|on[a-z]+\s*=/i;
+const UNSAFE_UI_PATTERN =
+  /<[a-z/!]|javascript:|vbscript:|data:text\/html|(?:^|\s)on(?:click|load|error|mouseover|mouseenter|focus|blur|change|submit|input|key[a-z]+|mouse[a-z]+|pointer[a-z]+)\s*=/i;
 
 const safeText = z
   .string()
   .min(1)
   .refine((val) => !UNSAFE_UI_PATTERN.test(val), {
-    message: "Declarative ui-spec forbids scripts, javascript: URIs, and inline event handlers",
+    message: "Declarative ui-spec forbids scripts, inline HTML, dangerous URIs, and event handlers",
   });
 
 export const UiFieldOptionSchema = z.object({

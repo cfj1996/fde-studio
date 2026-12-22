@@ -307,4 +307,89 @@ describe("@fde/pack-tools", () => {
     const publishedReport = lintPack(publishedDir);
     expect(publishedReport.errors.some((e) => e.code === "SIGN_OFF_REQUIRED")).toBe(true);
   });
+
+  it("rejects broken x-fde.readback_module reference and ambiguous upstream action slugs", () => {
+    const dir = createFixturePack();
+    // 1. Point x-fde.readback_module to a nonexistent intra-pack module
+    writeFileSync(
+      join(dir, "modules", "orders", "refund", "contract.yaml"),
+      `openapi: "3.1.0"
+info:
+  title: Merchant Refund
+  version: "1.0.0"
+x-fde:
+  readback_module: mall.orders.nonexistent
+  readback:
+    response_schema:
+      type: object
+      properties:
+        refund_id: { type: string }
+        refund_status: { type: string }
+paths:
+  /merchant/refund:
+    post:
+      responses:
+        "200":
+          description: ok
+`,
+    );
+    // 2. Add a second upstream with colliding action slug "refund-options" under another domain
+    const extraDir = join(dir, "modules", "finance", "refund-options");
+    mkdirSync(join(extraDir, "evals"), { recursive: true });
+    writeFileSync(
+      join(extraDir, "module.json"),
+      JSON.stringify({
+        module_id: "mall.finance.refund-options",
+        title: "财务退款选项",
+        kind: "read",
+        version: "1.0.0",
+        status: "published",
+        owner: { fde: "fde_a", business: "biz_a" },
+        actions: ["read"],
+        keywords: ["财务退款选项"],
+        upstream: [],
+        downstream: [],
+      }),
+    );
+    writeFileSync(join(extraDir, "contract.yaml"), `openapi: "3.1.0"\ninfo:\n  title: Fin\n  version: "1.0.0"\npaths: {}\n`);
+    writeFileSync(join(extraDir, "guide.md"), "# Fin\n");
+    writeFileSync(
+      join(extraDir, "evals", "basic.eval.json"),
+      JSON.stringify({
+        module_id: "mall.finance.refund-options",
+        cases: [
+          {
+            id: "f1",
+            name: "basic",
+            user_utterance: "test",
+            actor_role: "manager",
+            site_id: "site_001",
+            granted_scopes: ["mod:mall.finance.refund-options:read"],
+            expected_outcome: "matched",
+          },
+        ],
+      }),
+    );
+    writeFileSync(
+      join(dir, "modules", "orders", "refund", "module.json"),
+      JSON.stringify({
+        module_id: "mall.orders.refund",
+        title: "主动退款",
+        kind: "mutation",
+        version: "1.0.0",
+        status: "reviewed",
+        owner: { fde: "fde_a", business: "biz_a" },
+        actions: ["stage"],
+        keywords: ["主动退款"],
+        idempotent: true,
+        risk_level: "funds",
+        upstream: ["mall.orders.detail", "mall.orders.refund-options", "mall.finance.refund-options"],
+        downstream: [],
+      }),
+    );
+
+    const report = lintPack(dir);
+    expect(report.errors.some((e) => e.code === "BROKEN_REFERENCE" && e.message.includes("mall.orders.nonexistent"))).toBe(true);
+    expect(report.errors.some((e) => e.code === "AMBIGUOUS_UI_BINDING")).toBe(true);
+  });
 });

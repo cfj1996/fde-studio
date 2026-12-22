@@ -52,6 +52,21 @@ export const ModuleMetaSchema = z.object({
   downstream: z.array(z.string().regex(MODULE_ID_REGEX)).default([]),
   evidence_refs: z.array(z.string().min(1)).default([]),
   business_signoff: BusinessSignoffSchema.optional(),
+}).superRefine((meta, ctx) => {
+  if (meta.kind === "read" && meta.actions.some((a) => a !== "read")) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["actions"],
+      message: "Read modules may only declare 'read' action",
+    });
+  }
+  if (meta.kind === "mutation" && !meta.actions.includes("stage")) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["actions"],
+      message: "Mutation modules must declare 'stage' action",
+    });
+  }
 });
 export type ModuleMeta = z.infer<typeof ModuleMetaSchema>;
 
