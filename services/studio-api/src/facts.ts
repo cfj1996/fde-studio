@@ -24,6 +24,10 @@ export const FactKindSchema = z.enum([
   "null_semantics",
   "conditional_rule",
   "keyword",
+  "permission",
+  "form_rule",
+  "state_enum",
+  "route",
 ]);
 export type FactKind = z.infer<typeof FactKindSchema>;
 

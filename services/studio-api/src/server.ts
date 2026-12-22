@@ -11,6 +11,9 @@ import {
 } from "./facts.js";
 import { importKnowledgeDoc, importOpenApiSpec } from "./importers.js";
 import { GenerateDraftInputSchema, generateModuleDraft } from "./draft-generator.js";
+import { parseJavaSpringSource } from "./collectors/java-spring.js";
+import { parseVueRouterSource, parseVueSfcSource } from "./collectors/vue-sfc.js";
+import { runPackEvals } from "./eval-runner.js";
 
 const ImportOpenApiBodySchema = z.object({
   content: z.string().min(1),
@@ -20,6 +23,22 @@ const ImportOpenApiBodySchema = z.object({
 const ImportKbBodySchema = z.object({
   markdown: z.string().min(1),
   source_ref: z.string().min(1).default("kb-doc"),
+});
+
+const ImportJavaSourceBodySchema = z.object({
+  content: z.string().min(1),
+  sourceRef: z.string().min(1).default("java-source.java"),
+});
+
+const ImportVueSourceBodySchema = z.object({
+  content: z.string().min(1),
+  sourceRef: z.string().min(1).default("component.vue"),
+  kind: z.enum(["sfc", "router"]).default("sfc"),
+});
+
+const RunEvalsBodySchema = z.object({
+  packDir: z.string().min(1),
+  minPassRate: z.number().min(0).max(1).optional(),
 });
 
 const ResolveConflictBodySchema = z.object({
@@ -224,6 +243,87 @@ export function createStudioApiServer(options: StudioApiOptions = {}): FastifyIn
       errors: report.errors,
       warnings: report.warnings,
     });
+  });
+
+  app.post("/api/v1/import/java-source", async (request, reply) => {
+    const parsed = ImportJavaSourceBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: "INVALID_REQUEST",
+        details: parsed.error.issues,
+      });
+    }
+
+    try {
+      const facts = parseJavaSpringSource(parsed.data.content, parsed.data.sourceRef);
+      store.addFacts(facts);
+      const conflicts = store.listConflicts();
+      return reply.code(200).send({
+        imported: facts.length,
+        facts,
+        conflicts,
+      });
+    } catch (err) {
+      return reply.code(400).send({
+        error: "JAVA_SOURCE_IMPORT_ERROR",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  app.post("/api/v1/import/vue-source", async (request, reply) => {
+    const parsed = ImportVueSourceBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: "INVALID_REQUEST",
+        details: parsed.error.issues,
+      });
+    }
+
+    try {
+      const facts =
+        parsed.data.kind === "router"
+          ? parseVueRouterSource(parsed.data.content, parsed.data.sourceRef)
+          : parseVueSfcSource(parsed.data.content, parsed.data.sourceRef);
+      store.addFacts(facts);
+      const conflicts = store.listConflicts();
+      return reply.code(200).send({
+        imported: facts.length,
+        facts,
+        conflicts,
+      });
+    } catch (err) {
+      return reply.code(400).send({
+        error: "VUE_SOURCE_IMPORT_ERROR",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  app.post("/api/v1/evals/run", async (request, reply) => {
+    const parsed = RunEvalsBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: "INVALID_REQUEST",
+        details: parsed.error.issues,
+      });
+    }
+
+    const resolvedDir = path.isAbsolute(parsed.data.packDir)
+      ? parsed.data.packDir
+      : path.resolve(workspaceRoot, parsed.data.packDir);
+
+    try {
+      const report = runPackEvals(resolvedDir, {
+        ...(parsed.data.minPassRate !== undefined ? { minPassRate: parsed.data.minPassRate } : {}),
+      });
+      return reply.code(200).send(report);
+    } catch (err) {
+      return reply.code(400).send({
+        error: "EVAL_RUN_ERROR",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
   });
 
   return app;

@@ -19,6 +19,7 @@
     "@fastify/cors": "^10.0.1",
     "@fde/pack-tools": "workspace:*",
     "@fde/protocol": "workspace:*",
+    "@vue/compiler-sfc": "^3.5.13",
     "fastify": "^5.2.0",
     "yaml": "^2.7.0",
     "zod": "^3.24.2"
