@@ -188,6 +188,15 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.8)
 
+  packages/pack-tools:
+    dependencies:
+      '@fde/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      yaml:
+        specifier: ^2.7.0
+        version: 2.9.1
+
   packages/protocol:
     dependencies:
       yaml:
