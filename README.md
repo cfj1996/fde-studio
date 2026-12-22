@@ -1,8 +1,18 @@
 # FDE Studio
 
-企业级 **Agent 业务能力研发与治理平台**（FDE Studio）与标准化平台业务包架构原型。
+面向公司多业务系统（商城、仓配、财务、门店等）的 **Agent 业务能力研发与治理平台**。
 
-核心目标：用 **“控制面统一（授权中心 + 托管审批/UI 中心 + 研发治理平台）+ 数据面直连 + 1 平台 1 独立业务包”** 的架构，支撑多业务系统（商城、仓配、财务、门店等）一次接入并安全运行于多种 Agent App（自家 `sese-bot`、Codex、WorkBuddy、Claude 等）。
+FDE Studio 把业务系统的能力加工成 AI 可以安全使用的**标准模块**（以全局唯一的 `module_id` 标识，如 `mall.orders.refund`），并管理模块从采集、起草、门禁、发布、授权到运行观测的全生命周期。
+
+- **1 平台 1 独立业务包**：每个业务系统独立维护和发布自己的 `*-agent-pack`。
+- **统一授权标准**：按模块和数据范围发证，先裁剪再发现；业务系统通过 Java Starter 校验，不依赖网关。
+- **写操作统一审批**：读请求直连业务系统；写操作走"暂存 → 人工确认 → 执行 → 回读"，由审批中心执行。
+- **接入层可插拔**：sese-bot、Codex、WorkBuddy 等客户端通过薄适配层接入，平台不以任何一种接入协议为中心。
+
+设计文档：
+
+- [平台设计](docs/architecture-rfc.md)
+- [设计评审报告](docs/design-review.md)
 
 ---
 
@@ -10,30 +20,28 @@
 
 ```mermaid
 flowchart TB
-    subgraph Sources["源头感知输入"]
-        KB["业务知识库 / 代码图谱"]
-        Code["各系统 Git 源码 (前端/后端)"]
-        Spec["YApi / OpenAPI / 浏览器实录"]
+    subgraph Studio["研发态：FDE Studio"]
+        S1["源头采集"] --> S2["模块起草与复核"] --> S3["门禁与评测"] --> S4["打包发布"]
     end
-
-    subgraph Studio["FDE Studio（研发与治理平台）"]
-        E1["1. 多源知识与源码解析引擎"]
-        E2["2. AI 模块生产与编排台"]
-        E3["3. UI 组件制作工坊 (Component Foundry)"]
-        E4["4. 多维仿真沙箱与资格门禁"]
-        E5["5. 发布与变更观测中心"]
-        Sources --> E1 --> E2 --> E4 --> E5
-        E3 <--> E2
-        E3 --> E4
+    subgraph Control["运行态控制面"]
+        AUTH["授权中心<br/>组织树 · 发证 · 撤权 · 熔断"]
+        APPR["审批中心<br/>暂存 · 确认 · 执行 · 回读 · 审计"]
+        UI["托管页"]
+        CDN["模块包分发"]
     end
-
-    subgraph Runtime["统一运行态控制面（数据面直连业务服务）"]
-        IAM["统一授权中心 (FDE 组织树 · module_id · OAuth)"]
-        Appr["托管 UI 与审批中心 (@company/agent-ui)"]
-        CDN["模块索引与规则 CDN"]
+    subgraph Biz["业务系统"]
+        SDK["授权校验 Starter"]
+        API["业务接口"]
     end
+    Host["Agent 宿主<br/>sese-bot / Codex / WorkBuddy"]
 
-    E5 --> Runtime
+    S4 --> CDN
+    S4 --> AUTH
+    Host -- "登录 / 换取凭证" --> AUTH
+    Host -- "读请求直连" --> SDK --> API
+    Host -- "暂存写操作" --> APPR
+    APPR --> UI
+    APPR -- "人工确认后执行写入" --> SDK
 ```
 
 ---
@@ -43,7 +51,8 @@ flowchart TB
 ```text
 fde-studio/
 ├── docs/
-│   └── architecture-rfc.md          # 完整平台架构设计与生产防坑 RFC
+│   ├── architecture-rfc.md          # 平台设计
+│   └── design-review.md             # 设计评审报告
 ├── packages/
 │   ├── ui-spec/                     # 声明式 UI 协议与 JSON Schema（零前端依赖）
 │   └── agent-core/                  # 共享运行内核（权限裁剪发现、脱敏投影、stage/apply、热更）
