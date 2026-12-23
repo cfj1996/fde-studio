@@ -4,14 +4,19 @@ services:
     container_name: fde-postgres
     restart: unless-stopped
     environment:
+      TZ: ${TZ:-Asia/Shanghai}
       POSTGRES_USER: ${POSTGRES_USER:-fde}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fde_dev_password}
       POSTGRES_DB: ${POSTGRES_DB:-fde_studio}
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - fde_pg_data:/var/lib/postgresql/data
+      - ./infra/db/postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
       - ./infra/db/migrations:/docker-entrypoint-initdb.d:ro
+    networks:
+      - fde-net
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fde} -d ${POSTGRES_DB:-fde_studio}"]
       interval: 5s
@@ -22,16 +27,55 @@ services:
     image: redis:7-alpine
     container_name: fde-redis
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
     ports:
       - "${REDIS_PORT:-6379}:6379"
     volumes:
       - fde_redis_data:/data
+      - ./infra/db/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+    networks:
+      - fde-net
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 10
+
+  adminer:
+    image: adminer:4
+    container_name: fde-adminer
+    profiles: ["tools"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+    ports:
+      - "${ADMINER_PORT:-8080}:8080"
+    networks:
+      - fde-net
+
+  redis-commander:
+    image: rediscommander/redis-commander:latest
+    container_name: fde-redis-commander
+    profiles: ["tools"]
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      REDIS_HOSTS: local:redis:6379
+    ports:
+      - "${REDIS_UI_PORT:-8081}:8081"
+    networks:
+      - fde-net
+
+networks:
+  fde-net:
+    driver: bridge
 
 volumes:
   fde_pg_data:

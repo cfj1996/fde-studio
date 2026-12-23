@@ -11,7 +11,15 @@
     "test": "pnpm -r --if-present test",
     "typecheck": "pnpm -r --if-present typecheck",
     "pack:build": "pnpm --filter @fde/pack-tools exec tsx src/cli.ts build-index",
-    "pack:lint": "pnpm --filter @fde/pack-tools exec tsx src/cli.ts lint-pack"
+    "pack:lint": "pnpm --filter @fde/pack-tools exec tsx src/cli.ts lint-pack",
+    "db:up": "docker compose up -d postgres redis",
+    "db:up:tools": "docker compose --profile tools up -d",
+    "db:down": "docker compose --profile tools down",
+    "db:reset": "docker compose --profile tools down -v && docker compose up -d postgres redis",
+    "db:logs": "docker compose logs -f postgres redis",
+    "db:migrate": "bash infra/db/migrate.sh",
+    "db:psql": "docker exec -it fde-postgres psql -U fde -d fde_studio",
+    "db:redis-cli": "docker exec -it fde-redis redis-cli"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
