@@ -13,6 +13,8 @@ FDE Studio 把业务系统的能力加工成 AI 可以安全使用的**标准模
 
 - [平台设计](docs/architecture-rfc.md)
 - [设计评审报告](docs/design-review.md)
+- [标准授权协议规范](docs/auth-protocol.md)
+- [人机交互与侧边栏协同协议规范](docs/interaction-protocol.md)
 
 ---
 
