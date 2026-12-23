@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import type { ChangePlanStatus, UiSpec } from "@fde/protocol";
-import { UiSpecRenderer, type ApprovalCardMeta } from "./components/UiSpecRenderer";
+import { UiSpecRenderer, type ApprovalCardMeta } from "@fde/agent-ui";
 import { SourceAndEvalPanel } from "./components/SourceAndEvalPanel";
 import { RadarAndMetricsPanel } from "./components/RadarAndMetricsPanel";
 import { DEFAULT_RUNTIME_CONFIG, getRuntimeConfig } from "./tauri-bridge";

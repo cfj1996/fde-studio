@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveBindingPath } from "./UiSpecRenderer.js";
+import { resolveBindingPath } from "../src/index.js";
 
 describe("UiSpecRenderer resolveBindingPath", () => {
   it("resolves upstream max_amount and distinguishes null from 0", () => {

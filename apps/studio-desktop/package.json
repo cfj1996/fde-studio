@@ -11,6 +11,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@fde/agent-ui": "workspace:*",
     "@fde/protocol": "workspace:*",
     "@tauri-apps/api": "^2.2.0",
     "react": "^19.0.0",
