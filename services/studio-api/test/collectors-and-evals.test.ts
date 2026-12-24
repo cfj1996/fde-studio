@@ -400,9 +400,9 @@ describe("Phase 2 Track 1: Source Collectors & L3 Eval Runner", () => {
 
   it("runs L3 conversation evals against packs/mall-agent-pack and passes >= 95% gate (direct and REST API)", async () => {
     const directReport = runPackEvals(MALL_PACK_DIR);
-    expect(directReport.totalCases).toBe(10);
+    expect(directReport.totalCases).toBeGreaterThanOrEqual(15);
     expect(directReport.failedCases).toBe(0);
-    expect(directReport.passedCases).toBe(10);
+    expect(directReport.passedCases).toBe(directReport.totalCases);
     expect(directReport.passRate).toBe(1);
     expect(directReport.minPassRate).toBe(0.95);
     expect(directReport.gatePassed).toBe(true);
@@ -410,6 +410,8 @@ describe("Phase 2 Track 1: Source Collectors & L3 Eval Runner", () => {
     // Spot-check key scenarios
     const byId = new Map(directReport.results.map((r) => [r.case_id, r]));
     expect(byId.get("fde-perm-01")?.actual_outcome).toBe("unauthorized_hidden");
+    expect(byId.get("list-01-wait-ship-in-own-site")?.actual_outcome).toBe("matched");
+    expect(byId.get("return-s2-manager-return-and-refund")?.actual_outcome).toBe("applied");
     expect(byId.get("refund-s1-clerk-unauthorized")?.actual_outcome).toBe("unauthorized_explain");
     expect(byId.get("refund-s2-manager-partial-refund")?.actual_outcome).toBe("applied");
     expect(byId.get("refund-s2-manager-partial-refund")?.resolved_upstreams).toEqual([
@@ -432,8 +434,8 @@ describe("Phase 2 Track 1: Source Collectors & L3 Eval Runner", () => {
     });
     expect(res.statusCode).toBe(200);
     const apiReport = res.json();
-    expect(apiReport.totalCases).toBe(10);
-    expect(apiReport.passedCases).toBe(10);
+    expect(apiReport.totalCases).toBe(directReport.totalCases);
+    expect(apiReport.passedCases).toBe(directReport.passedCases);
     expect(apiReport.passRate).toBeGreaterThanOrEqual(0.95);
     expect(apiReport.gatePassed).toBe(true);
 

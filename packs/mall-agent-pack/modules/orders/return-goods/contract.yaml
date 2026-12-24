@@ -1,0 +1,79 @@
+openapi: "3.1.0"
+info:
+  title: Merchant Return Goods & Refund
+  version: "1.0.0"
+x-fde:
+  module_id: mall.orders.return-goods
+  action: stage
+  readback_module: mall.orders.after-sale-detail
+  readback:
+    method: GET
+    path: /micro/mall-extend/refund/combine/getByRefundId
+    response_schema:
+      type: object
+      required:
+        - refund_id
+        - refund_status
+        - refunded_amount
+      properties:
+        refund_id:
+          type: string
+        refund_status:
+          type: string
+        refunded_amount:
+          type: number
+paths:
+  /micro/mall-extend/merchant/return-goods:
+    post:
+      operationId: createMerchantReturnGoods
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - order_no
+                - suborder_id
+                - return_mode
+                - return_qty
+                - reason_code
+              properties:
+                order_no:
+                  type: string
+                suborder_id:
+                  type: string
+                return_mode:
+                  type: string
+                  enum:
+                    - return_and_refund
+                    - exchange
+                return_qty:
+                  type: integer
+                  minimum: 1
+                refund_amount:
+                  type: number
+                  exclusiveMinimum: 0
+                reason_code:
+                  type: string
+                need_logistics_check:
+                  type: boolean
+                  default: true
+      responses:
+        "200":
+          description: Return goods after-sale ticket created
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - refund_id
+                properties:
+                  refund_id:
+                    type: string

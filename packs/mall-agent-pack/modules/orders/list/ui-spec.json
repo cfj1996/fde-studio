@@ -1,0 +1,25 @@
+{
+  "spec_version": "1.0.0",
+  "module_id": "mall.orders.list",
+  "targets": {
+    "native_react": true,
+    "hosted_web": true,
+    "text_fallback": true
+  },
+  "views": {
+    "result_card": {
+      "component": "DataTable",
+      "title": "订单列表查询结果",
+      "truth_bindings": [
+        "readback.records",
+        "readback.total_count",
+        "readback.returned_count",
+        "readback.truncated"
+      ]
+    },
+    "text_fallback": {
+      "prompt_template": "共查询到 {{total_count}} 笔订单（当前展示 {{returned_count}} 笔）。如需筛选翻页或勾选操作，请打开托管列表页：{{hosted_url}}",
+      "approval_link_template": "在侧边栏或浏览器查看完整分页订单列表：{{hosted_url}}"
+    }
+  }
+}

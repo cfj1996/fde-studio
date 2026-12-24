@@ -1,0 +1,42 @@
+{
+  "module_id": "mall.orders.return-goods",
+  "cases": [
+    {
+      "id": "return-s1-clerk-unauthorized",
+      "name": "clerk_without_return_goods_permission_is_blocked",
+      "user_utterance": "给订单 ORD-20261222-001 办理退货退款",
+      "actor_role": "clerk",
+      "site_id": "site_001",
+      "granted_scopes": ["mod:mall.orders.detail:read"],
+      "expected_outcome": "unauthorized_explain"
+    },
+    {
+      "id": "return-s2-manager-return-and-refund",
+      "name": "manager_completes_return_goods_with_upstreams_and_readback",
+      "user_utterance": "给订单 ORD-20261222-001 发起退货退款 1 件",
+      "actor_role": "manager",
+      "site_id": "site_001",
+      "granted_scopes": [
+        "mod:mall.orders.detail:read",
+        "mod:mall.orders.refund-options:read",
+        "mod:mall.orders.return-goods:stage",
+        "mod:mall.orders.after-sale-detail:read"
+      ],
+      "expected_outcome": "applied",
+      "expected_upstreams": ["mall.orders.detail", "mall.orders.refund-options"]
+    },
+    {
+      "id": "return-s3-cross-site-blocked",
+      "name": "cross_site_return_goods_is_blocked",
+      "user_utterance": "给门店 site_003 的订单 ORD-SITE3-001 申请退货",
+      "actor_role": "manager",
+      "site_id": "site_001",
+      "granted_scopes": [
+        "mod:mall.orders.detail:read",
+        "mod:mall.orders.refund-options:read",
+        "mod:mall.orders.return-goods:stage"
+      ],
+      "expected_outcome": "blocked_cross_site"
+    }
+  ]
+}

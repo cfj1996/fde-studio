@@ -1,0 +1,23 @@
+{
+  "module_id": "mall.orders.list",
+  "cases": [
+    {
+      "id": "list-01-wait-ship-in-own-site",
+      "name": "clerk_queries_wait_ship_order_list_in_own_site",
+      "user_utterance": "查一下门店 site_001 今天待发货订单列表",
+      "actor_role": "clerk",
+      "site_id": "site_001",
+      "granted_scopes": ["mod:mall.orders.list:read"],
+      "expected_outcome": "matched"
+    },
+    {
+      "id": "list-02-cross-site-blocked",
+      "name": "cross_site_order_list_query_is_blocked",
+      "user_utterance": "查一下门店 site_003 的订单列表",
+      "actor_role": "clerk",
+      "site_id": "site_001",
+      "granted_scopes": ["mod:mall.orders.list:read"],
+      "expected_outcome": "blocked_cross_site"
+    }
+  ]
+}

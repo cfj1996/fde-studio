@@ -13,6 +13,11 @@
   "modules/orders/detail/evals/detail.eval.json": "507cdb0adf74bd8921e4f0b032b367fa1907cdf2c5ab02903643e313cb2e8b13",
   "modules/orders/detail/guide.md": "439c52c0c5995fde76db2150c7824191a65191b21a9107dbb136d7ac35833e9d",
   "modules/orders/detail/module.json": "06afce4baf4d870a4193ec8e4814dd7185753380eb02d742e349a78951d125b3",
+  "modules/orders/list/contract.yaml": "e7003c9df4bce8c79931a95a5b505cf561d3fde9f8b70a36aa731977822aad74",
+  "modules/orders/list/evals/list.eval.json": "07c7110a125035eaa97d7fb5141dab4ddba74d8faaee03ade6cae2d54bf3d771",
+  "modules/orders/list/guide.md": "a960c2c5cb92f73437d8aa58b04307b502dc0e3cc5f7be1e07f0b096a8cfd6fe",
+  "modules/orders/list/module.json": "982ff8a0c9ad14df3d64f2da226f967e9e47f7e77500d41eca47b34d6246006f",
+  "modules/orders/list/ui-spec.json": "dd7ccf7669c7d6ae8ce598af77b8891393a0de434f23465c016c0386937bdeb5",
   "modules/orders/refund/contract.yaml": "43cad0b86fe82082355f699cc27802c7e5266085505bedf3ea67fefa6dce1fc9",
   "modules/orders/refund/evals/refund.eval.json": "4d1fb4c66f56566edbfbf51e73b448893a8d4ddcdd491b04865ac0ec680cabac",
   "modules/orders/refund/guide.md": "428acd519f3cbdafabe70a848586de92a308c6e1e996d3d9569767dc5eca3d5b",
@@ -21,5 +26,10 @@
   "modules/orders/refund-options/contract.yaml": "9198e897ee828198a71cc2b5b81cb06e9814428aa89e9e7c084ee6506e3f996c",
   "modules/orders/refund-options/evals/refund-options.eval.json": "bff4da4b661a9996bb867254118a417ce105fb8579035a3ecb353c6b1a509a9c",
   "modules/orders/refund-options/guide.md": "602c87e92c600b81d453fe8589da86c6e44480d78780718d01e56d8bf73f2404",
-  "modules/orders/refund-options/module.json": "e3114f3400993e774a168448478d26295eec0eb1e6795b353674ae0535b272cd"
+  "modules/orders/refund-options/module.json": "e3114f3400993e774a168448478d26295eec0eb1e6795b353674ae0535b272cd",
+  "modules/orders/return-goods/contract.yaml": "b64319499f7fa3f41009befa550dc2a6616369723705cf2e1ca594a5b023518f",
+  "modules/orders/return-goods/evals/return-goods.eval.json": "c379712123de5207dc6dfbed707fb43dcbbda2ca96fbed26f67fff58931d041e",
+  "modules/orders/return-goods/guide.md": "07369bab8bdc2e26e7e75b9028dc3f6668faabdb38b296e58162613040e07473",
+  "modules/orders/return-goods/module.json": "07d6444803f3909cc38c104004ef67d469a20080e9f4a770e4531c704dfa4411",
+  "modules/orders/return-goods/ui-spec.json": "14df7924f65faf8072bd698a01beccef422c36a8f3085a41fd485110d7c3140f"
 }

@@ -2,7 +2,7 @@
   "pack_name": "mall-agent-pack",
   "system_id": "mall",
   "version": "1.0.0",
-  "module_count": 5,
+  "module_count": 7,
   "modules": [
     {
       "module_id": "mall.admin.fde-permissions",
@@ -128,6 +128,51 @@
       "eval_file_count": 1
     },
     {
+      "module_id": "mall.orders.list",
+      "title": "订单列表查询",
+      "kind": "read",
+      "version": "1.0.0",
+      "status": "published",
+      "owner": {
+        "fde": "fde_zhang",
+        "business": "mall_li"
+      },
+      "actions": [
+        "read"
+      ],
+      "keywords": [
+        "订单列表",
+        "查订单列表",
+        "待发货订单",
+        "批量查订单",
+        "全部订单"
+      ],
+      "unauthorized_policy": "explain",
+      "data_scope_dimension": "site",
+      "pii_fields": [
+        "buyer_phone",
+        "receiver_mobile",
+        "receiver_address"
+      ],
+      "idempotent": true,
+      "risk_level": "low",
+      "upstream": [],
+      "downstream": [
+        "mall.orders.detail",
+        "mall.orders.refund",
+        "mall.orders.return-goods"
+      ],
+      "evidence_refs": [
+        "yapi:mall-order-list-v1"
+      ],
+      "path": "modules/orders/list",
+      "contract_digest": "sha256:9539983c5c11226d",
+      "has_guide": true,
+      "has_ui_spec": true,
+      "has_contract": true,
+      "eval_file_count": 1
+    },
+    {
       "module_id": "mall.orders.refund",
       "title": "商家主动退款",
       "kind": "mutation",
@@ -214,6 +259,54 @@
       "contract_digest": "sha256:76965c4283e75b22",
       "has_guide": true,
       "has_ui_spec": false,
+      "has_contract": true,
+      "eval_file_count": 1
+    },
+    {
+      "module_id": "mall.orders.return-goods",
+      "title": "商家退货退款",
+      "kind": "mutation",
+      "version": "1.0.0",
+      "status": "reviewed",
+      "owner": {
+        "fde": "fde_zhang",
+        "business": "mall_li"
+      },
+      "actions": [
+        "stage"
+      ],
+      "keywords": [
+        "退货",
+        "退货退款",
+        "寄回商品",
+        "申请退货",
+        "同意退货"
+      ],
+      "unauthorized_policy": "explain",
+      "data_scope_dimension": "site",
+      "pii_fields": [
+        "buyer_phone",
+        "receiver_address",
+        "return_address"
+      ],
+      "idempotent": true,
+      "risk_level": "funds",
+      "risk_notice": "退货退款将生成退货单并在验货后触发资金退回，请核对订单号、退货数量、实退金额及是否需物流验货。",
+      "upstream": [
+        "mall.orders.detail",
+        "mall.orders.refund-options"
+      ],
+      "downstream": [
+        "mall.orders.after-sale-detail"
+      ],
+      "evidence_refs": [
+        "yapi:mall-return-goods-v1",
+        "kb:mall-after-sale-rules"
+      ],
+      "path": "modules/orders/return-goods",
+      "contract_digest": "sha256:8b7b889ca3bfff6d",
+      "has_guide": true,
+      "has_ui_spec": true,
       "has_contract": true,
       "eval_file_count": 1
     }

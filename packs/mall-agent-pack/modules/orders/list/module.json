@@ -1,0 +1,21 @@
+{
+  "module_id": "mall.orders.list",
+  "title": "订单列表查询",
+  "kind": "read",
+  "version": "1.0.0",
+  "status": "published",
+  "owner": {
+    "fde": "fde_zhang",
+    "business": "mall_li"
+  },
+  "actions": ["read"],
+  "keywords": ["订单列表", "查订单列表", "待发货订单", "批量查订单", "全部订单"],
+  "unauthorized_policy": "explain",
+  "data_scope_dimension": "site",
+  "pii_fields": ["buyer_phone", "receiver_mobile", "receiver_address"],
+  "idempotent": true,
+  "risk_level": "low",
+  "upstream": [],
+  "downstream": ["mall.orders.detail", "mall.orders.refund", "mall.orders.return-goods"],
+  "evidence_refs": ["yapi:mall-order-list-v1"]
+}
