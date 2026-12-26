@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build the greenfield Go **Enterprise Hub** core runtime (`hub/`) and zero-backend **local Go CLI sidecar** (`fde-cli`) covering modular FDE pack loading, unified `google/cel-go` data/policy evaluation, OAuth 2.1 Resource Server + 3-mode downstream auth, 6-operator bounded Rx-style async HTTP pipelines, Redis/WS Workspace State Bus, two-phase human approval with deterministic guardrails, enhanced Remote MCP with hierarchical discovery + `MCP Apps (ui://)` wrapping, proactive triggers, and 2 end-to-end benchmark packs.
+**Goal:** Build the greenfield Go **Enterprise Hub** core runtime (`hub/`) and zero-backend **local Go CLI sidecar** (`fde-cli`) covering modular FDE pack loading with `dev/staging/prod` environment isolation, unified `google/cel-go` data/policy evaluation, OAuth 2.1 Resource Server + 3-mode downstream auth, 6-operator bounded Rx-style async HTTP pipelines, Redis/WS Workspace State Bus, two-phase human approval with deterministic guardrails, dual-mode Resource/Asset Service (`R1` Direct-to-OSS / `R2` Ephemeral Staging Bucket), enhanced Remote MCP with hierarchical discovery + `MCP Apps (ui://)` wrapping, proactive triggers, and 2 end-to-end benchmark packs.
 
-**Architecture:** Greenfield Go 1.24 monorepo module under `hub/` (zero coupling to legacy Node prototypes). The Enterprise Hub is a stateless-horizontally-scalable Go HTTP/WS service with **zero LLM loop** and **zero container code-execution sandbox**, backed by PostgreSQL (immutable audit + packs + approvals) and Redis (ephemeral workspace state, optimistic locks, `pe` revocation epochs, 3-level kill-switches, business-object locks), with in-memory store implementations for fast deterministic unit tests. The exact same `pack`, `celengine`, and `pipeline` packages compile into `cmd/fde-cli` so FDE Studio (Plan 3) runs identical static checks and Step Inspector traces locally with zero external backend.
+**Architecture:** Greenfield Go 1.24 monorepo module under `hub/` (zero coupling to legacy Node prototypes). The Enterprise Hub is a stateless-horizontally-scalable Go HTTP/WS service with **zero LLM loop**, **zero multimodal AI inference**, and **zero container code-execution sandbox**, backed by PostgreSQL (immutable audit + packs + approvals), Redis (ephemeral workspace state, optimistic locks, `pe` revocation epochs, 3-level kill-switches, business-object locks), and S3/OSS-compatible object storage (ephemeral staging bucket for R2 + presigned delegation for R1), with in-memory store implementations for fast deterministic unit tests. The exact same `pack`, `celengine`, and `pipeline` packages compile into `cmd/fde-cli` so FDE Studio (Plan 3) runs identical static checks and Step Inspector traces locally with zero external backend (while physically blocking `prod` mutations in local mode).
 
 **Tech Stack:** Go 1.24, `github.com/google/cel-go`, `gopkg.in/yaml.v3`, `github.com/golang-jwt/jwt/v5`, `github.com/coder/websocket`, `github.com/redis/go-redis/v9`, `github.com/jackc/pgx/v5`, `golang.org/x/sync/errgroup`, `net/http` (Go 1.24 enhanced `ServeMux`).
 
@@ -17,13 +17,16 @@
 
 ## Global Constraints
 
-- Enterprise Hub MUST contain **zero LLM conversation loop** and **zero server-side container/MicroVM code execution sandbox**.
+- Enterprise Hub MUST contain **zero LLM conversation loop**, **zero multimodal AI models (ASR/OCR/VLM stay upstream in the Agent / client layer)**, and **zero server-side container/MicroVM code execution sandbox**.
 - FDE Packs MUST NOT contain arbitrary server-side executable code; all data transforms, business hard guardrails, approval routing, DLP masking, and trigger predicates use **`google/cel-go`** exclusively.
 - 6-operator bounded async pipeline supports ONLY `sequence`, `parallel`, `for_each`, `paginate`, `switch`, and `timeout`/`on_error`/`retry` (read-only), with hard static caps: `max_items <= 50`, `concurrency <= 5`, `max_pages <= 10`, and mandatory global `timeout`; no arbitrary `while` loops and no dynamic undeclared URLs.
 - OAuth 2.1 Resource Server implements **RFC 9728** (`/.well-known/oauth-protected-resource` + `401 WWW-Authenticate`), **RS256 JWKS** verification, **RFC 8707 `aud`** binding, **No Token Passthrough** (inbound MCP bearer token MUST NEVER reach downstream Java APIs), and strict separation of `read`/`stage` (MCP) vs `approve` (human confirmation session only).
-- Workspace drafts live in isolated Redis ephemeral storage (DLM TTL), NEVER inside LLM conversation messages; edits use **stable semantic IDs + domain atomic actions** (never array-index JSON Patch) with optimistic `version` locking.
+- Workspace drafts live in isolated Redis ephemeral storage (DLM TTL), NEVER inside LLM conversation messages; edits use **stable semantic IDs + domain atomic actions** (never array-index JSON Patch) with optimistic `version` locking. Workspace `DataModel` MUST ONLY store structured `AssetRef` objects and MUST reject inline `data:*;base64,...` media blobs.
+- Resource/Asset handling supports **Mode R1 (Direct-to-OSS Presigned URL)** for business systems with native OSS (zero media byte traffic through Hub, staging prefix preferred for orphan GC) and **Mode R2 (Hub Ephemeral Staging Bucket)** for legacy `multipart` Java systems / WeCom `MediaId` / Excel attachments (strict MIME/size allowlist, `ownerId` + `namespace` ACL, DLM TTL, ≤60s signed preview URLs, `io.Pipe` streaming forward).
+- Environment physical isolation (`dev | staging | prod`): every connector declares explicit `env`; Hub rejects pack installation whose connector env mismatches `hub.env`; local `fde-cli` physically forbids calling `mutation` endpoints where `env == "prod"` (`ErrProdWriteForbiddenInLocalMode`).
 - High-risk writes enforce: (1) deterministic `cel-go` business hard guardrails first, (2) out-of-band human confirmation with frozen read-only snapshot & Diff, (3) at-most-once execution with readback reconciliation and `manual_review` object lock on inconclusive non-idempotent timeout.
 - Multi-domain packs isolate target connector allowlists and workspace `namespace` prefixes; MCP `tools/list` uses two-stage hierarchical domain discovery rather than dumping 100+ tools flat.
+- Phase 1.5/2 explicit deferrals (out of scope here): long-running `AsyncJob` (>10s queue/callbacks; only `202` contract reserved) and automated WeCom/HR incremental org-tree sync.
 - Git hygiene: commit only intentional source/config/test files; never commit compiled binaries, runtime outputs, or temporary artifacts.
 
 ## Review Focus
@@ -33,6 +36,7 @@
 3. **Unbounded loops or non-idempotent writes inside `for_each`/`retry`:** A pack omits `max_items`/`concurrency`/`max_pages`, exceeds hard ceilings, or puts a `mutation` endpoint inside `for_each` or `retry` → Pack linter/validator rejects the pack statically before load. *(Pinned in Task 1 & Task 4)*
 4. **Concurrent human edit vs stale LLM action & approval fatigue:** User edits canvas (`version` 1 → 2) while Agent sends stale `base_version=1`, or Agent proposes a price below cost floor (`sale_price < cost_price * 0.8`) → State Bus returns `409 VERSION_CONFLICT` with latest state; Approval Engine blocks deterministically at the `cel-go` guardrail before creating an approval link. *(Pinned in Task 5 & Task 6)*
 5. **Non-idempotent write timeout causing duplicate writes:** Downstream Java save API times out on `idempotent: false` and readback is inconclusive → Approval Engine does NOT retry, enters `manual_review`, locks `business_object_key` (`409 BUSINESS_OBJECT_LOCKED` on new stage attempts), and only unlocks after explicit Control API resolution. *(Pinned in Task 6)*
+6. **Media blob / asset ACL breach & local-to-prod write accident:** Client tries to stuff Base64 image into Workspace `DataModel`, User B tries to preview User A's R2 staging asset, or `fde-cli` tries to run a `prod` mutation endpoint → State Bus rejects Base64 (`ErrRawMediaBlobForbidden`), Asset Service rejects cross-owner/disallowed MIME (`403`/`400`), and `fde-cli` / Control API enforces `env` lock (`ErrProdWriteForbiddenInLocalMode` / `ErrEnvMismatch`). *(Pinned in Task 1, Task 5, Task 8, Task 9)*
 
 ---
 
@@ -43,12 +47,12 @@ hub/
 ├── go.mod
 ├── go.sum
 ├── cmd/
-│   ├── hub/main.go                       # Enterprise Hub HTTP/MCP/WS binary
-│   └── fde-cli/main.go                   # Zero-backend local CLI sidecar for FDE Studio
+│   ├── hub/main.go                       # Enterprise Hub HTTP/MCP/WS/Asset binary
+│   └── fde-cli/main.go                   # Zero-backend local CLI sidecar for FDE Studio (blocks prod mutations)
 ├── internal/
 │   ├── pack/
-│   │   ├── types.go                      # PackManifest, Connector, Capability, Pipeline, A2UISurface, Policy types
-│   │   ├── loader.go                     # YAML/JSON pack loader + static validator (caps, SSRF, cycles, write-in-loop)
+│   │   ├── types.go                      # PackManifest, Connector (with Env), AssetPolicy, Capability, Pipeline, A2UISurface, Policy
+│   │   ├── loader.go                     # YAML/JSON pack loader + static validator (caps, SSRF, env, asset policy, write-in-loop)
 │   │   └── loader_test.go
 │   ├── celengine/
 │   │   ├── engine.go                     # Unified google/cel-go compiler (static type check) & evaluator (data/guard/DLP/route)
@@ -63,7 +67,7 @@ hub/
 │   │   └── executor_test.go
 │   ├── workspace/
 │   │   ├── store.go                      # WorkspaceStore interface + InMemoryWorkspaceStore + RedisWorkspaceStore (DLM TTL)
-│   │   ├── bus.go                        # Stable-ID atomic ops, optimistic lock, multi-tab isActive focus, WS/SSE hub
+│   │   ├── bus.go                        # Stable-ID atomic ops, Base64 guard, optimistic lock, multi-tab isActive focus, WS/SSE hub
 │   │   └── bus_test.go
 │   ├── approval/
 │   │   ├── store.go                      # ApprovalStore interface + InMemoryStore + PostgresRedisStore (immutable audit + object lock)
@@ -72,19 +76,23 @@ hub/
 │   ├── mcp/
 │   │   ├── server.go                     # Streamable HTTP Remote MCP + 2-stage hierarchical discovery + L0-L3 + MCP Apps ui:// + DLP
 │   │   └── server_test.go
+│   ├── asset/
+│   │   ├── store.go                      # AssetStore + ObjectBlobStore interfaces (InMemory + S3/MinIO-compatible adapter)
+│   │   ├── service.go                    # R1 Direct-to-OSS presign/confirm + R2 Ephemeral Staging Bucket + 60s preview + io.Pipe forward
+│   │   └── service_test.go
 │   ├── notify/
 │   │   ├── scheduler.go                  # Cron/Webhook proactive trigger evaluator (cel-go) + ChannelDispatcher
 │   │   └── scheduler_test.go
 │   ├── control/
-│   │   ├── api.go                        # Remote Control Plane HTTP API (pack install/rollback, audit, manual_review, kill-switch)
+│   │   ├── api.go                        # Remote Control Plane HTTP API (pack install+env lock/rollback, audit, manual_review, kill-switch)
 │   │   └── api_test.go
 │   └── storage/
 │       └── postgres_schema.sql           # Greenfield PG schema (packs, approvals, object_locks, immutable audit_records, org_grants)
 └── examples/
     ├── packs/
     │   ├── store-replenish/pack.yaml     # Benchmark A: Store replenishment + below-margin discount approval
-    │   └── mall-listing/pack.yaml        # Benchmark B: Product listing + lightweight mall floor subset
-    └── integration_test.go               # End-to-end tests across both benchmark packs + mock Java backends
+    │   └── mall-listing/pack.yaml        # Benchmark B: Product listing (with R1 OSS image upload) + lightweight mall floor subset
+    └── integration_test.go               # End-to-end tests across both benchmark packs + mock Java/OSS backends
 ```
 
 ---
@@ -100,8 +108,9 @@ hub/
 **Interfaces:**
 - Consumes: none (foundation package)
 - Produces:
-  - `type Pack struct { Manifest Manifest; Connectors map[string]Connector; Capabilities map[string]Capability; Surfaces map[string]A2UISurface; Triggers []TriggerSpec }`
-  - `type Connector struct { ID string; BaseURL string; AuthMode ConnectorAuthMode; Endpoints map[string]EndpointSpec }` (`ConnectorAuthMode`: `"oauth_obo" | "hub_signed_header" | "service_account"`)
+  - `type Pack struct { Manifest Manifest; Connectors map[string]Connector; AssetPolicies map[string]AssetPolicy; Capabilities map[string]Capability; Surfaces map[string]A2UISurface; Triggers []TriggerSpec }`
+  - `type Connector struct { ID string; Env string; BaseURL string; AuthMode ConnectorAuthMode; Endpoints map[string]EndpointSpec }` (`Env`: `"dev" | "staging" | "prod"`; `ConnectorAuthMode`: `"oauth_obo" | "hub_signed_header" | "service_account"`)
+  - `type AssetPolicy struct { ID string; Mode string; ConnectorID string; PresignEndpointID string; StagingPrefix string; DirectFinalBucket bool; AllowedMIMEs []string; MaxSizeBytes int64; MaxCount int; TTLSeconds int64 }` (`Mode`: `"r1_direct_oss" | "r2_hub_staging"`)
   - `type PipelineSpec struct { Timeout string; Steps []StepSpec; Output map[string]string }` (`StepSpec.Op`: `"sequence" | "parallel" | "for_each" | "paginate" | "switch" | "call"`)
   - `func LoadPackFromDir(dir string) (*Pack, error)`
   - `func ValidatePack(p *Pack) []ValidationError`
@@ -113,11 +122,11 @@ Run: `go mod init github.com/cfj1996/fde-studio/hub` in `hub/` and add `gopkg.in
 - [ ] **Step 2: Write failing tests in `hub/internal/pack/loader_test.go`**
 
 Test cases (assert exact error codes):
-1. `TestValidatePack_ValidMinimalPack`: valid namespace `store`, connector with allowlisted `GET` and `POST` endpoints, bounded `for_each` (`max_items: 20, concurrency: 3`), bounded `paginate` (`max_pages: 5`), returns 0 errors.
+1. `TestValidatePack_ValidMinimalPack`: valid namespace `store`, connector with `env: "dev"` and allowlisted `GET`/`POST` endpoints, valid `r1_direct_oss` / `r2_hub_staging` asset policy, bounded `for_each` (`max_items: 20, concurrency: 3`), bounded `paginate` (`max_pages: 5`), returns 0 errors.
 2. `TestValidatePack_RejectsUndeclaredEndpointSSRF` *(Review Focus #2)*: pipeline step references `call: "http://10.0.0.1/secret"` or undeclared endpoint ID → returns error code `UNDECLARED_ENDPOINT`.
 3. `TestValidatePack_RejectsUnboundedLoopAndExceededCaps` *(Review Focus #3)*: `for_each` with `max_items: 100` (> 50) or `concurrency: 10` (> 5), `paginate` with `max_pages: 0` or `15` (> 10), or missing pipeline `timeout` → returns error codes `CAP_EXCEEDED` / `MISSING_TIMEOUT`.
 4. `TestValidatePack_RejectsMutationInLoopOrRetry` *(Review Focus #3)*: `for_each` or step with `retry > 0` calls an endpoint whose `kind == "mutation"` → returns error code `MUTATION_NOT_ALLOWED_IN_LOOP_OR_RETRY`.
-5. `TestValidatePack_RejectsInvalidNamespaceAndMissingManifest`: capability ID does not start with `<namespace>.` → returns `NAMESPACE_VIOLATION`.
+5. `TestValidatePack_RejectsInvalidNamespaceEnvAndAssetPolicy` *(Review Focus #6)*: capability ID not prefixed with `<namespace>.`, connector missing/invalid `env`, or `r1_direct_oss` policy referencing undeclared `PresignEndpointID` / empty `AllowedMIMEs` → returns `NAMESPACE_VIOLATION` / `INVALID_ENV` / `INVALID_ASSET_POLICY`.
 
 - [ ] **Step 3: Run tests to verify failure**
 
@@ -126,7 +135,7 @@ Expected: FAIL (undefined types/functions).
 
 - [ ] **Step 4: Implement `hub/internal/pack/types.go` and `hub/internal/pack/loader.go`**
 
-Define exact YAML/JSON structs matching spec §6.1–§6.5, enforce hard constants (`MaxForEachItems = 50`, `MaxForEachConcurrency = 5`, `MaxPaginatePages = 10`, `MaxPipelineTimeout = 30 * time.Second`), recursively walk nested steps for all checks, and parse `pack.yaml` in `LoadPackFromDir`.
+Define exact YAML/JSON structs matching spec §6.1–§6.8, enforce hard constants (`MaxForEachItems = 50`, `MaxForEachConcurrency = 5`, `MaxPaginatePages = 10`, `MaxPipelineTimeout = 30 * time.Second`, `MaxAssetSizeBytes = 20 * 1024 * 1024`), recursively walk nested steps for all checks, and parse `pack.yaml` in `LoadPackFromDir`.
 
 - [ ] **Step 5: Run tests to verify pass**
 
@@ -318,6 +327,7 @@ Test cases:
 3. `TestStateBus_MultiWorkspaceTabsAndUniqueFocus`: opening Workspace B in the same `conversationID` sets B `isActive=true` and flips A to `isActive=false` without deleting A's draft; `ListByConversation` returns both summaries with exact `isActive` flags.
 4. `TestStateBus_WebSocketBroadcastAndReconnectCatchUp`: subscriber receives live `state_updated` event on `ApplyAction`; new subscriber connecting with `lastVersion=1` while workspace is at `v3` immediately receives a catch-up snapshot event.
 5. `TestStateBus_UndoRestoresPreviousDraftAndIncrementsVersion`: `Undo` restores previous `DataModel` while monotonically incrementing `Version`.
+6. `TestStateBus_RejectsInlineBase64MediaBlobs` *(Review Focus #6)*: `Open` or `ApplyAction` passing a `data:image/png;base64,...` string inside `DataModel` returns `ErrRawMediaBlobForbidden` (only structured `AssetRef` objects are allowed).
 
 - [ ] **Step 2: Run tests to verify failure**
 
@@ -326,7 +336,7 @@ Expected: FAIL.
 
 - [ ] **Step 3: Implement `hub/internal/workspace/store.go` and `hub/internal/workspace/bus.go`**
 
-Implement `InMemoryWorkspaceStore` and `RedisWorkspaceStore` (key `fde:ws:<namespace>:<workspaceID>` with DLM TTL), semantic stable-ID atomic action handlers (rejecting raw array-index patches), undo stack capped at 20 entries, and non-blocking WS/SSE event fan-out.
+Implement `InMemoryWorkspaceStore` and `RedisWorkspaceStore` (key `fde:ws:<namespace>:<workspaceID>` with DLM TTL), semantic stable-ID atomic action handlers (rejecting raw array-index patches and inline `data:*;base64,...` media blobs), undo stack capped at 20 entries, and non-blocking WS/SSE event fan-out.
 
 - [ ] **Step 4: Run tests to verify pass**
 
@@ -440,7 +450,59 @@ git commit -m "feat(hub): add Streamable HTTP Remote MCP server with hierarchica
 
 ---
 
-### Task 8: Proactive Trigger Dispatcher, Control Plane API, Hub Binary & `fde-cli` Sidecar
+### Task 8: Dual-Mode Resource & Asset Service (`R1` Direct-to-OSS / `R2` Hub Staging Bucket)
+
+**Files:**
+- Create: `hub/internal/asset/store.go`
+- Create: `hub/internal/asset/service.go`
+- Test: `hub/internal/asset/service_test.go`
+
+**Interfaces:**
+- Consumes: `pack.Pack`, `pack.AssetPolicy`, `auth.Principal`, `auth.DownstreamAuthProvider`, `workspace.StateBus`
+- Produces:
+  - `type AssetRef struct { AssetID, Mode, Provider, Bucket, ObjectKey, MIME, SHA256, WorkspaceID, Namespace, OwnerID string; SizeBytes int64; ExpiresAt time.Time; DirectFinalBucket bool }`
+  - `type PresignResponse struct { AssetID, Mode, UploadURL, Method string; Headers map[string]string; ObjectKey string; ExpiresAt time.Time }`
+  - `type ObjectBlobStore interface { Put(ctx context.Context, key, mime string, body io.Reader, size int64) (sha256Hex string, err error); Open(ctx context.Context, key string) (io.ReadCloser, string, int64, error); SignPreviewURL(ctx context.Context, key string, ttl time.Duration) (string, error); Delete(ctx context.Context, key string) error }` (with `InMemoryBlobStore` for unit tests and S3/MinIO-compatible interface contract)
+  - `type Service struct`
+  - `func (s *Service) PresignR1(ctx context.Context, p *pack.Pack, req PresignRequest, principal *auth.Principal) (*PresignResponse, error)`
+  - `func (s *Service) ConfirmR1(ctx context.Context, assetID, sha256Hex string, size int64, principal *auth.Principal) (*AssetRef, error)`
+  - `func (s *Service) UploadR2(ctx context.Context, p *pack.Pack, req UploadR2Request, body io.Reader, principal *auth.Principal) (*AssetRef, error)`
+  - `func (s *Service) GetPreviewURL(ctx context.Context, assetID string, viewer *auth.Principal) (string, error)` (≤ 60s signed URL; checks `ownerId` or approved reviewer)
+  - `func (s *Service) StreamForwardMultipart(ctx context.Context, assetID, targetURL, fieldName string, targetReqMutator func(*http.Request) error) (*http.Response, error)` (uses `io.Pipe` streaming without buffering entire file in RAM)
+  - `func (s *Service) Handler() http.Handler` (`/api/v1/assets/presign`, `/api/v1/assets/confirm`, `/api/v1/assets/upload`, `/api/v1/assets/{id}/preview`)
+
+- [ ] **Step 1: Write failing tests in `hub/internal/asset/service_test.go`**
+
+Test cases:
+1. `TestAssetService_R1DirectToOSSPresignAndConfirm`: calls mock business OSS presign API via configured downstream connector auth, returns short-lived (`<= 5m`) presigned PUT URL bound to staging prefix + exact MIME/size, and confirms `AssetRef` without media bytes ever passing through Hub.
+2. `TestAssetService_R2StagingUploadEnforcesMIMEAndSizeLimits` *(Review Focus #6)*: disallowed MIME (`application/x-sh`) or oversized payload (`> MaxSizeBytes`) is rejected (`400`/`413`); valid `image/jpeg` stores under `staging/<namespace>/<workspaceID>/<assetID>` with DLM TTL.
+3. `TestAssetService_PreviewURLRequiresOwnerOrApproverAndExpiresWithin60s` *(Review Focus #6)*: owner gets a ≤60s signed preview URL; unrelated User B gets `ErrForbiddenAssetOwner` (`403`).
+4. `TestAssetService_R2StreamForwardMultipartUsesPipe`: streams an R2 staged image to a mock legacy Java `multipart/form-data` endpoint and verifies identical SHA-256 bytes received.
+
+- [ ] **Step 2: Run tests to verify failure**
+
+Run: `go test ./internal/asset/... -v` (Cwd: `hub/`)
+Expected: FAIL.
+
+- [ ] **Step 3: Implement `hub/internal/asset/store.go` and `hub/internal/asset/service.go`**
+
+Implement `InMemoryAssetStore`, `InMemoryBlobStore`, `PresignR1`/`ConfirmR1`, `UploadR2` (with `io.LimitReader` hard size cap + MIME sniffing), ≤60s `GetPreviewURL` ACL check, and `io.Pipe`-backed `StreamForwardMultipart`.
+
+- [ ] **Step 4: Run tests to verify pass**
+
+Run: `go test ./internal/asset/... -v` (Cwd: `hub/`)
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add -- hub/internal/asset/
+git commit -m "feat(hub): add dual-mode Resource/Asset Service (R1 Direct-to-OSS presign & R2 Hub staging bucket)"
+```
+
+---
+
+### Task 9: Proactive Trigger Dispatcher, Control Plane API, Hub Binary & `fde-cli` Sidecar
 
 **Files:**
 - Create: `hub/internal/notify/scheduler.go`
@@ -451,19 +513,20 @@ git commit -m "feat(hub): add Streamable HTTP Remote MCP server with hierarchica
 - Create: `hub/cmd/fde-cli/main.go`
 
 **Interfaces:**
-- Consumes: `pack`, `celengine`, `auth`, `pipeline`, `workspace`, `approval`, `mcp`
+- Consumes: `pack`, `celengine`, `auth`, `pipeline`, `workspace`, `approval`, `mcp`, `asset`
 - Produces:
   - `type ChannelDispatcher interface { SendCard(ctx context.Context, msg NotificationCard) error }`
   - `func (s *Scheduler) EvaluateTrigger(ctx context.Context, packID, triggerID string, eventPayload map[string]any) (bool, error)` (runs trigger pipeline → evaluates `cel-go` alert condition → pre-opens workspace draft → dispatches card)
-  - Control Plane HTTP routes under `/control/v1/`: `POST /packs/install`, `POST /packs/:id/rollback`, `POST /kill-switches`, `DELETE /kill-switches/:id`, `POST /users/:id/revoke`, `GET /audit`, `POST /changes/:id/resolve-manual`
-  - `fde-cli` subcommands: `validate <packDir>`, `eval-cel --expr ... --data ...`, `run-pipeline <packDir> <capabilityId> --input ... --trace` (outputs JSON `StepTrace[]` for FDE Studio Step Inspector)
+  - Control Plane HTTP routes under `/control/v1/`: `POST /packs/install` (enforces `connector.env == hub.env`), `POST /packs/:id/rollback`, `POST /kill-switches`, `DELETE /kill-switches/:id`, `POST /users/:id/revoke`, `GET /audit`, `POST /changes/:id/resolve-manual`
+  - `fde-cli` subcommands: `validate <packDir>`, `eval-cel --expr ... --data ...`, `run-pipeline <packDir> <capabilityId> --input ... --trace` (outputs JSON `StepTrace[]` for FDE Studio Step Inspector; physically blocks `env == "prod"` mutation endpoints with `ErrProdWriteForbiddenInLocalMode`)
 
 - [ ] **Step 1: Write failing tests in `hub/internal/notify/scheduler_test.go` and `hub/internal/control/api_test.go`**
 
 Test cases:
 1. `TestScheduler_CronAndWebhookTriggerOpensDraftAndSendsCard`: mock inventory check returns `stock: 3 < 10`, `cel-go` alert predicate returns `true`, scheduler opens a draft workspace with suggested replenishment quantities and invokes `ChannelDispatcher.SendCard` with workspace URL.
 2. `TestControlAPI_KillSwitchAndRevokeImmediatelyBlockMCPAndApproval`: `POST /control/v1/kill-switches` (`module`, `readonly`) blocks subsequent staging; `POST /control/v1/changes/:id/resolve-manual` unlocks object and records audit.
-3. `TestControlAPI_RequiresAdminAuth`: missing admin credential returns `401`.
+3. `TestControlAPI_PackInstallEnforcesEnvironmentLock` *(Review Focus #6)*: installing a pack with `dev` connectors into a `prod` Hub returns `400 ErrEnvMismatch`; matching `prod` pack succeeds.
+4. `TestControlAPI_RequiresAdminAuth`: missing admin credential returns `401`.
 
 - [ ] **Step 2: Run tests to verify failure**
 
@@ -472,7 +535,7 @@ Expected: FAIL.
 
 - [ ] **Step 3: Implement `notify/scheduler.go`, `control/api.go`, `cmd/hub/main.go`, and `cmd/fde-cli/main.go`**
 
-Keep `cmd/hub/main.go` configurable via env vars (supporting in-memory dev mode and PG+Redis prod mode) and `cmd/fde-cli/main.go` completely zero-backend (local files only).
+Keep `cmd/hub/main.go` configurable via env vars (`HUB_ENV=dev|staging|prod`, supporting in-memory dev mode and PG+Redis prod mode, mounting MCP + Workspace WS/SSE + Approval + Asset `/api/v1/assets/*` + Control Plane) and `cmd/fde-cli/main.go` completely zero-backend (local files only, rejecting any `env == "prod"` mutation execution with `ErrProdWriteForbiddenInLocalMode`).
 
 - [ ] **Step 4: Run tests and verify both binaries build cleanly (without committing build binaries!)**
 
@@ -483,12 +546,12 @@ Expected: PASS and clean builds to `/tmp/` (repo working tree untouched by binar
 
 ```bash
 git add -- hub/internal/notify/ hub/internal/control/ hub/cmd/hub/main.go hub/cmd/fde-cli/main.go
-git commit -m "feat(hub): add proactive trigger scheduler, control plane API, hub binary, and zero-backend fde-cli sidecar"
+git commit -m "feat(hub): add proactive trigger scheduler, control plane API with env lock, hub binary, and fde-cli sidecar"
 ```
 
 ---
 
-### Task 9: Two Phase-1 Benchmark Packs & End-to-End Integration Suite
+### Task 10: Two Phase-1 Benchmark Packs & End-to-End Integration Suite
 
 **Files:**
 - Create: `hub/examples/packs/store-replenish/pack.yaml`
@@ -497,22 +560,23 @@ git commit -m "feat(hub): add proactive trigger scheduler, control plane API, hu
 
 **Interfaces:**
 - Consumes: entire `hub/internal/*` stack
-- Produces: runnable end-to-end verification proving both Phase-1 benchmark scenarios against mock legacy Java backends (with only `Query` + `Save` + `Readback` endpoints).
+- Produces: runnable end-to-end verification proving both Phase-1 benchmark scenarios against mock legacy Java + OSS backends (with only `Query` + `Save` + `Readback` + `OSS Presign` endpoints).
 
 - [ ] **Step 1: Author the 2 benchmark packs (`store-replenish/pack.yaml` and `mall-listing/pack.yaml`)**
 
-- **Benchmark A (`store-replenish`)**: Store morning replenishment & near-expiry discount approval (`parallel` fetch of POS sales + WMS stock + cost price → official A2UI Core Catalog form/Diff surface → `cel-go` hard guardrail blocking `sale_price < cost_price * 0.8` → routing `< 0.75` discount to `ROUTE_FINANCE_MANAGER` → non-idempotent write + readback + proactive morning stock trigger).
-- **Benchmark B (`mall-listing`)**: Product listing + lightweight mall floor subset (`sequence` + `for_each(max_items: 20, concurrency: 3)` SKU enrichment → A2UI Surface with stable-ID atomic ops `replace_slot_sku` & `update_floor_title` → WS real-time hot push → frozen read-only snapshot for approver → `MCP Apps ui://` and L2 WeCom degradation).
+- **Benchmark A (`store-replenish`)**: Store morning replenishment & near-expiry discount approval (`parallel` fetch of POS sales + WMS stock + cost price → official A2UI Core Catalog form/Diff surface → `R2` staging bucket policy for damaged/near-expiry photo evidence → `cel-go` hard guardrail blocking `sale_price < cost_price * 0.8` → routing `< 0.75` discount to `ROUTE_FINANCE_MANAGER` → non-idempotent write + readback + proactive morning stock trigger).
+- **Benchmark B (`mall-listing`)**: Product listing + lightweight mall floor subset (`sequence` + `for_each(max_items: 20, concurrency: 3)` SKU enrichment → `R1` Direct-to-OSS presign policy for product main images → A2UI Surface with stable-ID atomic ops `replace_slot_sku`, `attach_product_image`, & `update_floor_title` → WS real-time hot push → frozen read-only snapshot for approver → `MCP Apps ui://` and L2 WeCom degradation).
 
 - [ ] **Step 2: Write end-to-end integration tests in `hub/examples/integration_test.go`**
 
-Verify 6 full scenarios across both packs:
-1. `TestE2E_BenchmarkA_StoreReplenishAndDiscountApproval`: full MCP discovery → parallel pipeline → workspace draft → CEL guardrail blocks illegal 5-折 discount → valid 7-折 routes to manager approval → human confirm executes Java save once + readback + PG audit.
-2. `TestE2E_BenchmarkB_MallListingMultiTabAndLiveWS`: open listing + floor workspaces in same conversation → stable-ID atomic op pushes live WS update → stale `base_version` rejected with `409` → approver reads frozen snapshot → L3 returns `ui://` and L2 returns WeCom card + H5 URL.
+Verify 7 full scenarios across both packs:
+1. `TestE2E_BenchmarkA_StoreReplenishAndDiscountApproval`: full MCP discovery → parallel pipeline → workspace draft → R2 evidence photo upload + 60s preview → CEL guardrail blocks illegal 5-折 discount → valid 7-折 routes to manager approval → human confirm executes Java save once + readback + PG audit.
+2. `TestE2E_BenchmarkB_MallListingMultiTabR1OSSAndLiveWS`: open listing + floor workspaces in same conversation → R1 Direct-to-OSS presign + upload to mock OSS + confirm `AssetRef` (while inline Base64 injection is rejected) → stable-ID atomic op pushes live WS update → stale `base_version` rejected with `409` → approver reads frozen snapshot → L3 returns `ui://` and L2 returns WeCom card + H5 URL.
 3. `TestE2E_NonIdempotentTimeoutManualReviewFlow`: simulated timeout locks object, blocks duplicate stage, resolves via Control API.
 4. `TestE2E_ProactiveMorningStockAlert`: low stock triggers Cron evaluation, pre-opens draft workspace, dispatches alert card.
 5. `TestE2E_KillSwitchAndRevocation`: 3-second kill-switch and `pe` bump immediately stop writes while reads remain controlled.
-6. `TestE2E_FdeCliValidateAndStepTrace`: invoke `fde-cli validate` and `run-pipeline --trace` logic against both benchmark packs, verifying 0 lint errors and complete `StepTrace` output.
+6. `TestE2E_FdeCliValidateStepTraceAndProdWriteBlock` *(Review Focus #6)*: invoke `fde-cli` validation and `run-pipeline --trace` logic against both benchmark packs (0 lint errors + complete `StepTrace`), and verify calling a `prod` mutation connector in local CLI mode is blocked with `ErrProdWriteForbiddenInLocalMode`.
+7. `TestE2E_ControlPlaneRejectsEnvMismatchInstall`: Control Plane running in `prod` rejects installing `dev` pack with `ErrEnvMismatch`.
 
 - [ ] **Step 3: Run full `hub/` test suite with race detector**
 
@@ -529,7 +593,7 @@ git commit -m "test(hub): add store-replenish and mall-listing benchmark packs w
 ---
 
 ## Self-Review Checklist Verified
-- **Spec coverage:** Every Enterprise Hub & CLI requirement from spec §1–§9 (OAuth 2.1 RFC 9728/8707 + 3-mode downstream auth + No Token Passthrough + `approve` split, 6-operator bounded Rx pipeline + `cel-go` unified engine, Workspace State Bus with stable-ID atomic ops & multi-tab focus, two-phase approval + CEL hard guardrails + frozen approver snapshot + non-idempotent lock, hierarchical MCP discovery + L0–L3 + `MCP Apps ui://`, proactive triggers, Control Plane API, zero-backend `fde-cli` sidecar) maps directly to Tasks 1–9. React 19 A2UI Core Catalog/Hosted H5/WeCom Bot Adapter and Tauri 2 FDE Studio Desktop are cleanly isolated into Plan 2 and Plan 3.
-- **Review Focus:** All 5 failure modes are pinned to explicit tests across Tasks 1, 3, 4, 5, and 6.
-- **Type consistency:** All cross-task types (`Pack`, `Principal`, `ExecutionResult`, `Workspace`, `AtomicAction`, `ChangePlan`) are declared in `Interfaces` blocks and reused consistently.
+- **Spec coverage:** Every Enterprise Hub & CLI requirement from spec §1–§9 (OAuth 2.1 RFC 9728/8707 + 3-mode downstream auth + No Token Passthrough + `approve` split, 6-operator bounded Rx pipeline + `cel-go` unified engine, Workspace State Bus with stable-ID atomic ops, Base64 guard & multi-tab focus, two-phase approval + CEL hard guardrails + frozen approver snapshot + non-idempotent lock, dual-mode Resource/Asset Service `R1` Direct-to-OSS / `R2` Hub Staging Bucket, `dev/staging/prod` physical env isolation lock, hierarchical MCP discovery + L0–L3 + `MCP Apps ui://`, proactive triggers, Control Plane API, zero-backend `fde-cli` sidecar) maps directly to Tasks 1–10. React 19 A2UI Core Catalog/Hosted H5/WeCom Bot Adapter and Tauri 2 FDE Studio Desktop are cleanly isolated into Plan 2 and Plan 3.
+- **Review Focus:** All 6 failure modes are pinned to explicit tests across Tasks 1, 3, 4, 5, 6, 8, 9, and 10.
+- **Type consistency:** All cross-task types (`Pack`, `AssetPolicy`, `Principal`, `ExecutionResult`, `Workspace`, `AtomicAction`, `AssetRef`, `ChangePlan`) are declared in `Interfaces` blocks and reused consistently.
 - **Git hygiene:** Build verification outputs strictly to `/tmp/` so no compiled binaries or runtime outputs enter the git repository.

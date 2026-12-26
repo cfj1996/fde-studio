@@ -132,9 +132,9 @@ flowchart LR
 
 | 类别 | 具体模块 | 技术栈与基础设施形态 |
 | :--- | :--- | :--- |
-| **保持零后端** | **FDE Studio（桌面端）**：API 接入建模、6 算子异步管道与 CEL 静态类型校验、A2UI 模板设计、外部 IDE 协同、本地扩展包预编译、本地 L0–L3 与 Step Inspector 仿真、Git 管理、打包 | **Tauri 2 + React 19 + TypeScript + 本地 Go CLI Sidecar**（零外部后端依赖，FDE 关机对生产零影响） |
-| **唯一常驻服务（Enterprise Hub）** | 1. **能力包管理与隔离层**：按业务域安装/升级/回滚/命名空间隔离<br>2. **增强 MCP 网关**：分层动态工具发现 + L0–L3 协商 + `MCP Apps (ui://)` 自动封装<br>3. **受限异步管道执行器**：6 算子并发编排（Go `errgroup`）+ `cel-go` 数据变换<br>4. **工作区服务**：Redis 临时态 + WS/SSE 状态总线 + 托管 React 19 A2UI 渲染器与扩展包<br>5. **安全治理与 CEL 引擎**：身份桥接、确定性护栏、审批拦截、DLP/DLM、审计熔断<br>6. **主动触达调度**：Cron 巡检 / Webhook 推送 | **Go 单二进制多副本 + `google/cel-go` + PostgreSQL + 高可用 Redis + React 19 静态产物托管**；**无 LLM 对话循环、无容器化代码沙盒**；支持手机/企微时仅对外暴露 DMZ HTTPS，10 个内网 Java 系统零公网暴露 |
-| **外部独立层（不在核心底座内）** | **各类 MCP Client**：Codex / Gemini / Claude、企微/钉钉 AI 助理、企业现有 Dify，或按需独立部署的极简企微自建应用 Bot 壳子（处理 5 秒异步 ACK、语音 ASR / 图片识图） | 严格与核心底座解耦，企业按自身现状自由选配 |
+| **保持零后端** | **FDE Studio（桌面端）**：API 接入建模与 `dev/staging/prod` 环境隔离锁、6 算子异步管道与 CEL 静态类型校验、资产上传策略（R1/R2）配置、A2UI 模板设计、外部 IDE 协同、本地扩展包预编译、本地 L0–L3 与 Step Inspector 仿真、Git 管理、打包 | **Tauri 2 + React 19 + TypeScript + 本地 Go CLI Sidecar**（零外部后端依赖，本地模式物理阻断 `prod` 写调用，FDE 关机对生产零影响） |
+| **唯一常驻服务（Enterprise Hub）** | 1. **能力包管理与隔离层**：按业务域安装/升级/回滚/命名空间与环境锁隔离<br>2. **增强 MCP 网关**：分层动态工具发现 + L0–L3 协商 + `MCP Apps (ui://)` 自动封装<br>3. **受限异步管道执行器**：6 算子并发编排（Go `errgroup`）+ `cel-go` 数据变换<br>4. **工作区与资源资产服务**：Redis 临时态 + WS/SSE 状态总线 + 托管 React 19 A2UI 渲染器 + **R1 业务 OSS 直传签发 / R2 临时暂存桶**<br>5. **安全治理与 CEL 引擎**：身份桥接、确定性护栏、审批拦截、DLP/DLM、审计熔断<br>6. **主动触达调度**：Cron 巡检 / Webhook 推送 | **Go 单二进制多副本 + `google/cel-go` + PostgreSQL + 高可用 Redis + 对象存储（S3/OSS/MinIO）+ React 19 静态产物托管**；**无 LLM 对话循环、无多模态推理模型、无容器化代码沙盒**；支持手机/企微时仅对外暴露 DMZ HTTPS，10 个内网 Java 系统零公网暴露 |
+| **外部独立层（不在核心底座内）** | **各类 MCP Client**：Codex / Gemini / Claude、企微/钉钉 AI 助理、企业现有 Dify，或按需独立部署的极简企微自建应用 Bot 壳子（负责 5 秒异步 ACK 及前置多模态处理：语音 ASR、拍照 OCR/识图、条码解析） | 严格与核心底座解耦，企业按自身现状自由选配；后续自有 App 亦复用同一前置多模态与标准 MCP 边界 |
 
 ### 5.2 交互形态与 L0–L3 务实降级矩阵
 
@@ -216,6 +216,33 @@ flowchart LR
 - **审批与主动推送**：高危操作支持企微模板卡片确认或直接调用企微原生审批 API（审批通过回调底座放行执行）；主动巡检直接调企微应用消息 API 推送带按钮模板卡片。
 - **网络拓扑隔离**：仅 Enterprise Hub 对外暴露 DMZ 公网 HTTPS（配置为企微可信域名与回调地址），企业内网 10 个存量 Java 系统零公网暴露。
 
+### 6.7 资源与媒体服务（Agent 前置多模态 + R1 业务 OSS 直传 / R2 临时暂存桶）
+将“语义理解”与“二进制文件承载”严格解耦，避免把 Enterprise Hub 做成重型媒体代理或 AI 推理集群：
+- **前置多模态边界（全部留在上层 Agent / 客户端）**：
+  - 语音转文字（ASR）、拍照 OCR（送货单/价签/发票）、条码/二维码识别与图像理解，全部由**外部 MCP Client（Codex / Gemini / 企微 Bot 壳子，以及后续自建 App）前置处理**；
+  - Enterprise Hub 不部署任何语音或视觉推理模型，只接收前置提取后的**结构化业务字段** + 轻量**资产引用（`AssetRef`）**。
+- **硬红线：严禁 Base64 进 Redis 与 LLM 上下文**：
+  - Workspace Redis `Data Model` 与 MCP Tool 入参/出参**只允许存放结构化 `AssetRef`（`{ asset_id, mode, provider, bucket, object_key, mime, size, sha256 }`）**；
+  - Workspace State Bus 主动拦截包含内联 `data:*;base64,...` 或超长二进制字符串的变更请求，防止 Redis 爆内存、WS 广播卡顿与 LLM Token 爆炸。
+- **双模式资源通道（由 FDE 在能力包连接器/字段上按需配置 `asset_policy`）**：
+  1. **模式 R1（业务原生 OSS 直传 · 商城主图/商品素材等首选）**：
+     - **适用**：目标业务系统（如商城、商品中心、CMS）本身已使用阿里云 OSS / 腾讯 COS / 华为 OBS / 私有 MinIO，且最终保存接口直接接收 `object_key` 或 CDN URL。
+     - **链路**：前端（托管 H5 / MCP Apps 侧边栏 / 自建 App）请求 Hub `POST /api/v1/assets/presign` → Hub 校验 `ownerId`、`namespace` 与包声明的 `MIME / max_size / max_count` 白名单 → Hub 向目标业务系统的「OSS 签发接口」（或企业统一 OSS 的该域专属前缀）申请**短时（≤5 分钟）直传凭证（Presigned PUT URL / 限定前缀 STS）**返回前端 → **前端直传业务 OSS（大文件零流量穿透 Enterprise Hub）** → 上传后回调 Hub 登记 `AssetRef` 并写入 Workspace `Data Model`。
+     - **孤儿文件治理（现实代价直面）**：R1 签发优先指向业务 OSS 的临时前缀（如 `fde-staging/{namespace}/{date}/`）并依赖 OSS Bucket 生命周期规则（如 7 天自动清理），待审批提交落库后由业务接口或回调转正；若老系统只认正式目录、不支持临时前缀转正，则在包配置中显式标记 `direct_final_bucket` 并在治理面板标注孤儿风险，不伪装无副作用。
+     - **直传安全**：Presigned URL 必须绑定固定 `Content-Type` 与 `Content-Length` 上限；业务 OSS 需为托管 H5 / App 域名配置精确 CORS 白名单。
+  2. **模式 R2（底座临时暂存桶 · 兜底无 OSS 老系统、企微 `MediaId` 转存与审批凭证）**：
+     - **适用**：无 OSS、仅接收 `multipart/form-data` 或内网文件 URL 的老仓配/财务 Java 系统；企微外部 Bot 拉取的临时 `MediaId` 证据图（企微侧仅存 3 天）；员工上传的临时 Excel 补货/对账单。
+     - **链路**：文件上传至 Enterprise Hub 托管的隔离 Staging Bucket（S3/MinIO 兼容，路径 `staging/{namespace}/{workspace_id}/{asset_id}`），严格校验 MIME/扩展名/大小白名单与 `ownerId + namespace` ACL；元数据绑定 DLM TTL（随草稿自动清理，审批通过的凭证转入只读审计保留期）。
+     - **安全预览与提交转交**：Staging Bucket **禁止公网匿名读**；前端/审批人看图时由 Hub 验权后按需签发**极短时（≤60 秒）只读签名预览 URL**；审批通过调用老 Java 保存接口时，按目标接口能力签发一次性内网下载 URL 或由 Hub 以**流式管道（`io.Pipe`）**转发 `multipart/form-data`，绝不整文件读入内存。
+
+### 6.8 环境物理隔离锁（`dev / staging / prod`）与分期预留边界
+- **环境物理隔离锁（一期必做）**：
+  - 每个能力包连接器绑定必须显式声明目标环境 `env`（`dev | staging | prod`），并与运行中的 Enterprise Hub 实例环境严格校验匹配，禁止将测试环境连接器误推入生产底座；
+  - 本地 `fde-cli` 与 FDE Studio 仿真器默认处于 `local_dev` 模式，**从代码层物理禁止向 `env == "prod"` 的 `mutation` 写端点发起任何请求**（直接返回 `ErrProdWriteForbiddenInLocalMode`）；如研发排查需对 `prod` 读端点联调，必须显式传入只读放行参数并强制落审计日志。
+- **两项明确后置至 Phase 1.5 / Phase 2 的扩展边界（一期不铺摊子）**：
+  1. **长耗时异步作业（`AsyncJob`，>10 秒）**：一期 6 算子管道硬上限 30 秒，覆盖绝大多数交互式查询与写操作；对未来需跑数分钟的财务全量大表导出/批量对账，协议仅预留 `202 Accepted + job_id` 响应契约，异步任务队列与完成推送留待 Phase 1.5/2。
+  2. **企微 / HR 组织架构树增量同步**：一期采用「IdP / 企微 OAuth2 统一登录 + 管理员/CSV 门店角色授权 + Redis `pe` 3 秒手动/API 撤权」即可闭环 2~3 个标杆系统；全公司组织架构树自动增量同步与离职 Webhook 联动留待 Phase 2。
+
 ---
 
 ## 7. FDE Studio（桌面端）核心功能清单（分期收敛）
@@ -224,7 +251,8 @@ FDE Studio 面向 FDE / 研发与治理人员，采用 **Tauri 2 + React 19 + �
 
 ### 模块 1｜能力源接入、异步管道与 CEL 建模（Connectors, Pipeline & CEL）
 - **一期必做**：
-  - 导入存量 Java 系统的 OpenAPI / HTTP 接口契约，支持多环境（Dev/Staging/Prod）与连接器插槽抽象（研发态连 Mock/测试，企业部署时绑定真实端点），本地调试凭证与包产物物理隔离。
+  - 导入存量 Java 系统的 OpenAPI / HTTP 接口契约，支持多环境（`dev / staging / prod`）物理隔离锁与连接器插槽抽象（研发态连 Mock/测试，企业部署时绑定真实端点），本地调试凭证与包产物物理隔离。
+  - **资产上传策略配置（R1 / R2）**：按能力/字段声明文件与图片走 **R1 业务原生 OSS 直传**（绑定签发接口或前缀 + CORS/孤儿清理策略）还是 **R2 底座临时暂存桶**，配置 MIME、单文件体积与数量硬上限。
   - **6 算子受限异步管道编排器**：按 `sequence / parallel / for_each / paginate / switch / fallback` 编排多接口聚合，强制配置 `max_items / concurrency / max_pages / timeout` 硬上限，静态检查无环与端点白名单。
   - 封装语义化 Tool、分层域路由元数据与**领域语义原子动作**，绑定「查询管道 → 临时态 → 保存」三段式数据流与基线冲突策略。
   - **Google `cel-go` 数据与规则工作台**：通过本地 Go CLI 提供真实 `cel-go` **编译期静态类型校验**与样本数据演练（Playground），覆盖字段裁剪、过滤、映射与派生计算。
@@ -245,7 +273,7 @@ FDE Studio 面向 FDE / 研发与治理人员，采用 **Tauri 2 + React 19 + �
 
 ### 模块 4｜本地全链路多端仿真器与 Step Inspector（Local Simulator）
 - **一期必做**：
-  - 零部署依赖，内置同一套官方 React 19 A2UI 渲染器与本地 Go 管道执行器，本地一键切换 **L2 企微卡片+托管 H5 / L0 纯文本+链接 / L3 `MCP Apps (ui://)` 桌面侧边栏与移动抽屉** 视角验证降级效果。
+  - 零部署依赖，内置同一套官方 React 19 A2UI 渲染器与本地 Go 管道执行器（物理阻断 `prod` 写调用），本地一键切换 **L2 企微卡片+托管 H5 / L0 纯文本+链接 / L3 `MCP Apps (ui://)` 桌面侧边栏与移动抽屉** 视角验证降级效果。
   - **管道单步快照调试（Step Inspector）**：逐节点展开 6 算子管道每一步的输入、输出、耗时、`null` 值与 `cel-go` 过滤结果，彻底消除异步编排排障黑盒。
   - 内置本地模拟 State Bus 与 Mock 数据回归，实测**分层工具发现、稳定 ID 原子动作热更新、CEL 硬护栏拦截、高危审批只读快照渲染**及断线重连恢复。
 - **二期增强**：同会话多包多 Tab 复杂并发联调回放与自动化评测报告。
