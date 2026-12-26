@@ -194,8 +194,18 @@ flowchart LR
     4. **自家 App（桌面 + 移动）工作区容器**通过离线缓存 WebView 直接运行（外框语音条、拍照扫码、多 Tab 切换器走原生）。
   - **补齐 `MCP Apps` 短板**：渲染器壳子内部状态统一连回底座的**远程 Workspace State Bus（Redis + WS/SSE）**，不依赖易断的本地 `postMessage` 持久化状态，从而兼容移动端杀后台与企微断联。
 
-### 6.5 身份桥接与异步/无人值守执行规则
-- **在线交互**：优先走企业统一 SSO / OAuth2 身份透传；对未接入统一 SSO 的老系统，由底座身份桥接模块维护受控工号映射。
+### 6.5 通用授权模型：前门标准 OAuth 2.1 / OIDC + 后门 3 模式连接器适配
+对齐 Google OAuth 2.1 / OIDC 国际标准与 MCP 最新授权规范（`2026-07-28`），保证**一线员工永远只做 1 次登录**，同时兼容 10 个异构老 Java 系统：
+- **前门统一标准 OAuth 2.1 / OIDC（Enterprise Hub 作为纯净 Resource Server，不自造密码登录页）**：
+  - 独立认证中心（对接企业现有 OIDC/SSO，或部署标准开源件如 Keycloak / Dex 接企微扫码）负责认证与签发短时 **RS256 JWT（5–10 分钟）**；
+  - 桌面 Agent（Codex / Gemini / Claude）仅需配置 1 行 URL（`https://hub.company.com/mcp`），底座按 **RFC 9728** 返回 `401` + `WWW-Authenticate` 及 `/.well-known/oauth-protected-resource`，由客户端自动完成 PKCE + **RFC 8707 `resource`/`aud` 绑定** + 扫码授权与系统钥匙串存票；客户端注册优先采用**企业预注册白名单 + CIMD**，慎开匿名动态注册；
+  - 企微 / 钉钉自建应用服务端通过 **RFC 8693 Token Exchange（或 MCP `ID-JAG`）** 凭可信 `userid` 静默换取同款短时 JWT，零弹窗免登；
+  - **严禁 Token 透传（No Token Passthrough）**，配合 Redis 策略版本号 `pe` 实现 3 秒内离职/调店撤权。
+- **`read / stage` 与 `approve` 强制拆票**：前门发给任何 Agent 客户端的 OAuth Token 永远封顶 `read` 与 `stage`；高危写操作的 `approve` 凭证仅发给真人在托管页/企微独立验身后的短时确认会话。
+- **后门 3 模式下游连接器认证（在 FDE Studio 按各系统现状勾选）**：
+  1. **模式 1（标准首选 · OAuth 2.1 / OBO 换证）**：已接统一 SSO 的系统，底座后台换发下游专用短时 Token；
+  2. **模式 2（老 Java 轻改 · 内网签名委托头 + 工号映射）**：未接统一 SSO 的内部老系统，底座查工号映射表并以 `X-Hub-Sig` + `X-Act-As-User` + `X-Site-Id` 调用，老系统入口加轻拦截器验签后直接复用原权限；
+  3. **模式 3（黑盒老系统 · 受控服务账号 / 加密托管凭证）**：彻底改不动的系统走受控服务账号或单用户首次加密托管凭证，由 Enterprise Hub 的 RBAC + `cel-go` 死守权限边界。
 - **异步审批与早班定时巡检**：允许企业管理员在安装能力包时，为特定定时巡检或延时审批落库动作显式绑定**最小权限受控服务身份/离线委托**（优先复用原业务系统 Webhook 事件触发），审计日志同时记录“原发起人 + 审批人 + 实际执行身份”。
 
 ### 6.6 企业微信 / 钉钉端到端落地机制
