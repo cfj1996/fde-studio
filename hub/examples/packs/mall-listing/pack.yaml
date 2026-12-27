@@ -1,0 +1,392 @@
+manifest:
+  id: mall-listing
+  name: Mall Product Listing & Lightweight Floor Subset
+  namespace: mall
+  version: 1.0.0
+  description: Benchmark B pack for product listing with for_each SKU enrichment, R1 Direct-to-OSS main image upload, lightweight mall floor editor with stable-ID atomic actions, and EXTERNAL DLP masking of cost_price.
+  owner: mall-fde-team
+
+connectors:
+  mall-api:
+    id: mall-api
+    name: Mall Operations & Floor Decor System
+    env: dev
+    base_url: http://mall-api.dev.internal
+    auth_mode: hub_signed_header
+    auth_config:
+      system_id: mall-api
+    permission_provider:
+      endpoint_id: get_user_permissions
+      permissions_expr: resp.permissions
+      data_scopes_expr: '"data_scopes" in resp ? resp.data_scopes : {}'
+      cache_ttl_seconds: 180
+    resilience:
+      circuit_breaker:
+        failure_threshold: 5
+        open_timeout_seconds: 30
+        half_open_max_requests: 2
+      bulkhead:
+        max_concurrent: 25
+      rate_limit:
+        requests_per_second: 60
+        burst: 120
+    endpoints:
+      get_user_permissions:
+        id: get_user_permissions
+        method: GET
+        path: /api/mall/permissions
+        kind: query
+        timeout: 3s
+        description: Federated getUserPermissions endpoint for mall operators and approvers.
+      list_candidate_skus:
+        id: list_candidate_skus
+        method: GET
+        path: /api/mall/candidates
+        kind: query
+        timeout: 5s
+        description: Fetch candidate SKUs pending product listing.
+      presign_product_image:
+        id: presign_product_image
+        method: POST
+        path: /api/mall/oss/presign
+        kind: query
+        timeout: 5s
+        description: Issue short-lived R1 Direct-to-OSS presigned PUT credentials for product main images.
+      publish_listing:
+        id: publish_listing
+        method: POST
+        path: /api/mall/listings/publish
+        kind: mutation
+        idempotent: true
+        timeout: 10s
+        description: Publish product listing batch to mall storefront.
+      get_listing:
+        id: get_listing
+        method: GET
+        path: /api/mall/listings/readback
+        kind: query
+        timeout: 5s
+        description: Readback verification of published product listing.
+      get_floor:
+        id: get_floor
+        method: GET
+        path: /api/mall/floors/{floor_id}
+        kind: query
+        timeout: 5s
+        description: Fetch lightweight mall floor slots and header metadata.
+      save_floor:
+        id: save_floor
+        method: POST
+        path: /api/mall/floors/{floor_id}/save
+        kind: mutation
+        idempotent: false
+        timeout: 10s
+        description: Save updated mall floor subset configuration.
+
+  wms-api:
+    id: wms-api
+    name: WMS SKU Enrichment Service
+    env: dev
+    base_url: http://wms-api.dev.internal
+    auth_mode: hub_signed_header
+    auth_config:
+      system_id: wms-api
+    resilience:
+      circuit_breaker:
+        failure_threshold: 5
+        open_timeout_seconds: 30
+        half_open_max_requests: 2
+      bulkhead:
+        max_concurrent: 20
+      rate_limit:
+        requests_per_second: 50
+        burst: 100
+    endpoints:
+      get_sku_detail:
+        id: get_sku_detail
+        method: GET
+        path: /api/wms/skus/{sku_id}
+        kind: query
+        timeout: 5s
+        description: Fetch inventory, cost_price, and specifications for an individual SKU.
+
+asset_policies:
+  product_main_image_r1:
+    id: product_main_image_r1
+    mode: r1_direct_oss
+    connector_id: mall-api
+    presign_endpoint_id: presign_product_image
+    staging_prefix: staging/mall-images
+    direct_final_bucket: false
+    allowed_mimes:
+      - image/jpeg
+      - image/png
+      - image/webp
+    max_size_bytes: 10485760
+    max_count: 10
+    ttl_seconds: 86400
+
+surfaces:
+  mall_listing_surface:
+    id: mall_listing_surface
+    version: 1.0.0
+    title: Mall Product Listing Workbench
+    catalog: a2ui-core-v1
+    components:
+      - id: listing_header
+        type: PageHeader
+        props:
+          titleBinding: title
+      - id: sku_grid
+        type: EditableTable
+        props:
+          dataBinding: items
+          rowKey: sku_id
+      - id: main_image_uploader
+        type: DirectOSSUploader
+        props:
+          policyId: product_main_image_r1
+          dataBinding: main_image
+          actionId: attach_product_image
+      - id: diff_preview
+        type: DiffPreview
+        props:
+          readOnlyOnApproval: true
+
+  mall_floor_surface:
+    id: mall_floor_surface
+    version: 1.0.0
+    title: Mall Floor Lightweight Editor
+    catalog: a2ui-core-v1
+    components:
+      - id: floor_title_input
+        type: TextInput
+        props:
+          dataBinding: title
+          actionId: update_floor_title
+      - id: floor_slots
+        type: SlotGrid
+        props:
+          dataBinding: slots
+          slotKey: slot_id
+          actionId: replace_slot_sku
+      - id: floor_banner_upload
+        type: DirectOSSUploader
+        props:
+          policyId: product_main_image_r1
+          dataBinding: main_image
+          actionId: attach_product_image
+      - id: diff_preview
+        type: DiffPreview
+        props:
+          readOnlyOnApproval: true
+
+capabilities:
+  mall.product.listing:
+    id: mall.product.listing
+    name: Mall Product Listing
+    description: Load candidate listing SKUs and enrich inventory/cost via bounded for_each, attach R1 Direct-to-OSS product images, and publish after ops approval.
+    domain: mall
+    required_permissions:
+      connector_id: mall-api
+      match: ALL
+      keys:
+        - mall:sku:publish
+    approval_permissions:
+      connector_id: mall-api
+      match: ALL
+      keys:
+        - mall:sku:approve
+    input_schema:
+      type: object
+      properties:
+        category:
+          type: string
+          description: Product category to load candidate SKUs for.
+    query_pipeline:
+      timeout: 15s
+      steps:
+        - id: listing_seq
+          op: sequence
+          steps:
+            - id: list_candidates
+              op: call
+              connector_id: mall-api
+              endpoint_id: list_candidate_skus
+              params:
+                category: '"category" in input ? string(input.category) : "seasonal"'
+              retry: 1
+            - id: enrich_skus
+              op: for_each
+              items_expr: steps.list_candidates.sku_ids
+              item_var: sku_id
+              max_items: 20
+              concurrency: 3
+              steps:
+                - id: sku_detail
+                  op: call
+                  connector_id: wms-api
+                  endpoint_id: get_sku_detail
+                  params:
+                    sku_id: string(item)
+                  retry: 1
+      output:
+        listing_id: steps.list_candidates.listing_id
+        title: steps.list_candidates.title
+        cost_price: steps.list_candidates.cost_price
+        items: steps.enrich_skus
+    surface_id: mall_listing_surface
+    asset_policy: product_main_image_r1
+    atomic_actions:
+      - id: replace_slot_sku
+        description: Replace a SKU on a stable slot_id or sku_id entry.
+        params_schema:
+          type: object
+          properties:
+            sku_id:
+              type: string
+            sale_price:
+              type: number
+            title:
+              type: string
+      - id: attach_product_image
+        description: Attach a confirmed R1 Direct-to-OSS AssetRef to the listing or SKU (never inline Base64).
+        params_schema:
+          type: object
+          properties:
+            main_image:
+              type: object
+          required:
+            - main_image
+      - id: update_floor_title
+        description: Update listing or floor title.
+        target_path: title
+        update_expr: string(input.title)
+        params_schema:
+          type: object
+          properties:
+            title:
+              type: string
+          required:
+            - title
+    guardrails:
+      - id: positive_sale_price
+        expr: draft.items.all(i, double(i.sale_price) > 0.0)
+        message: Every product listing SKU must have a positive sale_price.
+    approval_route_expr: '"ROUTE_MALL_OPS_LEAD"'
+    save_endpoint:
+      connector_id: mall-api
+      endpoint_id: publish_listing
+    readback_endpoint:
+      connector_id: mall-api
+      endpoint_id: get_listing
+    business_object_key_expr: '"mall:listing:" + string(draft.listing_id)'
+    idempotent: true
+    dlp_rules:
+      - id: mask_cost_price_external
+        condition: 'host.trust_tier == "EXTERNAL"'
+        path: cost_price
+        action: mask
+      - id: mask_items_cost_price_external
+        condition: 'host.trust_tier == "EXTERNAL"'
+        path: items.*.cost_price
+        action: mask
+    workspace_ttl_seconds: 86400
+
+  mall.floor.edit:
+    id: mall.floor.edit
+    name: Mall Floor Lightweight Editor
+    description: Edit lightweight mall floor slots using stable semantic IDs, attach R1 OSS images, and push live WS updates with optimistic version locking.
+    domain: mall
+    required_permissions:
+      connector_id: mall-api
+      match: ALL
+      keys:
+        - mall:floor:edit
+    approval_permissions:
+      connector_id: mall-api
+      match: ALL
+      keys:
+        - mall:floor:approve
+    input_schema:
+      type: object
+      properties:
+        floor_id:
+          type: string
+          description: Target mall floor identifier.
+    query_pipeline:
+      timeout: 10s
+      steps:
+        - id: load_floor
+          op: call
+          connector_id: mall-api
+          endpoint_id: get_floor
+          params:
+            floor_id: '"floor_id" in input ? string(input.floor_id) : "floor-home-01"'
+          retry: 1
+      output:
+        floor_id: steps.load_floor.floor_id
+        title: steps.load_floor.title
+        cost_price: steps.load_floor.cost_price
+        slots: steps.load_floor.slots
+    surface_id: mall_floor_surface
+    asset_policy: product_main_image_r1
+    deep_link_url: https://mall-admin.internal/decor/floor-editor
+    atomic_actions:
+      - id: replace_slot_sku
+        description: Replace the SKU displayed in a floor slot identified by stable slot_id.
+        params_schema:
+          type: object
+          properties:
+            slot_id:
+              type: string
+            sku_id:
+              type: string
+            sku_name:
+              type: string
+          required:
+            - slot_id
+            - sku_id
+      - id: attach_product_image
+        description: Attach a confirmed R1 Direct-to-OSS AssetRef to a floor banner or slot.
+        params_schema:
+          type: object
+          properties:
+            main_image:
+              type: object
+          required:
+            - main_image
+      - id: update_floor_title
+        description: Update the mall floor display title.
+        target_path: title
+        update_expr: string(input.title)
+        params_schema:
+          type: object
+          properties:
+            title:
+              type: string
+          required:
+            - title
+    guardrails:
+      - id: non_empty_floor_title
+        expr: size(string(draft.title)) > 0
+        message: Mall floor title must not be empty.
+    approval_route_expr: '"ROUTE_MALL_OPS_LEAD"'
+    save_endpoint:
+      connector_id: mall-api
+      endpoint_id: save_floor
+    readback_endpoint:
+      connector_id: mall-api
+      endpoint_id: get_floor
+    business_object_key_expr: '"mall:floor:" + string(draft.floor_id)'
+    idempotent: false
+    dlp_rules:
+      - id: mask_floor_cost_price_external
+        condition: 'host.trust_tier == "EXTERNAL"'
+        path: cost_price
+        action: mask
+      - id: mask_slot_cost_price_external
+        condition: 'host.trust_tier == "EXTERNAL"'
+        path: slots.*.cost_price
+        action: mask
+    workspace_ttl_seconds: 86400
