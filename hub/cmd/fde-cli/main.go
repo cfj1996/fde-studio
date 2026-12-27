@@ -16,7 +16,7 @@ import (
 	"github.com/cfj1996/fde-studio/hub/internal/auth"
 	"github.com/cfj1996/fde-studio/hub/internal/celengine"
 	"github.com/cfj1996/fde-studio/hub/internal/pack"
-	"github.com/cfj1996/fde-studio/hub/internal/pipeline"
+	"github.com/google/cel-go/cel"
 )
 
 const errCodeInvalidCELExpression = "INVALID_CEL_EXPRESSION"
@@ -35,11 +35,13 @@ type ValidateReport struct {
 type EvalCELReport struct {
 	OK     bool   `json:"ok"`
 	Kind   string `json:"kind"`
-	Result any    `json:"result"`
+	Result any    `json:"result,omitempty"`
+	Type   string `json:"type,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // localDownstreamAuth strips any inbound Authorization header (preserving No Token Passthrough)
-// and optionally attaches local dev headers without requiring any external backend.
+// and attaches local dev subject headers without requiring any external backend.
 type localDownstreamAuth struct{}
 
 func (localDownstreamAuth) Apply(_ context.Context, req *http.Request, _ pack.Connector, principal *auth.Principal) error {
@@ -79,6 +81,8 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 		return runEvalCEL(args[1:], stdout, stderr)
 	case "run-pipeline":
 		return runPipeline(args[1:], stdout, stderr)
+	case "package":
+		return runPackage(args[1:], stdout, stderr)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return 0
@@ -93,18 +97,23 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: fde-cli <command> [arguments]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Commands (zero-backend local sidecar for FDE Studio):")
-	fmt.Fprintln(w, "  validate <packDir> [--format json|text]")
+	fmt.Fprintln(w, "  validate <packDir> [--draft] [--format json|text]")
 	fmt.Fprintln(w, "  eval-cel --expr <expr> [--data <json>] [--kind any|bool|string]")
-	fmt.Fprintln(w, "  run-pipeline <packDir> <capabilityId> [--input <json>] [--trace] [--allow-prod-readonly]")
+	fmt.Fprintln(w, "  run-pipeline <packDir> <capabilityId> [--input <json>] [--override-file <path>] [--perms <json>] [--save] [--allow-prod-readonly] [--trace]")
+	fmt.Fprintln(w, "  package <packDir> --out <tar.gz> [--widget-dist-dir <dir>]")
 }
 
 func runValidate(args []string, stdout, stderr io.Writer) int {
-	reordered := reorderFlags(args, map[string]bool{"json": true})
+	reordered := reorderFlags(args, map[string]bool{
+		"json":  true,
+		"draft": true,
+	})
 	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
 	format := fs.String("format", "json", "output format: json or text")
 	jsonFlag := fs.Bool("json", false, "output as JSON (shorthand for --format json)")
+	draftFlag := fs.Bool("draft", false, "allow omitted or 0.0.0-draft manifest.version (Studio authoring mode)")
 
 	if err := fs.Parse(reordered); err != nil {
 		return 2
@@ -124,7 +133,16 @@ func runValidate(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	errs := pack.ValidatePack(p)
+	lock, lockErr := pack.LoadPackDepsLock(packDir)
+	if lockErr != nil && !errors.Is(lockErr, os.ErrNotExist) {
+		fmt.Fprintf(stderr, "validate: failed to load pack-deps.lock: %v\n", lockErr)
+		return 1
+	}
+
+	errs := pack.ValidatePackWithOptions(p, pack.ValidateOptions{
+		DraftMode: *draftFlag,
+		DepsLock:  lock,
+	})
 	celEng, err := celengine.NewEngine()
 	if err != nil {
 		fmt.Fprintf(stderr, "validate: init cel engine: %v\n", err)
@@ -132,11 +150,16 @@ func runValidate(args []string, stdout, stderr io.Writer) int {
 	}
 	errs = append(errs, validatePackCEL(p, celEng)...)
 
+	version := p.Manifest.Version
+	if *draftFlag && strings.TrimSpace(version) == "" {
+		version = pack.DraftVersionSentinel
+	}
+
 	report := ValidateReport{
 		Valid:      len(errs) == 0,
 		PackID:     p.Manifest.ID,
 		Namespace:  p.Manifest.Namespace,
-		Version:    p.Manifest.Version,
+		Version:    version,
 		ErrorCount: len(errs),
 		Errors:     errs,
 	}
@@ -201,24 +224,33 @@ func runEvalCEL(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	writeErr := func(err error) int {
+		fmt.Fprintf(stderr, "eval-cel: %v\n", err)
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(EvalCELReport{
+			OK:    false,
+			Kind:  string(kind),
+			Error: err.Error(),
+		})
+		return 1
+	}
+
 	var rawMap map[string]any
 	if strings.TrimSpace(*dataJSON) != "" {
 		if err := json.Unmarshal([]byte(*dataJSON), &rawMap); err != nil {
-			fmt.Fprintf(stderr, "eval-cel: invalid --data JSON: %v\n", err)
-			return 1
+			return writeErr(fmt.Errorf("invalid --data JSON: %w", err))
 		}
 	}
 	evalCtx := buildEvalContext(rawMap)
 
 	eng, err := celengine.NewEngine()
 	if err != nil {
-		fmt.Fprintf(stderr, "eval-cel: init engine: %v\n", err)
-		return 1
+		return writeErr(fmt.Errorf("init engine: %w", err))
 	}
 	prg, err := eng.Compile(*expr, kind)
 	if err != nil {
-		fmt.Fprintf(stderr, "eval-cel: %v\n", err)
-		return 1
+		return writeErr(err)
 	}
 
 	var result any
@@ -231,8 +263,7 @@ func runEvalCEL(args []string, stdout, stderr io.Writer) int {
 		result, err = prg.Eval(evalCtx)
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "eval-cel: %v\n", err)
-		return 1
+		return writeErr(err)
 	}
 
 	enc := json.NewEncoder(stdout)
@@ -241,8 +272,30 @@ func runEvalCEL(args []string, stdout, stderr io.Writer) int {
 		OK:     true,
 		Kind:   string(kind),
 		Result: result,
+		Type:   inferCELGoType(result),
 	})
 	return 0
+}
+
+func inferCELGoType(v any) string {
+	switch v.(type) {
+	case nil:
+		return "null"
+	case bool:
+		return "bool"
+	case string:
+		return "string"
+	case int, int64, uint64:
+		return "int"
+	case float32, float64:
+		return "double"
+	case []any, []string:
+		return "list"
+	case map[string]any:
+		return "map"
+	default:
+		return fmt.Sprintf("%T", v)
+	}
 }
 
 func runPipeline(args []string, stdout, stderr io.Writer) int {
@@ -255,6 +308,8 @@ func runPipeline(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 
 	inputJSON := fs.String("input", "{}", "JSON input object for pipeline execution")
+	overrideFile := fs.String("override-file", "", "path to .fde-local.json local overrides file")
+	permsJSON := fs.String("perms", "", "JSON array of simulated permission keys (e.g. [\"mall-api::order:read\"])")
 	traceFlag := fs.Bool("trace", false, "include formatted StepTrace[] for FDE Studio Step Inspector")
 	allowProdReadonly := fs.Bool("allow-prod-readonly", false, "explicitly allow read-only query calls against env=prod connectors (prod mutations remain physically forbidden)")
 	runSave := fs.Bool("save", false, "also invoke capability save_endpoint (physically blocked on env=prod)")
@@ -271,57 +326,111 @@ func runPipeline(args []string, stdout, stderr io.Writer) int {
 	packDir := fs.Arg(0)
 	capabilityID := fs.Arg(1)
 
+	emitReport := func(rep RunPipelineReport, exitCode int) int {
+		if rep.Output == nil {
+			rep.Output = map[string]any{}
+		}
+		if rep.Steps == nil {
+			rep.Steps = map[string]any{}
+		}
+		if rep.Traces == nil {
+			rep.Traces = []EnrichedStepTrace{}
+		}
+		if rep.GuardrailResults == nil {
+			rep.GuardrailResults = []GuardrailEvalResult{}
+		}
+		if rep.HandoffCandidates == nil {
+			rep.HandoffCandidates = []HandoffCandidate{}
+		}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(rep)
+		return exitCode
+	}
+
+	failWith := func(code, msg string) int {
+		fmt.Fprintf(stderr, "run-pipeline: %s\n", msg)
+		return emitReport(RunPipelineReport{
+			OK:           false,
+			ErrorCode:    code,
+			ErrorMessage: msg,
+		}, 1)
+	}
+
 	var inputMap map[string]any
 	if strings.TrimSpace(*inputJSON) != "" {
 		if err := json.Unmarshal([]byte(*inputJSON), &inputMap); err != nil {
-			fmt.Fprintf(stderr, "run-pipeline: invalid --input JSON: %v\n", err)
-			return 1
+			return failWith("INVALID_INPUT", fmt.Sprintf("invalid --input JSON: %v", err))
 		}
 	}
 	if inputMap == nil {
 		inputMap = map[string]any{}
 	}
 
+	var overrides *LocalOverrides
+	if strings.TrimSpace(*overrideFile) != "" {
+		var ovErr error
+		overrides, ovErr = loadLocalOverrides(strings.TrimSpace(*overrideFile))
+		if ovErr != nil {
+			return failWith("INVALID_OVERRIDES", ovErr.Error())
+		}
+	}
+
+	var cliPerms []string
+	hasPermsFlag := strings.TrimSpace(*permsJSON) != ""
+	if hasPermsFlag {
+		if err := json.Unmarshal([]byte(*permsJSON), &cliPerms); err != nil {
+			return failWith("INVALID_PERMS", fmt.Sprintf("invalid --perms JSON: %v", err))
+		}
+	}
+
 	p, err := pack.LoadPackFromDir(packDir)
 	if err != nil {
-		fmt.Fprintf(stderr, "run-pipeline: load pack: %v\n", err)
-		return 1
+		return failWith("LOAD_PACK_FAILED", fmt.Sprintf("load pack: %v", err))
 	}
-	if valErrs := pack.ValidatePack(p); len(valErrs) > 0 {
-		fmt.Fprintf(stderr, "run-pipeline: pack failed static validation (%d error(s)): %s\n", len(valErrs), valErrs[0].Error())
-		return 1
+	lock, lockErr := pack.LoadPackDepsLock(packDir)
+	if lockErr != nil && !errors.Is(lockErr, os.ErrNotExist) {
+		return failWith("LOAD_LOCK_FAILED", fmt.Sprintf("load pack-deps.lock: %v", lockErr))
 	}
 
-	capSpec, ok := p.Capabilities[capabilityID]
+	if valErrs := pack.ValidatePackWithOptions(p, pack.ValidateOptions{DraftMode: true, DepsLock: lock}); len(valErrs) > 0 {
+		return failWith(valErrs[0].Code, fmt.Sprintf("pack failed static validation (%d error(s)): %s", len(valErrs), valErrs[0].Error()))
+	}
+
+	// Apply local connector URL overrides to a cloned pack before safety & execution checks.
+	execPack := applyConnectorOverrides(p, overrides)
+
+	capSpec, ok := execPack.Capabilities[capabilityID]
 	if !ok {
-		fmt.Fprintf(stderr, "run-pipeline: capability %q not found in pack %q\n", capabilityID, p.Manifest.ID)
-		return 1
+		return failWith("UNKNOWN_CAPABILITY", fmt.Sprintf("capability %q not found in pack %q", capabilityID, execPack.Manifest.ID))
 	}
 	if capSpec.QueryPipeline == nil && capSpec.SaveEndpoint == nil {
-		fmt.Fprintf(stderr, "run-pipeline: capability %q has neither query_pipeline nor save_endpoint\n", capabilityID)
-		return 1
+		return failWith("INVALID_CAPABILITY", fmt.Sprintf("capability %q has neither query_pipeline nor save_endpoint", capabilityID))
 	}
 
-	// Physical local-mode guard pre-check (in addition to pipeline.Executor LocalDevMode=true):
-	// 1. ANY env==prod mutation is ALWAYS physically forbidden with pack.ErrProdWriteForbiddenInLocalMode.
-	// 2. env==prod read-only queries require explicit --allow-prod-readonly opt-in.
-	if err := checkLocalModeEnvSafety(p, capSpec, *runSave, *allowProdReadonly); err != nil {
-		fmt.Fprintf(stderr, "run-pipeline: %v\n", err)
-		return 1
+	// Physical local-mode guard pre-check (checks BOTH connector.Env == prod AND prod_domain_blocklist):
+	if err := checkLocalModeEnvSafetyWithOverrides(execPack, capSpec, *runSave, *allowProdReadonly, overrides); err != nil {
+		errCode := "PROD_LOCKED"
+		if errors.Is(err, pack.ErrProdWriteForbiddenInLocalMode) {
+			errCode = "ErrProdWriteForbiddenInLocalMode"
+		}
+		return failWith(errCode, err.Error())
 	}
 
 	celEng, err := celengine.NewEngine()
 	if err != nil {
-		fmt.Fprintf(stderr, "run-pipeline: init cel engine: %v\n", err)
-		return 1
+		return failWith("CEL_INIT_FAILED", fmt.Sprintf("init cel engine: %v", err))
 	}
 
-	exec := pipeline.NewExecutorWithConfig(
-		celEng,
-		&http.Client{Timeout: pack.MaxPipelineTimeout},
-		localDownstreamAuth{},
-		pipeline.ExecutorConfig{LocalDevMode: true},
-	)
+	runner, err := newLocalPipelineRunner(celEng, overrides, lock, cliPerms, hasPermsFlag, *allowProdReadonly)
+	if err != nil {
+		return failWith("RUNNER_INIT_FAILED", err.Error())
+	}
+
+	// Fail-Closed check for the primary capability's required_permissions (when --perms or simulated_permissions are active).
+	if allowed, missing := runner.hasPermission(capSpec.RequiredPermissions); !allowed {
+		return failWith("NON_RETRYABLE_BUSINESS", fmt.Sprintf("permission denied for capability %q (missing: %s)", capabilityID, missing))
+	}
 
 	principal := &auth.Principal{
 		Sub:    strings.TrimSpace(*userID),
@@ -329,61 +438,179 @@ func runPipeline(args []string, stdout, stderr io.Writer) int {
 	}
 
 	ctx := context.Background()
-	var res *pipeline.ExecutionResult
+	report := RunPipelineReport{
+		OK:     true,
+		Output: map[string]any{},
+		Steps:  map[string]any{},
+		Traces: []EnrichedStepTrace{},
+	}
 
 	if capSpec.QueryPipeline != nil {
-		res, err = exec.Run(ctx, p, *capSpec.QueryPipeline, inputMap, principal)
-		if err != nil {
-			fmt.Fprintf(stderr, "run-pipeline: %v\n", err)
-			return 1
-		}
-	} else {
-		res = &pipeline.ExecutionResult{
-			Output: map[string]any{},
-			Steps:  map[string]any{},
-			Traces: []pipeline.StepTrace{},
+		out, steps, traces, runErr := runner.runSpec(ctx, execPack, packDir, *capSpec.QueryPipeline, inputMap, principal, nil, 0)
+		report.Output = out
+		report.Steps = steps
+		report.Traces = traces
+		if runErr != nil {
+			report.OK = false
+			report.ErrorCode = classifyRunErrorCode(runErr)
+			report.ErrorMessage = runErr.Error()
+			fmt.Fprintf(stderr, "run-pipeline: %v\n", runErr)
+			return emitReport(report, 1)
 		}
 	}
+
+	// Evaluate deterministic CEL guardrails (with source_doc_ref provenance).
+	report.GuardrailResults = runner.evaluateGuardrails(capSpec, inputMap, report.Output, report.Steps, principal)
 
 	if (*runSave || capSpec.QueryPipeline == nil) && capSpec.SaveEndpoint != nil {
-		start := time.Now()
-		saveOut, err := exec.CallEndpoint(ctx, p, *capSpec.SaveEndpoint, inputMap, inputMap, principal)
-		if err != nil {
-			fmt.Fprintf(stderr, "run-pipeline: %v\n", err)
-			return 1
+		// Hard guardrail gate: if any guardrail failed, block save_endpoint with 0 downstream write calls.
+		for _, gr := range report.GuardrailResults {
+			if !gr.Passed {
+				report.OK = false
+				report.ErrorCode = "GUARDRAIL_BLOCKED"
+				report.ErrorMessage = fmt.Sprintf("guardrail %q blocked mutation: %s", gr.RuleID, gr.Message)
+				fmt.Fprintf(stderr, "run-pipeline: %s\n", report.ErrorMessage)
+				return emitReport(report, 1)
+			}
 		}
-		res.Steps["save_endpoint"] = saveOut
-		res.Output["save_endpoint"] = saveOut
-		res.Traces = append(res.Traces, pipeline.StepTrace{
-			StepID:     "save_endpoint",
-			Op:         string(pack.OpCall),
-			Input:      inputMap,
-			Output:     saveOut,
-			DurationMs: time.Since(start).Milliseconds(),
-		})
+
+		saveStart := time.Now()
+		var (
+			saveOut any
+			saveErr error
+			capture = &httpCallCapture{}
+		)
+
+		// Check step_overrides["save_endpoint"] or step_overrides[saveEndpointID] first.
+		var saveOv *StepOverride
+		if overrides != nil {
+			if ov, exists := overrides.StepOverrides["save_endpoint"]; exists {
+				saveOv = &ov
+			} else if capSpec.SaveEndpoint.EndpointID != "" {
+				if ov, exists := overrides.StepOverrides[capSpec.SaveEndpoint.EndpointID]; exists {
+					saveOv = &ov
+				}
+			}
+		}
+
+		if saveOv != nil {
+			saveOut, saveErr = runner.applyStepOverride(ctx, "save_endpoint", *saveOv)
+		} else {
+			conn, ep, ok := execPack.ResolveEndpoint(capSpec.SaveEndpoint.ConnectorID, capSpec.SaveEndpoint.EndpointID, capSpec.SaveEndpoint.Call)
+			if !ok {
+				saveErr = fmt.Errorf("undeclared save_endpoint")
+			} else {
+				callCtx := withStepHTTPMeta(ctx, stepHTTPMeta{
+					connectorID: conn.ID,
+					isMutation:  ep.Kind == pack.EndpointKindMutation,
+					capture:     capture,
+				})
+				saveOut, saveErr = runner.exec.CallEndpoint(callCtx, execPack, *capSpec.SaveEndpoint, inputMap, inputMap, principal)
+			}
+		}
+
+		saveTrace := EnrichedStepTrace{
+			StepID:                "save_endpoint",
+			Op:                    string(pack.OpCall),
+			Input:                 inputMap,
+			Output:                saveOut,
+			DurationMs:            time.Since(saveStart).Milliseconds(),
+			NullFields:            collectNullFields(saveOut),
+			RequestURL:            capture.RequestURL,
+			SanitizedHeaders:      capture.SanitizedHeaders,
+			AuthorizationStripped: capture.AuthorizationStripped,
+		}
+
+		if saveErr != nil {
+			saveTrace.Error = saveErr.Error()
+			report.Traces = append(report.Traces, saveTrace)
+			report.OK = false
+
+			// Non-idempotent timeout -> lock into manual_review with retry=0 (zero duplicate writes).
+			if !capSpec.Idempotent && (errors.Is(saveErr, context.DeadlineExceeded) || strings.Contains(strings.ToLower(saveErr.Error()), "timeout")) {
+				bizKey := ""
+				if strings.TrimSpace(capSpec.BusinessObjectKeyExpr) != "" {
+					if v, kErr := celEng.EvalString(capSpec.BusinessObjectKeyExpr, celengine.EvalContext{
+						Input: inputMap,
+						Draft: inputMap,
+						Steps: report.Steps,
+					}); kErr == nil {
+						bizKey = v
+					}
+				}
+				report.ErrorCode = "MANUAL_REVIEW_REQUIRED"
+				report.ErrorMessage = fmt.Sprintf("non-idempotent save_endpoint timed out: %v", saveErr)
+				report.ManualReviewLock = &ManualReviewLock{
+					Locked:            true,
+					Status:            "manual_review",
+					BusinessObjectKey: bizKey,
+					RetryCount:        0,
+					Reason:            "non-idempotent write timed out; retries physically disabled (retry=0) and locked for manual review",
+				}
+				fmt.Fprintf(stderr, "run-pipeline: %s\n", report.ErrorMessage)
+				return emitReport(report, 1)
+			}
+
+			report.ErrorCode = classifyRunErrorCode(saveErr)
+			report.ErrorMessage = saveErr.Error()
+			fmt.Fprintf(stderr, "run-pipeline: %v\n", saveErr)
+			return emitReport(report, 1)
+		}
+
+		report.Steps["save_endpoint"] = saveOut
+		report.Output["save_endpoint"] = saveOut
+		report.Traces = append(report.Traces, saveTrace)
 	}
 
-	if res.Traces == nil {
-		res.Traces = []pipeline.StepTrace{}
-	}
-	_ = traceFlag // traces are always included in ExecutionResult JSON for Step Inspector
+	// Compute entity-driven handoff candidates filtered Fail-Closed by caller permissions.
+	report.HandoffCandidates = runner.evaluateHandoffCandidates(execPack, packDir, capSpec, inputMap, report.Output, report.Steps, principal)
 
-	enc := json.NewEncoder(stdout)
-	enc.SetIndent("", "  ")
-	_ = enc.Encode(res)
-	return 0
+	_ = traceFlag // traces are always included in RunPipelineReport JSON for Step Inspector
+	return emitReport(report, 0)
+}
+
+func classifyRunErrorCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, pack.ErrProdWriteForbiddenInLocalMode) {
+		return "ErrProdWriteForbiddenInLocalMode"
+	}
+	msg := err.Error()
+	for _, code := range []string{
+		pack.ErrCodeCrossPackCycle,
+		pack.ErrCodeUndeclaredExport,
+		pack.ErrCodeExportMutationForbidden,
+		"NON_RETRYABLE_BUSINESS",
+		"RETRYABLE_UPSTREAM",
+	} {
+		if strings.Contains(msg, code) {
+			return code
+		}
+	}
+	return "EXECUTION_ERROR"
 }
 
 func checkLocalModeEnvSafety(p *pack.Pack, capSpec pack.Capability, runSave, allowProdReadonly bool) error {
+	return checkLocalModeEnvSafetyWithOverrides(p, capSpec, runSave, allowProdReadonly, nil)
+}
+
+func checkLocalModeEnvSafetyWithOverrides(p *pack.Pack, capSpec pack.Capability, runSave, allowProdReadonly bool, overrides *LocalOverrides) error {
 	var hasProdQuery bool
+	var blocklist []string
+	if overrides != nil {
+		blocklist = overrides.ProdDomainBlocklist
+	}
+
 	checkRef := func(connID, epID, shorthand string) error {
 		conn, ep, ok := p.ResolveEndpoint(connID, epID, shorthand)
 		if !ok {
 			return nil
 		}
-		if conn.Env == pack.EnvProd {
+		isProdTarget := conn.Env == pack.EnvProd || isProdBlocklistedURL(conn.BaseURL, blocklist)
+		if isProdTarget {
 			if ep.Kind == pack.EndpointKindMutation {
-				return fmt.Errorf("%w: connector=%q endpoint=%q", pack.ErrProdWriteForbiddenInLocalMode, conn.ID, ep.ID)
+				return fmt.Errorf("%w: connector=%q endpoint=%q base_url=%q", pack.ErrProdWriteForbiddenInLocalMode, conn.ID, ep.ID, conn.BaseURL)
 			}
 			hasProdQuery = true
 		}
@@ -395,6 +622,9 @@ func checkLocalModeEnvSafety(p *pack.Pack, capSpec pack.Capability, runSave, all
 		for _, st := range steps {
 			switch st.Op {
 			case pack.OpCall, pack.OpPaginate:
+				if _, _, isCross := pack.ParseCrossPackCall(st); isCross {
+					continue
+				}
 				if err := checkRef(st.ConnectorID, st.EndpointID, st.Call); err != nil {
 					return err
 				}
@@ -497,6 +727,41 @@ func validatePackCEL(p *pack.Pack, eng *celengine.Engine) []pack.ValidationError
 		}
 	}
 
+	dynMap := cel.MapType(cel.StringType, cel.DynType)
+	handoffEnv, _ := cel.NewEnv(
+		cel.Variable("output", dynMap),
+		cel.Variable("input", dynMap),
+		cel.Variable("draft", dynMap),
+		cel.Variable("base", dynMap),
+		cel.Variable("steps", dynMap),
+		cel.Variable("user", dynMap),
+		cel.Variable("host", dynMap),
+		cel.Variable("item", cel.DynType),
+		cel.Variable("resp", cel.DynType),
+	)
+	checkHandoffExpr := func(path, expr string, requireBool bool) {
+		trimmed := strings.TrimSpace(expr)
+		if trimmed == "" || handoffEnv == nil {
+			return
+		}
+		ast, iss := handoffEnv.Compile(trimmed)
+		if iss != nil && iss.Err() != nil {
+			errs = append(errs, pack.ValidationError{
+				Code:    errCodeInvalidCELExpression,
+				Path:    path,
+				Message: iss.Err().Error(),
+			})
+			return
+		}
+		if requireBool && !ast.OutputType().IsExactType(cel.BoolType) {
+			errs = append(errs, pack.ValidationError{
+				Code:    errCodeInvalidCELExpression,
+				Path:    path,
+				Message: fmt.Sprintf("expected bool output, got %s", ast.OutputType().String()),
+			})
+		}
+	}
+
 	connKeys := make([]string, 0, len(p.Connectors))
 	for k := range p.Connectors {
 		connKeys = append(connKeys, k)
@@ -529,8 +794,32 @@ func validatePackCEL(p *pack.Pack, eng *celengine.Engine) []pack.ValidationError
 		for i, act := range capSpec.AtomicActions {
 			checkExpr(fmt.Sprintf("%s.atomic_actions[%d].update_expr", base, i), act.UpdateExpr, celengine.KindAny)
 		}
+		for i, edge := range capSpec.HandoffEdges {
+			hBase := fmt.Sprintf("%s.handoff_edges[%d]", base, i)
+			checkHandoffExpr(hBase+".when_expr", edge.WhenExpr, true)
+			pmKeys := make([]string, 0, len(edge.ParamMapping))
+			for pk := range edge.ParamMapping {
+				pmKeys = append(pmKeys, pk)
+			}
+			sort.Strings(pmKeys)
+			for _, pk := range pmKeys {
+				checkHandoffExpr(hBase+".param_mapping."+pk, edge.ParamMapping[pk], false)
+			}
+		}
 		if capSpec.QueryPipeline != nil {
 			validatePipelineCEL(capSpec.QueryPipeline, base+".query_pipeline", checkExpr)
+		}
+	}
+
+	expKeys := make([]string, 0, len(p.Exports))
+	for k := range p.Exports {
+		expKeys = append(expKeys, k)
+	}
+	sort.Strings(expKeys)
+	for _, k := range expKeys {
+		exp := p.Exports[k]
+		if exp.Pipeline != nil {
+			validatePipelineCEL(exp.Pipeline, "exports."+k+".pipeline", checkExpr)
 		}
 	}
 
