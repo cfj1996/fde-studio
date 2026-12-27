@@ -94,13 +94,18 @@ func TraceIDFromContext(ctx context.Context) string {
 
 // StepTrace records deterministic execution telemetry for FDE Studio's Step Inspector.
 type StepTrace struct {
-	StepID       string `json:"step_id"`
-	Op           string `json:"op"`
-	Input        any    `json:"input,omitempty"`
-	Output       any    `json:"output,omitempty"`
-	Error        string `json:"error,omitempty"`
-	DurationMs   int64  `json:"duration_ms"`
-	FallbackUsed bool   `json:"fallback_used,omitempty"`
+	StepID                string            `json:"step_id"`
+	Op                    string            `json:"op"`
+	Input                 any               `json:"input,omitempty"`
+	Output                any               `json:"output,omitempty"`
+	Error                 string            `json:"error,omitempty"`
+	DurationMs            int64             `json:"duration_ms"`
+	FallbackUsed          bool              `json:"fallback_used,omitempty"`
+	Children              []StepTrace       `json:"children,omitempty"`
+	NullFields            []string          `json:"null_fields,omitempty"`
+	RequestURL            string            `json:"request_url,omitempty"`
+	SanitizedHeaders      map[string]string `json:"sanitized_headers,omitempty"`
+	AuthorizationStripped bool              `json:"authorization_stripped,omitempty"`
 }
 
 // ExecutionResult holds the merged CEL output, per-step results, and Step Inspector traces.
@@ -111,7 +116,8 @@ type ExecutionResult struct {
 	TraceID string         `json:"trace_id,omitempty"`
 }
 
-// ExecutorConfig configures optional Executor runtime policies such as LocalDevMode.
+// ExecutorConfig configures optional Executor runtime policies such as LocalDevMode,
+// dynamic ConnectorStore resolution, and cross-pack read-only execution.
 type ExecutorConfig struct {
 	// LocalDevMode physically blocks any mutation endpoint on a connector with Env == pack.EnvProd.
 	LocalDevMode bool
@@ -119,6 +125,14 @@ type ExecutorConfig struct {
 	Now func() time.Time
 	// Resilience optionally shares an externally managed ResilienceManager across executors.
 	Resilience *ResilienceManager
+	// PackResolver resolves target BusinessPacks by (packID, semverRange) for cross-pack read-only execution.
+	PackResolver PackVersionResolver
+	// PermissionAuthorizer enforces Fail-Closed joint federated permissions on cross-pack ExportedNodes.
+	PermissionAuthorizer PermissionAuthorizer
+	// ConnectorResolver resolves live SystemConnectors from Hub ConnectorStore dynamically at runtime.
+	ConnectorResolver ConnectorResolver
+	// MaxCrossPackDepth caps cross-pack recursion depth (defaults to DefaultMaxCrossPackDepth = 4).
+	MaxCrossPackDepth int
 }
 
 // Executor is the 6-operator bounded Rx-style deterministic Go pipeline runtime (zero LLM loop).
@@ -142,6 +156,9 @@ func NewExecutorWithConfig(cel *celengine.Engine, httpClient *http.Client, downs
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
+	}
+	if cfg.MaxCrossPackDepth <= 0 {
+		cfg.MaxCrossPackDepth = DefaultMaxCrossPackDepth
 	}
 	res := cfg.Resilience
 	if res == nil {
@@ -172,6 +189,29 @@ func (e *Executor) Run(ctx context.Context, p *pack.Pack, spec pack.PipelineSpec
 	if p == nil {
 		return nil, fmt.Errorf("%w: nil pack", ErrInvalidPipeline)
 	}
+	traceID := resolveOrGenerateTraceID(ctx)
+	visitedPacks := map[string]bool{}
+	if strings.TrimSpace(p.Manifest.ID) != "" {
+		visitedPacks[strings.TrimSpace(p.Manifest.ID)] = true
+	}
+	return e.runInternal(ctx, p, spec, input, principal, traceID, visitedPacks, map[string]bool{}, 0, false)
+}
+
+func (e *Executor) runInternal(
+	ctx context.Context,
+	p *pack.Pack,
+	spec pack.PipelineSpec,
+	input map[string]any,
+	principal *auth.Principal,
+	traceID string,
+	visitedPacks map[string]bool,
+	visitedExports map[string]bool,
+	depth int,
+	readOnly bool,
+) (*ExecutionResult, error) {
+	if p == nil {
+		return nil, fmt.Errorf("%w: nil pack", ErrInvalidPipeline)
+	}
 	if e.cel == nil {
 		return nil, fmt.Errorf("%w: nil celengine", ErrInvalidPipeline)
 	}
@@ -188,16 +228,19 @@ func (e *Executor) Run(ctx context.Context, p *pack.Pack, spec pack.PipelineSpec
 		timeout = d
 	}
 
-	traceID := resolveOrGenerateTraceID(ctx)
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	state := &execState{
-		pack:      p,
-		principal: principal,
-		userMap:   principalToMap(principal),
-		traceID:   traceID,
-		steps:     make(map[string]any),
+		pack:           p,
+		principal:      principal,
+		userMap:        principalToMap(principal),
+		traceID:        traceID,
+		visitedPacks:   visitedPacks,
+		visitedExports: visitedExports,
+		depth:          depth,
+		readOnly:       readOnly,
+		steps:          make(map[string]any),
 	}
 	scope := &execScope{
 		state: state,
@@ -206,7 +249,11 @@ func (e *Executor) Run(ctx context.Context, p *pack.Pack, spec pack.PipelineSpec
 
 	for _, step := range spec.Steps {
 		if _, err := e.execStep(runCtx, scope, step, false); err != nil {
-			return nil, err
+			return &ExecutionResult{
+				Steps:   state.snapshotSteps(),
+				Traces:  state.snapshotTraces(),
+				TraceID: traceID,
+			}, err
 		}
 	}
 
@@ -224,7 +271,11 @@ func (e *Executor) Run(ctx context.Context, p *pack.Pack, spec pack.PipelineSpec
 		for k, expr := range spec.Output {
 			val, err := e.cel.Eval(expr, evalCtx)
 			if err != nil {
-				return nil, fmt.Errorf("pipeline: output[%q] cel eval: %w", k, err)
+				return &ExecutionResult{
+					Steps:   stepsSnap,
+					Traces:  state.snapshotTraces(),
+					TraceID: traceID,
+				}, fmt.Errorf("pipeline: output[%q] cel eval: %w", k, err)
 			}
 			output[k] = val
 		}
@@ -239,9 +290,10 @@ func (e *Executor) Run(ctx context.Context, p *pack.Pack, spec pack.PipelineSpec
 }
 
 // CallEndpoint directly invokes a single allowlisted connector endpoint with full SSRF allowlist,
-// LocalDevMode prod-mutation lock, per-connector resilience, downstream auth, and W3C traceparent propagation.
+// dynamic ConnectorStore resolution, LocalDevMode prod-mutation lock, per-connector resilience,
+// downstream auth, and W3C traceparent propagation.
 func (e *Executor) CallEndpoint(ctx context.Context, p *pack.Pack, ref pack.EndpointRef, params map[string]any, body any, principal *auth.Principal) (any, error) {
-	conn, ep, ok := p.ResolveEndpoint(ref.ConnectorID, ref.EndpointID, ref.Call)
+	conn, ep, ok := e.resolveEndpoint(ctx, p, ref.ConnectorID, ref.EndpointID, ref.Call)
 	if !ok {
 		return nil, fmt.Errorf("%w: connector=%q endpoint=%q call=%q", ErrEndpointNotAllowed, ref.ConnectorID, ref.EndpointID, ref.Call)
 	}
@@ -262,14 +314,19 @@ func (e *Executor) CallEndpoint(ctx context.Context, p *pack.Pack, ref pack.Endp
 		}
 	}
 
-	return e.doHTTPRequest(callCtx, conn, ep, params, body, principal, traceID)
+	resp, _, err := e.doHTTPRequestWithMeta(callCtx, conn, ep, params, body, principal, traceID)
+	return resp, err
 }
 
 type execState struct {
-	pack      *pack.Pack
-	principal *auth.Principal
-	userMap   map[string]any
-	traceID   string
+	pack           *pack.Pack
+	principal      *auth.Principal
+	userMap        map[string]any
+	traceID        string
+	visitedPacks   map[string]bool
+	visitedExports map[string]bool
+	depth          int
+	readOnly       bool
 
 	mu     sync.RWMutex
 	steps  map[string]any
@@ -365,6 +422,7 @@ func (e *Executor) execStep(ctx context.Context, scope *execScope, step pack.Ste
 	var (
 		traceInput any
 		output     any
+		details    stepTraceDetails
 		err        error
 	)
 
@@ -394,13 +452,13 @@ func (e *Executor) execStep(ctx context.Context, scope *execScope, step pack.Ste
 		output, traceInput, err = e.execForEach(stepCtx, scope, step)
 
 	case pack.OpPaginate:
-		output, traceInput, err = e.execPaginate(stepCtx, scope, step)
+		output, traceInput, details, err = e.execPaginate(stepCtx, scope, step)
 
 	case pack.OpSwitch:
 		output, traceInput, err = e.execSwitch(stepCtx, scope, step, inLoop)
 
 	case pack.OpCall:
-		output, traceInput, err = e.execCall(stepCtx, scope, step, inLoop)
+		output, traceInput, details, err = e.execCall(stepCtx, scope, step, inLoop)
 
 	default:
 		err = fmt.Errorf("%w: unsupported step op %q", ErrInvalidPipeline, step.Op)
@@ -416,34 +474,48 @@ func (e *Executor) execStep(ctx context.Context, scope *execScope, step pack.Ste
 		if strings.EqualFold(strings.TrimSpace(step.OnError), "fallback") && !isHardSecurityError(err) {
 			scope.setStepOutput(step.ID, step.Fallback)
 			scope.state.appendTrace(StepTrace{
-				StepID:       step.ID,
-				Op:           string(step.Op),
-				Input:        traceInput,
-				Output:       step.Fallback,
-				Error:        err.Error(),
-				DurationMs:   durationMs,
-				FallbackUsed: true,
+				StepID:                step.ID,
+				Op:                    string(step.Op),
+				Input:                 traceInput,
+				Output:                step.Fallback,
+				Error:                 err.Error(),
+				DurationMs:            durationMs,
+				FallbackUsed:          true,
+				Children:              details.Children,
+				NullFields:            collectNullFields(step.Fallback),
+				RequestURL:            details.RequestURL,
+				SanitizedHeaders:      details.SanitizedHeaders,
+				AuthorizationStripped: details.AuthorizationStripped,
 			})
 			return step.Fallback, nil
 		}
 
 		scope.state.appendTrace(StepTrace{
-			StepID:     step.ID,
-			Op:         string(step.Op),
-			Input:      traceInput,
-			Error:      err.Error(),
-			DurationMs: durationMs,
+			StepID:                step.ID,
+			Op:                    string(step.Op),
+			Input:                 traceInput,
+			Error:                 err.Error(),
+			DurationMs:            durationMs,
+			Children:              details.Children,
+			RequestURL:            details.RequestURL,
+			SanitizedHeaders:      details.SanitizedHeaders,
+			AuthorizationStripped: details.AuthorizationStripped,
 		})
 		return nil, err
 	}
 
 	scope.setStepOutput(step.ID, output)
 	scope.state.appendTrace(StepTrace{
-		StepID:     step.ID,
-		Op:         string(step.Op),
-		Input:      traceInput,
-		Output:     output,
-		DurationMs: durationMs,
+		StepID:                step.ID,
+		Op:                    string(step.Op),
+		Input:                 traceInput,
+		Output:                output,
+		DurationMs:            durationMs,
+		Children:              details.Children,
+		NullFields:            collectNullFields(output),
+		RequestURL:            details.RequestURL,
+		SanitizedHeaders:      details.SanitizedHeaders,
+		AuthorizationStripped: details.AuthorizationStripped,
 	})
 	return output, nil
 }
@@ -572,13 +644,15 @@ func (e *Executor) execForEach(ctx context.Context, scope *execScope, step pack.
 			}
 
 			// Allow direct call shorthand on for_each when no nested steps are specified.
-			if step.ConnectorID != "" || step.EndpointID != "" || step.Call != "" {
+			if step.ConnectorID != "" || step.EndpointID != "" || step.Call != "" || step.PackRef != "" || step.ExportID != "" {
 				callStep := pack.StepSpec{
 					ID:          fmt.Sprintf("%s[%d]", step.ID, idx),
 					Op:          pack.OpCall,
 					ConnectorID: step.ConnectorID,
 					EndpointID:  step.EndpointID,
 					Call:        step.Call,
+					PackRef:     step.PackRef,
+					ExportID:    step.ExportID,
 					Params:      step.Params,
 					BodyExpr:    step.BodyExpr,
 					Retry:       step.Retry,
@@ -604,16 +678,16 @@ func (e *Executor) execForEach(ctx context.Context, scope *execScope, step pack.
 	return results, traceInput, nil
 }
 
-func (e *Executor) execPaginate(ctx context.Context, scope *execScope, step pack.StepSpec) (any, any, error) {
-	conn, ep, ok := scope.state.pack.ResolveEndpoint(step.ConnectorID, step.EndpointID, step.Call)
+func (e *Executor) execPaginate(ctx context.Context, scope *execScope, step pack.StepSpec) (any, any, stepTraceDetails, error) {
+	conn, ep, ok := e.resolveEndpoint(ctx, scope.state.pack, step.ConnectorID, step.EndpointID, step.Call)
 	if !ok {
-		return nil, nil, fmt.Errorf("%w: step %q connector=%q endpoint=%q call=%q", ErrEndpointNotAllowed, step.ID, step.ConnectorID, step.EndpointID, step.Call)
+		return nil, nil, stepTraceDetails{}, fmt.Errorf("%w: step %q connector=%q endpoint=%q call=%q", ErrEndpointNotAllowed, step.ID, step.ConnectorID, step.EndpointID, step.Call)
 	}
 	if e.cfg.LocalDevMode && conn.Env == pack.EnvProd && ep.Kind == pack.EndpointKindMutation {
-		return nil, nil, fmt.Errorf("%w: connector=%q endpoint=%q", pack.ErrProdWriteForbiddenInLocalMode, conn.ID, ep.ID)
+		return nil, nil, stepTraceDetails{}, fmt.Errorf("%w: connector=%q endpoint=%q", pack.ErrProdWriteForbiddenInLocalMode, conn.ID, ep.ID)
 	}
 	if ep.Kind == pack.EndpointKindMutation {
-		return nil, nil, fmt.Errorf("%w: paginate step %q references mutation endpoint %q", ErrMutationForbiddenInLoopOrRetry, step.ID, ep.ID)
+		return nil, nil, stepTraceDetails{}, fmt.Errorf("%w: paginate step %q references mutation endpoint %q", ErrMutationForbiddenInLoopOrRetry, step.ID, ep.ID)
 	}
 
 	maxPages := step.MaxPages
@@ -640,11 +714,12 @@ func (e *Executor) execPaginate(ctx context.Context, scope *execScope, step pack
 	cursor := ""
 	pagesFetched := 0
 	truncated := false
+	var lastMeta httpCallMeta
 
 	for page := 0; page < maxPages; page++ {
 		params, err := e.evalParams(step.Params, scope.evalContext(nil))
 		if err != nil {
-			return nil, traceInput, fmt.Errorf("pipeline: paginate %q params: %w", step.ID, err)
+			return nil, traceInput, stepTraceDetails{}, fmt.Errorf("pipeline: paginate %q params: %w", step.ID, err)
 		}
 		if cursor != "" {
 			params[cursorParam] = cursor
@@ -654,13 +729,18 @@ func (e *Executor) execPaginate(ctx context.Context, scope *execScope, step pack
 		if strings.TrimSpace(step.BodyExpr) != "" {
 			body, err = e.cel.Eval(step.BodyExpr, scope.evalContext(nil))
 			if err != nil {
-				return nil, traceInput, fmt.Errorf("pipeline: paginate %q body_expr: %w", step.ID, err)
+				return nil, traceInput, stepTraceDetails{}, fmt.Errorf("pipeline: paginate %q body_expr: %w", step.ID, err)
 			}
 		}
 
-		respObj, err := e.callWithRetry(ctx, conn, ep, params, body, scope.state.principal, scope.state.traceID, step.Retry)
+		respObj, meta, err := e.callWithRetry(ctx, conn, ep, params, body, scope.state.principal, scope.state.traceID, step.Retry)
+		lastMeta = meta
 		if err != nil {
-			return nil, traceInput, err
+			return nil, traceInput, stepTraceDetails{
+				RequestURL:            lastMeta.RequestURL,
+				SanitizedHeaders:      lastMeta.SanitizedHeaders,
+				AuthorizationStripped: lastMeta.AuthorizationStripped,
+			}, err
 		}
 		pagesFetched++
 
@@ -669,7 +749,11 @@ func (e *Executor) execPaginate(ctx context.Context, scope *execScope, step pack
 
 		nextCursor, err := e.extractNextCursor(step.CursorExpr, scope.evalContext(respObj), respObj)
 		if err != nil {
-			return nil, traceInput, fmt.Errorf("pipeline: paginate %q cursor_expr: %w", step.ID, err)
+			return nil, traceInput, stepTraceDetails{
+				RequestURL:            lastMeta.RequestURL,
+				SanitizedHeaders:      lastMeta.SanitizedHeaders,
+				AuthorizationStripped: lastMeta.AuthorizationStripped,
+			}, fmt.Errorf("pipeline: paginate %q cursor_expr: %w", step.ID, err)
 		}
 		if nextCursor == "" {
 			cursor = ""
@@ -688,7 +772,11 @@ func (e *Executor) execPaginate(ctx context.Context, scope *execScope, step pack
 		"truncated":   truncated,
 		"next_cursor": cursor,
 	}
-	return result, traceInput, nil
+	return result, traceInput, stepTraceDetails{
+		RequestURL:            lastMeta.RequestURL,
+		SanitizedHeaders:      lastMeta.SanitizedHeaders,
+		AuthorizationStripped: lastMeta.AuthorizationStripped,
+	}, nil
 }
 
 func (e *Executor) execSwitch(ctx context.Context, scope *execScope, step pack.StepSpec, inLoop bool) (any, any, error) {
@@ -722,36 +810,51 @@ func (e *Executor) execSwitch(ctx context.Context, scope *execScope, step pack.S
 	return lastOut, map[string]any{"matched_case": "default"}, nil
 }
 
-func (e *Executor) execCall(ctx context.Context, scope *execScope, step pack.StepSpec, inLoop bool) (any, any, error) {
-	conn, ep, ok := scope.state.pack.ResolveEndpoint(step.ConnectorID, step.EndpointID, step.Call)
+func (e *Executor) execCall(ctx context.Context, scope *execScope, step pack.StepSpec, inLoop bool) (any, any, stepTraceDetails, error) {
+	// Dispatch cross-pack read-only ExportedNode calls recursively with joint Fail-Closed permissions.
+	if packRef, exportID, isCross := pack.ParseCrossPackCall(step); isCross {
+		return e.executeExportCall(ctx, scope, step, packRef, exportID)
+	}
+
+	conn, ep, ok := e.resolveEndpoint(ctx, scope.state.pack, step.ConnectorID, step.EndpointID, step.Call)
 	if !ok {
 		return nil, map[string]any{"call": step.Call, "connector_id": step.ConnectorID, "endpoint_id": step.EndpointID},
+			stepTraceDetails{},
 			fmt.Errorf("%w: step %q connector=%q endpoint=%q call=%q", ErrEndpointNotAllowed, step.ID, step.ConnectorID, step.EndpointID, step.Call)
+	}
+
+	// Read-only cross-pack execution context strictly forbids any mutation endpoint.
+	if scope.state.readOnly && ep.Kind == pack.EndpointKindMutation {
+		return nil, map[string]any{"connector_id": conn.ID, "endpoint_id": ep.ID},
+			stepTraceDetails{},
+			fmt.Errorf("%w: step %q endpoint %q", ErrCrossPackMutationForbidden, step.ID, ep.ID)
 	}
 
 	// Local-mode environment physical lock: reject prod mutations BEFORE any HTTP call.
 	if e.cfg.LocalDevMode && conn.Env == pack.EnvProd && ep.Kind == pack.EndpointKindMutation {
 		return nil, map[string]any{"connector_id": conn.ID, "endpoint_id": ep.ID, "env": conn.Env},
+			stepTraceDetails{},
 			fmt.Errorf("%w: step %q connector=%q endpoint=%q", pack.ErrProdWriteForbiddenInLocalMode, step.ID, conn.ID, ep.ID)
 	}
 
 	// Runtime enforcement: mutation endpoints are strictly forbidden in loops or with retry > 0.
 	if ep.Kind == pack.EndpointKindMutation && (inLoop || step.Retry > 0) {
 		return nil, map[string]any{"connector_id": conn.ID, "endpoint_id": ep.ID},
+			stepTraceDetails{},
 			fmt.Errorf("%w: step %q endpoint %q", ErrMutationForbiddenInLoopOrRetry, step.ID, ep.ID)
 	}
 
 	evalCtx := scope.evalContext(nil)
 	params, err := e.evalParams(step.Params, evalCtx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("pipeline: call %q params: %w", step.ID, err)
+		return nil, nil, stepTraceDetails{}, fmt.Errorf("pipeline: call %q params: %w", step.ID, err)
 	}
 
 	var body any
 	if strings.TrimSpace(step.BodyExpr) != "" {
 		body, err = e.cel.Eval(step.BodyExpr, evalCtx)
 		if err != nil {
-			return nil, params, fmt.Errorf("pipeline: call %q body_expr: %w", step.ID, err)
+			return nil, params, stepTraceDetails{}, fmt.Errorf("pipeline: call %q body_expr: %w", step.ID, err)
 		}
 	}
 
@@ -783,8 +886,12 @@ func (e *Executor) execCall(ctx context.Context, scope *execScope, step pack.Ste
 		retries = pack.MaxReadOnlyRetries
 	}
 
-	resp, err := e.callWithRetry(callCtx, conn, ep, params, body, scope.state.principal, scope.state.traceID, retries)
-	return resp, traceInput, err
+	resp, meta, err := e.callWithRetry(callCtx, conn, ep, params, body, scope.state.principal, scope.state.traceID, retries)
+	return resp, traceInput, stepTraceDetails{
+		RequestURL:            meta.RequestURL,
+		SanitizedHeaders:      meta.SanitizedHeaders,
+		AuthorizationStripped: meta.AuthorizationStripped,
+	}, err
 }
 
 func (e *Executor) callWithRetry(
@@ -796,7 +903,7 @@ func (e *Executor) callWithRetry(
 	principal *auth.Principal,
 	traceID string,
 	retries int,
-) (any, error) {
+) (any, httpCallMeta, error) {
 	if ep.Kind != pack.EndpointKindQuery || retries < 0 {
 		retries = 0
 	}
@@ -805,6 +912,7 @@ func (e *Executor) callWithRetry(
 	}
 
 	var lastErr error
+	var lastMeta httpCallMeta
 	for attempt := 0; attempt <= retries; attempt++ {
 		if attempt > 0 {
 			backoff := time.Duration(attempt) * 20 * time.Millisecond
@@ -812,24 +920,25 @@ func (e *Executor) callWithRetry(
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return nil, ctx.Err()
+				return nil, lastMeta, ctx.Err()
 			case <-timer.C:
 			}
 		}
 
-		res, err := e.doHTTPRequest(ctx, conn, ep, params, body, principal, traceID)
+		res, meta, err := e.doHTTPRequestWithMeta(ctx, conn, ep, params, body, principal, traceID)
+		lastMeta = meta
 		if err == nil {
-			return res, nil
+			return res, meta, nil
 		}
 		lastErr = err
 		if !isRetryableCallError(err) || ctx.Err() != nil {
-			return nil, err
+			return nil, meta, err
 		}
 	}
-	return nil, lastErr
+	return nil, lastMeta, lastErr
 }
 
-func (e *Executor) doHTTPRequest(
+func (e *Executor) doHTTPRequestWithMeta(
 	ctx context.Context,
 	conn pack.SystemConnector,
 	ep pack.EndpointSpec,
@@ -837,15 +946,16 @@ func (e *Executor) doHTTPRequest(
 	body any,
 	principal *auth.Principal,
 	traceID string,
-) (any, error) {
+) (any, httpCallMeta, error) {
+	var meta httpCallMeta
 	if !strings.HasPrefix(ep.Path, "/") || strings.Contains(ep.Path, "://") {
-		return nil, fmt.Errorf("%w: unsafe endpoint path %q", ErrEndpointNotAllowed, ep.Path)
+		return nil, meta, fmt.Errorf("%w: unsafe endpoint path %q", ErrEndpointNotAllowed, ep.Path)
 	}
 
 	// Acquire per-connector resilience slot (rate-limit, circuit-breaker, bulkhead).
 	release, err := e.resilience.Acquire(conn.ID, conn.Resilience)
 	if err != nil {
-		return nil, err
+		return nil, meta, err
 	}
 
 	start := e.cfg.Now()
@@ -856,7 +966,7 @@ func (e *Executor) doHTTPRequest(
 
 	reqURL, remainingParams, err := buildEndpointURL(conn.BaseURL, ep.Path, params)
 	if err != nil {
-		return nil, err
+		return nil, meta, err
 	}
 
 	method := strings.ToUpper(strings.TrimSpace(ep.Method))
@@ -869,14 +979,14 @@ func (e *Executor) doHTTPRequest(
 	if body != nil {
 		b, mErr := json.Marshal(body)
 		if mErr != nil {
-			return nil, fmt.Errorf("pipeline: marshal request body: %w", mErr)
+			return nil, meta, fmt.Errorf("pipeline: marshal request body: %w", mErr)
 		}
 		bodyReader = bytes.NewReader(b)
 		hasBody = true
 	} else if len(remainingParams) > 0 && (method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch) {
 		b, mErr := json.Marshal(remainingParams)
 		if mErr != nil {
-			return nil, fmt.Errorf("pipeline: marshal params body: %w", mErr)
+			return nil, meta, fmt.Errorf("pipeline: marshal params body: %w", mErr)
 		}
 		bodyReader = bytes.NewReader(b)
 		hasBody = true
@@ -886,7 +996,7 @@ func (e *Executor) doHTTPRequest(
 	if len(remainingParams) > 0 {
 		parsed, pErr := url.Parse(reqURL)
 		if pErr != nil {
-			return nil, fmt.Errorf("pipeline: parse endpoint url: %w", pErr)
+			return nil, meta, fmt.Errorf("pipeline: parse endpoint url: %w", pErr)
 		}
 		q := parsed.Query()
 		keys := make([]string, 0, len(remainingParams))
@@ -904,9 +1014,11 @@ func (e *Executor) doHTTPRequest(
 		reqURL = parsed.String()
 	}
 
+	meta.RequestURL = reqURL
+
 	req, err := http.NewRequestWithContext(ctx, method, reqURL, bodyReader)
 	if err != nil {
-		return nil, fmt.Errorf("pipeline: build request: %w", err)
+		return nil, meta, fmt.Errorf("pipeline: build request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
 	if hasBody {
@@ -923,37 +1035,39 @@ func (e *Executor) doHTTPRequest(
 	// Apply downstream connector auth (strictly strips inbound token / No Token Passthrough).
 	if e.downstreamAuth != nil {
 		if err := e.downstreamAuth.Apply(ctx, req, conn, principal); err != nil {
-			return nil, fmt.Errorf("pipeline: downstream auth for %q: %w", conn.ID, err)
+			return nil, meta, fmt.Errorf("pipeline: downstream auth for %q: %w", conn.ID, err)
 		}
 	} else {
 		req.Header.Del("Authorization")
 	}
+	meta.AuthorizationStripped = true
 
 	// Inject W3C traceparent + X-Hub-Trace-Id on every outbound HTTP request (spec §6.8).
 	spanID := randomHex(8)
 	req.Header.Set(HeaderTraceparent, fmt.Sprintf("00-%s-%s-01", traceID, spanID))
 	req.Header.Set(HeaderHubTraceID, traceID)
+	meta.SanitizedHeaders = sanitizeRequestHeaders(req.Header)
 
 	resp, err := e.httpClient.Do(req)
 	if err != nil {
 		upstreamFailed = true
-		return nil, fmt.Errorf("pipeline: %s: connector=%s endpoint=%s: %w", SemanticCodeRetryable, conn.ID, ep.ID, err)
+		return nil, meta, fmt.Errorf("pipeline: %s: connector=%s endpoint=%s: %w", SemanticCodeRetryable, conn.ID, ep.ID, err)
 	}
 	defer resp.Body.Close()
 
 	rawBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes+1))
 	if err != nil {
 		upstreamFailed = true
-		return nil, fmt.Errorf("pipeline: %s: read response body: %w", SemanticCodeRetryable, err)
+		return nil, meta, fmt.Errorf("pipeline: %s: read response body: %w", SemanticCodeRetryable, err)
 	}
 	if len(rawBody) > maxResponseBodyBytes {
 		upstreamFailed = true
-		return nil, fmt.Errorf("pipeline: %s: upstream response exceeds %d bytes", SemanticCodeUpstreamDown, maxResponseBodyBytes)
+		return nil, meta, fmt.Errorf("pipeline: %s: upstream response exceeds %d bytes", SemanticCodeUpstreamDown, maxResponseBodyBytes)
 	}
 
 	if resp.StatusCode >= 500 {
 		upstreamFailed = true
-		return nil, &UpstreamHTTPError{
+		return nil, meta, &UpstreamHTTPError{
 			ConnectorID:  conn.ID,
 			EndpointID:   ep.ID,
 			StatusCode:   resp.StatusCode,
@@ -966,7 +1080,7 @@ func (e *Executor) doHTTPRequest(
 		if resp.StatusCode == http.StatusTooManyRequests {
 			code = SemanticCodeRetryable
 		}
-		return nil, &UpstreamHTTPError{
+		return nil, meta, &UpstreamHTTPError{
 			ConnectorID:  conn.ID,
 			EndpointID:   ep.ID,
 			StatusCode:   resp.StatusCode,
@@ -977,13 +1091,13 @@ func (e *Executor) doHTTPRequest(
 
 	trimmed := bytes.TrimSpace(rawBody)
 	if len(trimmed) == 0 {
-		return map[string]any{}, nil
+		return map[string]any{}, meta, nil
 	}
 	var decoded any
 	if err := json.Unmarshal(trimmed, &decoded); err != nil {
-		return map[string]any{"raw": string(rawBody)}, nil
+		return map[string]any{"raw": string(rawBody)}, meta, nil
 	}
-	return decoded, nil
+	return decoded, meta, nil
 }
 
 func (e *Executor) evalParams(paramExprs map[string]string, evalCtx celengine.EvalContext) (map[string]any, error) {
@@ -1072,7 +1186,13 @@ func isHardSecurityError(err error) bool {
 	return errors.Is(err, ErrEndpointNotAllowed) ||
 		errors.Is(err, pack.ErrProdWriteForbiddenInLocalMode) ||
 		errors.Is(err, ErrMutationForbiddenInLoopOrRetry) ||
-		errors.Is(err, ErrMaxItemsExceeded)
+		errors.Is(err, ErrMaxItemsExceeded) ||
+		errors.Is(err, ErrCrossPackCycle) ||
+		errors.Is(err, ErrCrossPackExportNotFound) ||
+		errors.Is(err, ErrCrossPackMutationForbidden) ||
+		errors.Is(err, ErrCrossPackPermissionDenied) ||
+		errors.Is(err, auth.ErrPermissionDenied) ||
+		errors.Is(err, auth.ErrPermissionProviderFailed)
 }
 
 func isRetryableCallError(err error) bool {

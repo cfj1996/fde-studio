@@ -21,6 +21,7 @@ import (
 	"github.com/cfj1996/fde-studio/hub/internal/approval"
 	"github.com/cfj1996/fde-studio/hub/internal/auth"
 	"github.com/cfj1996/fde-studio/hub/internal/celengine"
+	"github.com/cfj1996/fde-studio/hub/internal/control"
 	"github.com/cfj1996/fde-studio/hub/internal/pack"
 	"github.com/cfj1996/fde-studio/hub/internal/pipeline"
 	"github.com/cfj1996/fde-studio/hub/internal/security"
@@ -65,11 +66,12 @@ var (
 	ErrPackNotFound = errors.New("mcp: pack not found")
 )
 
-// PackRegistry provides active and version-pinned pack lookup across MCP, Control Plane, Approval, and Notify.
+// PackRegistry provides active, version-pinned, and semver-resolved pack lookup across MCP, Control Plane, Approval, and Notify.
 type PackRegistry interface {
 	ListActivePacks(ctx context.Context) ([]*pack.Pack, error)
 	GetActivePack(ctx context.Context, packID string) (*pack.Pack, error)
 	GetPack(ctx context.Context, packID, packVersion string) (*pack.Pack, error)
+	ResolvePackVersion(ctx context.Context, packID, semverRange string) (*pack.Pack, error)
 	FindCapability(ctx context.Context, capabilityID string) (*pack.Pack, pack.Capability, bool, error)
 }
 
@@ -192,6 +194,33 @@ func (r *InMemoryPackRegistry) GetPack(ctx context.Context, packID, packVersion 
 	return p, nil
 }
 
+// ResolvePackVersion resolves the highest installed semver version of packID matching semverRange.
+func (r *InMemoryPackRegistry) ResolvePackVersion(_ context.Context, packID, semverRange string) (*pack.Pack, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	versMap, ok := r.versions[strings.TrimSpace(packID)]
+	if !ok || len(versMap) == 0 {
+		return nil, fmt.Errorf("%w: %q", ErrPackNotFound, packID)
+	}
+	versions := make([]string, 0, len(versMap))
+	for v := range versMap {
+		versions = append(versions, v)
+	}
+	constraint := strings.TrimSpace(semverRange)
+	if constraint == "" {
+		constraint = "*"
+	}
+	bestVer, err := pack.SelectLatestMatchingVersion(versions, constraint)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %q range %q: %v", ErrPackNotFound, packID, constraint, err)
+	}
+	p, ok := versMap[bestVer]
+	if !ok || p == nil {
+		return nil, fmt.Errorf("%w: %q version %q", ErrPackNotFound, packID, bestVer)
+	}
+	return p, nil
+}
+
 // FindCapability searches active packs deterministically for capabilityID.
 func (r *InMemoryPackRegistry) FindCapability(ctx context.Context, capabilityID string) (*pack.Pack, pack.Capability, bool, error) {
 	activePacks, err := r.ListActivePacks(ctx)
@@ -267,21 +296,24 @@ type ResourceContent struct {
 
 // Deps configures the Streamable HTTP Remote MCP Server.
 type Deps struct {
-	Registry        PackRegistry
-	Verifier        *auth.Verifier
-	Permissions     *auth.PermissionClient
-	CEL             *celengine.Engine
-	Executor        *pipeline.Executor
-	WorkspaceBus    *workspace.StateBus
-	ApprovalEngine  *approval.Engine
-	Sanitizer       *security.Sanitizer
-	HostedH5BaseURL string
-	WSBaseURL       string
-	SigningSecret   string
-	Budget          PayloadBudgetConfig
-	LoopMaxRepeats  int
-	LoopWindow      time.Duration
-	Now             func() time.Time
+	Registry          PackRegistry
+	Verifier          *auth.Verifier
+	Permissions       *auth.PermissionClient
+	CEL               *celengine.Engine
+	Executor          *pipeline.Executor
+	WorkspaceBus      *workspace.StateBus
+	ApprovalEngine    *approval.Engine
+	KnowledgeStore    control.KnowledgeStore
+	ConnectorResolver pipeline.ConnectorResolver
+	HandoffEngine     *HandoffEngine
+	Sanitizer         *security.Sanitizer
+	HostedH5BaseURL   string
+	WSBaseURL         string
+	SigningSecret     string
+	Budget            PayloadBudgetConfig
+	LoopMaxRepeats    int
+	LoopWindow        time.Duration
+	Now               func() time.Time
 }
 
 type sessionState struct {
@@ -296,6 +328,7 @@ type sessionState struct {
 type Server struct {
 	deps      Deps
 	loopGuard *LoopGuard
+	handoff   *HandoffEngine
 	budget    PayloadBudgetConfig
 	now       func() time.Time
 	sanitizer *security.Sanitizer
@@ -327,14 +360,30 @@ func NewServer(deps Deps) *Server {
 	deps.HostedH5BaseURL = strings.TrimRight(deps.HostedH5BaseURL, "/")
 	deps.WSBaseURL = strings.TrimRight(deps.WSBaseURL, "/")
 
+	handoff := deps.HandoffEngine
+	if handoff == nil {
+		handoff, _ = NewHandoffEngine(deps.Registry, deps.Permissions, deps.ConnectorResolver)
+	}
+
 	return &Server{
 		deps:      deps,
 		loopGuard: NewLoopGuard(deps.LoopMaxRepeats, deps.LoopWindow, deps.Now),
+		handoff:   handoff,
 		budget:    deps.Budget.withDefaults(),
 		now:       deps.Now,
 		sanitizer: deps.Sanitizer,
 		sessions:  make(map[string]*sessionState),
 	}
+}
+
+// HandoffEngine returns the Server's entity-driven HandoffEngine.
+func (s *Server) HandoffEngine() *HandoffEngine {
+	return s.handoff
+}
+
+// ResolveAuthorizedRuleCitation resolves a guardrail source_doc_ref if and only if principal is authorized.
+func (s *Server) ResolveAuthorizedRuleCitation(ctx context.Context, p *pack.Pack, sourceDocRef string, principal *auth.Principal) map[string]any {
+	return s.resolveAuthorizedRuleCitation(ctx, p, sourceDocRef, principal)
 }
 
 // Handler returns the HTTP handler serving /.well-known/oauth-protected-resource and /mcp.
@@ -526,6 +575,10 @@ func (s *Server) handleToolsList(ctx context.Context, sessionID string, principa
 		},
 	}
 
+	if s.deps.KnowledgeStore != nil {
+		tools = append(tools, s.knowledgeSearchToolDef())
+	}
+
 	// Append active workspace tools ONLY when this session has an active non-archived workspace.
 	if ws := s.findActiveSessionWorkspace(ctx, sessionID, principal.Sub); ws != nil {
 		actionDesc := fmt.Sprintf("Apply a domain-level stable-ID atomic action to active workspace %q (v%d).", ws.ID, ws.Version)
@@ -610,9 +663,13 @@ func (s *Server) handleToolsCall(ctx context.Context, r *http.Request, sessionID
 
 	hostLevel := s.resolveHostLevel(r, sessionID, params.Meta)
 
-	// Built-in Stage 2 domain discovery (not subject to session loop guard so clients can inspect domains freely).
+	// Built-in Stage 2 domain discovery & governed Rule KB search (read-only).
 	if params.Name == ToolDiscoverDomain {
 		res := s.execDiscoverDomain(ctx, params.Arguments, principal)
+		return RPCResponse{JSONRPC: "2.0", ID: req.ID, Result: res}
+	}
+	if params.Name == ToolKnowledgeSearchRules {
+		res := s.handleKnowledgeSearch(ctx, params.Arguments, principal)
 		return RPCResponse{JSONRPC: "2.0", ID: req.ID, Result: res}
 	}
 
@@ -838,9 +895,21 @@ func (s *Server) execCapabilityTool(ctx context.Context, sessionID, capID string
 		wsID = ws.ID
 	}
 
+	// Record user capability usage frequency and compute Fail-Closed suggested_next_nodes[].
+	if s.handoff != nil && principalForExec != nil {
+		s.handoff.RecordUsage(principalForExec.Sub, capSpec.ID)
+	}
+	var nextNodes []SuggestedNextNode
+	if s.handoff != nil {
+		nextNodes, _ = s.handoff.ComputeNextNodes(ctx, p, capSpec, dlpOutput, principalForExec)
+	}
+
 	// Enforce Payload Budget (<=16KB and <=50 list rows).
 	budgetRes := EnforcePayloadBudget(dlpOutput, wsID, s.budget)
 	if budgetRes.Truncated {
+		if len(nextNodes) > 0 {
+			budgetRes.Payload["suggested_next_nodes"] = nextNodes
+		}
 		return s.formatNegotiatedResult(budgetRes.Payload, ws, capSpec, hostLevel, true)
 	}
 
@@ -854,6 +923,9 @@ func (s *Server) execCapabilityTool(ctx context.Context, sessionID, capID string
 	}
 	if capSpec.DeepLinkURL != "" {
 		envelope["deep_link_url"] = capSpec.DeepLinkURL
+	}
+	if len(nextNodes) > 0 {
+		envelope["suggested_next_nodes"] = nextNodes
 	}
 	return s.formatNegotiatedResult(envelope, ws, capSpec, hostLevel, false)
 }
@@ -990,6 +1062,30 @@ func (s *Server) execWorkspaceStage(ctx context.Context, sessionID string, args 
 		TraceID:           pipeline.TraceIDFromContext(ctx),
 	})
 	if err != nil {
+		// Enrich guardrail blocks with permission-checked rule_citation from GuardrailRule.SourceDocRef.
+		var guardErr *approval.GuardrailBlockedError
+		if errors.As(err, &guardErr) {
+			se := ClassifyErrorSanitized(err, s.sanitizer)
+			if capSpec, ok := p.Capabilities[capID]; ok {
+				for _, gr := range capSpec.Guardrails {
+					if gr.ID == guardErr.RuleID && strings.TrimSpace(gr.SourceDocRef) != "" {
+						if se.Details == nil {
+							se.Details = make(map[string]any)
+						}
+						se.Details["source_doc_ref"] = gr.SourceDocRef
+						if citation := s.resolveAuthorizedRuleCitation(ctx, p, gr.SourceDocRef, principal); citation != nil {
+							se.Details["rule_citation"] = citation
+						}
+						break
+					}
+				}
+			}
+			b, _ := json.Marshal(se)
+			return ToolCallResult{
+				IsError: true,
+				Content: []ContentItem{{Type: "text", Text: string(b)}},
+			}
+		}
 		return s.errorToolResult(err)
 	}
 
@@ -1006,6 +1102,11 @@ func (s *Server) execWorkspaceStage(ctx context.Context, sessionID string, args 
 		"approval_url":   plan.ApprovalURL,
 		"diff":           diffOut,
 		"action_hint":    "Human confirmation is required out-of-band via approval_url; MCP cannot self-approve writes.",
+	}
+	if s.handoff != nil {
+		if nextNodes, _ := s.handoff.ComputeNextNodes(ctx, p, capSpec, ws.DataModel, principal); len(nextNodes) > 0 {
+			envelope["suggested_next_nodes"] = nextNodes
+		}
 	}
 	return s.formatNegotiatedResult(envelope, ws, capSpec, hostLevel, false)
 }
@@ -1057,7 +1158,8 @@ func (s *Server) execWorkspaceGet(ctx context.Context, sessionID string, args ma
 	return s.formatNegotiatedResult(envelope, ws, capSpec, hostLevel, false)
 }
 
-// handleResourcesList lists MCP Apps ui://fde-hub/a2ui/<workspaceId> resources owned by principal.
+// handleResourcesList lists MCP Apps ui://fde-hub/a2ui/<workspaceId> resources owned by principal
+// plus any authorized governed Rule KB fde-kb://<doc_id> resources.
 func (s *Server) handleResourcesList(ctx context.Context, principal *auth.Principal, req RPCRequest) RPCResponse {
 	resources := make([]ResourceDescriptor, 0)
 	if s.deps.WorkspaceBus != nil {
@@ -1088,6 +1190,9 @@ func (s *Server) handleResourcesList(ctx context.Context, principal *auth.Princi
 			})
 		}
 	}
+	if kbResources := s.listAuthorizedKnowledgeResources(ctx, principal); len(kbResources) > 0 {
+		resources = append(resources, kbResources...)
+	}
 	return RPCResponse{
 		JSONRPC: "2.0",
 		ID:      req.ID,
@@ -1095,17 +1200,27 @@ func (s *Server) handleResourcesList(ctx context.Context, principal *auth.Princi
 	}
 }
 
-// handleResourcesRead renders an MCP Apps (ui://fde-hub/a2ui/<workspaceId>) HTML resource with MIME
-// text/html;profile=mcp-app wrapping the pinned A2UI Surface and WS State Bus bootstrap.
+// handleResourcesRead renders an MCP Apps (ui://fde-hub/a2ui/<workspaceId>) HTML resource or a
+// permission-governed Rule KB (fde-kb://<doc_id>) Markdown resource.
 func (s *Server) handleResourcesRead(ctx context.Context, principal *auth.Principal, req RPCRequest) RPCResponse {
 	var params struct {
 		URI string `json:"uri"`
 	}
-	if err := json.Unmarshal(req.Params, &params); err != nil || !strings.HasPrefix(params.URI, MCPAppsURIPrefix) {
+	if err := json.Unmarshal(req.Params, &params); err != nil {
 		return RPCResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
-			Error:   &RPCError{Code: -32602, Message: "invalid resource uri; expected ui://fde-hub/a2ui/<workspaceId>"},
+			Error:   &RPCError{Code: -32602, Message: "invalid resource read params"},
+		}
+	}
+	if strings.HasPrefix(params.URI, KnowledgeResourceURIPrefix) {
+		return s.handleKnowledgeResourceRead(ctx, principal, req, params.URI)
+	}
+	if !strings.HasPrefix(params.URI, MCPAppsURIPrefix) {
+		return RPCResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Error:   &RPCError{Code: -32602, Message: "invalid resource uri; expected ui://fde-hub/a2ui/<workspaceId> or fde-kb://<doc_id>"},
 		}
 	}
 	wsID := strings.TrimPrefix(params.URI, MCPAppsURIPrefix)

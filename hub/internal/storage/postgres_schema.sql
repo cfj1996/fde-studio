@@ -59,7 +59,7 @@ CREATE INDEX IF NOT EXISTS idx_user_mappings_legacy_user ON user_mappings (conne
 CREATE TABLE IF NOT EXISTS platform_admins (
     user_id      TEXT PRIMARY KEY,
     display_name TEXT NOT NULL DEFAULT '',
-    role         TEXT NOT NULL CHECK (role IN ('platform_admin', 'auditor', 'operator')),
+    role         TEXT NOT NULL CHECK (role IN ('platform_admin', 'auditor', 'operator', 'pack_submitter')),
     enabled      BOOLEAN NOT NULL DEFAULT TRUE,
     created_by   TEXT NOT NULL DEFAULT '',
     created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -172,3 +172,94 @@ DROP TRIGGER IF EXISTS trg_audit_records_immutable ON audit_records;
 CREATE TRIGGER trg_audit_records_immutable
     BEFORE UPDATE OR DELETE ON audit_records
     FOR EACH ROW EXECUTE FUNCTION prevent_audit_record_mutation();
+
+-- 8. FDE Studio Draft Pack Submissions (pending Admin Console review & formal Semver stamping).
+CREATE TABLE IF NOT EXISTS pack_submissions (
+    submission_id      TEXT PRIMARY KEY,
+    pack_id            TEXT NOT NULL,
+    namespace          TEXT NOT NULL,
+    draft_version      TEXT NOT NULL DEFAULT '0.0.0-draft',
+    status             TEXT NOT NULL CHECK (status IN ('pending_review', 'approved', 'rejected')),
+    submitted_by       TEXT NOT NULL,
+    submitted_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    change_notes       TEXT NOT NULL DEFAULT '',
+    archive_sha256     TEXT NOT NULL,
+    archive_size_bytes BIGINT NOT NULL DEFAULT 0,
+    archive_bytes      BYTEA,
+    pack_json          JSONB NOT NULL DEFAULT '{}'::jsonb,
+    widgets_json       JSONB NOT NULL DEFAULT '[]'::jsonb,
+    simulation_summary JSONB NOT NULL DEFAULT '{}'::jsonb,
+    knowledge_conflicts JSONB NOT NULL DEFAULT '[]'::jsonb,
+    formal_version     TEXT NOT NULL DEFAULT '',
+    target_env         TEXT NOT NULL DEFAULT '',
+    reviewed_by        TEXT NOT NULL DEFAULT '',
+    review_reason      TEXT NOT NULL DEFAULT '',
+    reviewed_at        TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_pack_submissions_status_submitted ON pack_submissions (status, submitted_at DESC);
+CREATE INDEX IF NOT EXISTS idx_pack_submissions_pack_id ON pack_submissions (pack_id, submitted_at DESC);
+
+-- 9. Independent Governed Rule KB Documents (decoupled from BusinessPack code versions & rollbacks).
+CREATE TABLE IF NOT EXISTS rule_documents (
+    doc_id               TEXT PRIMARY KEY,
+    title                TEXT NOT NULL DEFAULT '',
+    revision             INTEGER NOT NULL DEFAULT 1,
+    content              TEXT NOT NULL DEFAULT '',
+    required_permissions JSONB NOT NULL DEFAULT '{}'::jsonb,
+    data_scopes          JSONB NOT NULL DEFAULT '[]'::jsonb,
+    linked_entities      JSONB NOT NULL DEFAULT '[]'::jsonb,
+    linked_capabilities  JSONB NOT NULL DEFAULT '[]'::jsonb,
+    anchors              JSONB NOT NULL DEFAULT '[]'::jsonb,
+    source_pack_id       TEXT NOT NULL DEFAULT '',
+    updated_by           TEXT NOT NULL DEFAULT '',
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    search_tsv           TSVECTOR GENERATED ALWAYS AS (
+        to_tsvector('simple', coalesce(title, '') || ' ' || coalesce(content, ''))
+    ) STORED
+);
+
+CREATE INDEX IF NOT EXISTS idx_rule_documents_search_tsv ON rule_documents USING GIN (search_tsv);
+CREATE INDEX IF NOT EXISTS idx_rule_documents_entities ON rule_documents USING GIN (linked_entities);
+CREATE INDEX IF NOT EXISTS idx_rule_documents_capabilities ON rule_documents USING GIN (linked_capabilities);
+
+-- 10. Immutable Rule KB Revision Audit History.
+CREATE TABLE IF NOT EXISTS rule_document_revisions (
+    doc_id               TEXT NOT NULL REFERENCES rule_documents(doc_id) ON DELETE CASCADE,
+    revision             INTEGER NOT NULL,
+    title                TEXT NOT NULL DEFAULT '',
+    content              TEXT NOT NULL DEFAULT '',
+    required_permissions JSONB NOT NULL DEFAULT '{}'::jsonb,
+    data_scopes          JSONB NOT NULL DEFAULT '[]'::jsonb,
+    linked_entities      JSONB NOT NULL DEFAULT '[]'::jsonb,
+    linked_capabilities  JSONB NOT NULL DEFAULT '[]'::jsonb,
+    anchors              JSONB NOT NULL DEFAULT '[]'::jsonb,
+    source               TEXT NOT NULL DEFAULT 'online_hot_edit',
+    change_note          TEXT NOT NULL DEFAULT '',
+    updated_by           TEXT NOT NULL DEFAULT '',
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (doc_id, revision)
+);
+
+-- 11. Hosted Precompiled CustomWidgetSlot Bundles (served with zero-network CSP + SHA-256 SRI).
+CREATE TABLE IF NOT EXISTS widget_bundles (
+    pack_id         TEXT NOT NULL,
+    version         TEXT NOT NULL,
+    slot_id         TEXT NOT NULL,
+    bundle_js       BYTEA NOT NULL,
+    sri_hash        TEXT NOT NULL,
+    gzip_size_bytes INTEGER NOT NULL DEFAULT 0,
+    uploaded_by     TEXT NOT NULL DEFAULT '',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (pack_id, version, slot_id)
+);
+
+-- 12. Signed Hub-to-Studio Compliance Policies (e.g., offline-enforced allow_personal_byo_key ban).
+CREATE TABLE IF NOT EXISTS studio_policies (
+    policy_id              TEXT PRIMARY KEY DEFAULT 'default',
+    allow_personal_byo_key BOOLEAN NOT NULL DEFAULT TRUE,
+    signature              TEXT NOT NULL DEFAULT '',
+    updated_by             TEXT NOT NULL DEFAULT '',
+    updated_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+

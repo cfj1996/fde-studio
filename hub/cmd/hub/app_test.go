@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cfj1996/fde-studio/hub/internal/auth"
+	"github.com/cfj1996/fde-studio/hub/internal/control"
 	"github.com/cfj1996/fde-studio/hub/internal/pack"
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -210,3 +211,64 @@ capabilities:
 		t.Fatalf("expected pinned v2.0.0 to remain accessible, err=%v", err)
 	}
 }
+
+func TestBuildApp_SubmitterCatalogWidgetAndDatabaseURL(t *testing.T) {
+	allowBYO := false
+	app, err := BuildApp(AppConfig{
+		Env:                 pack.EnvDev,
+		AdminToken:          "admin-secret",
+		SubmitterToken:      "submitter-secret",
+		SigningSecret:       "app-policy-secret",
+		AllowPersonalBYOKey: &allowBYO,
+	})
+	if err != nil {
+		t.Fatalf("BuildApp: %v", err)
+	}
+	defer app.Close()
+
+	// Seed a hosted widget bundle and verify root app mux serves /assets/widgets/* with strict CSP + SRI.
+	if err := app.ControlAPI.WidgetBundleStore().PutWidgetBundle(context.Background(), control.WidgetBundle{
+		PackID:   "demo-pack",
+		Version:  "1.0.0",
+		SlotID:   "heatmap",
+		BundleJS: []byte("console.log('ok');"),
+		SRIHash:  "sha256-test",
+	}); err != nil {
+		t.Fatalf("put widget: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/assets/widgets/demo-pack/1.0.0/heatmap/bundle.js", nil)
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("widget route expected 200, got %d", rec.Code)
+	}
+	if rec.Header().Get("Content-Security-Policy") != control.WidgetCSPHeader {
+		t.Fatalf("unexpected widget CSP: %q", rec.Header().Get("Content-Security-Policy"))
+	}
+
+	// Verify submitter token reads /control/v1/catalog/connectors with signed studio_policy(allow_personal_byo_key=false)
+	catReq := httptest.NewRequest(http.MethodGet, "/control/v1/catalog/connectors", nil)
+	catReq.Header.Set("Authorization", "Bearer submitter-secret")
+	catRec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(catRec, catReq)
+	if catRec.Code != http.StatusOK {
+		t.Fatalf("catalog connectors expected 200, got %d: %s", catRec.Code, catRec.Body.String())
+	}
+	var catResp struct {
+		StudioPolicy control.StudioPolicy `json:"studio_policy"`
+	}
+	_ = json.Unmarshal(catRec.Body.Bytes(), &catResp)
+	if catResp.StudioPolicy.AllowPersonalBYOKey || !control.VerifyStudioPolicy(catResp.StudioPolicy, "app-policy-secret") {
+		t.Fatalf("unexpected studio_policy: %+v", catResp.StudioPolicy)
+	}
+
+	// Verify HUB_DATABASE_URL triggers Postgres wiring (fails fast with clear error on invalid DSN).
+	if _, err := BuildApp(AppConfig{
+		Env:         pack.EnvDev,
+		DatabaseURL: "postgres://invalid:invalid@127.0.0.1:1/nonexistent?connect_timeout=1",
+	}); err == nil {
+		t.Fatalf("expected BuildApp to attempt Postgres connection and fail on unreachable DSN")
+	}
+}
+

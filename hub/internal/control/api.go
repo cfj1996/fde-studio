@@ -33,6 +33,7 @@ const (
 	RolePlatformAdmin AdminRole = "platform_admin"
 	RoleOperator      AdminRole = "operator"
 	RoleAuditor       AdminRole = "auditor"
+	RolePackSubmitter AdminRole = "pack_submitter"
 
 	PackStatusActive     = "active"
 	PackStatusInactive   = "inactive"
@@ -42,17 +43,23 @@ const (
 )
 
 var (
-	ErrUnauthorized        = errors.New("control: admin authentication required")
-	ErrForbidden           = errors.New("control: insufficient platform role")
-	ErrPackNotFound        = errors.New("control: pack not found")
-	ErrPackVersionNotFound = errors.New("control: pack version not found")
-	ErrNoPreviousVersion   = errors.New("control: no previous pack version available for rollback")
-	ErrConnectorNotFound   = errors.New("control: connector not found")
-	ErrCipherNotConfigured = errors.New("control: envelope cipher not configured")
-	ErrInvalidRequest      = errors.New("control: invalid request")
+	ErrUnauthorized               = errors.New("control: admin authentication required")
+	ErrForbidden                  = errors.New("control: insufficient platform role")
+	ErrPackNotFound               = errors.New("control: pack not found")
+	ErrPackVersionNotFound        = errors.New("control: pack version not found")
+	ErrNoPreviousVersion          = errors.New("control: no previous pack version available for rollback")
+	ErrConnectorNotFound          = errors.New("control: connector not found")
+	ErrCipherNotConfigured        = errors.New("control: envelope cipher not configured")
+	ErrInvalidRequest             = errors.New("control: invalid request")
+	ErrDependencyMissing          = errors.New("control: missing compatible dependency pack")
+	ErrDependencyCycle            = errors.New("control: cross-pack dependency cycle detected")
+	ErrSubmissionNotFound         = errors.New("control: submission not found")
+	ErrSubmissionAlreadyReviewed  = errors.New("control: submission already reviewed")
+	ErrKnowledgeDocNotFound       = errors.New("control: knowledge document not found")
+	ErrWidgetBundleNotFound       = errors.New("control: widget bundle not found")
 )
 
-// AdminPrincipal represents an authenticated platform administrator/operator/auditor.
+// AdminPrincipal represents an authenticated platform administrator/operator/auditor/pack_submitter.
 type AdminPrincipal struct {
 	UserID      string    `json:"user_id"`
 	Role        AdminRole `json:"role"`
@@ -109,7 +116,7 @@ func (a *StaticTokenAuthenticator) Authenticate(r *http.Request) (*AdminPrincipa
 }
 
 func isValidAdminRole(role AdminRole) bool {
-	return role == RolePlatformAdmin || role == RoleOperator || role == RoleAuditor
+	return role == RolePlatformAdmin || role == RoleOperator || role == RoleAuditor || role == RolePackSubmitter
 }
 
 // InstalledPackRecord captures a specific retained version of an installed BusinessPack.
@@ -135,14 +142,18 @@ type PackSummary struct {
 	InstalledAt   time.Time `json:"installed_at"`
 }
 
-// PackStore manages multi-version pack retention (Version Pinning) and active version switching.
-// It satisfies approval.PackProvider via GetPack(ctx, packID, packVersion).
+// PackStore manages multi-version pack retention (Version Pinning), semver dispatch,
+// cross-pack dependency graph verification, and active version switching.
+// It satisfies approval.PackProvider via GetPack(ctx, packID, packVersion) and
+// pipeline.PackVersionResolver via ResolvePackVersion(ctx, packID, semverRange).
 type PackStore interface {
 	InstallPack(ctx context.Context, p *pack.Pack, installedBy string, activate bool) (*InstalledPackRecord, error)
 	RollbackPack(ctx context.Context, packID, targetVersion string) (*InstalledPackRecord, error)
 	GetPack(ctx context.Context, packID, packVersion string) (*pack.Pack, error)
 	GetActivePack(ctx context.Context, packID string) (*pack.Pack, error)
 	ListPacks(ctx context.Context) ([]PackSummary, error)
+	ResolvePackVersion(ctx context.Context, packID, semverRange string) (*pack.Pack, error)
+	ValidateDependencyGraph(ctx context.Context, candidate *pack.Pack) error
 }
 
 type packSlot struct {
@@ -319,6 +330,145 @@ func (s *InMemoryPackStore) ListPacks(_ context.Context) ([]PackSummary, error) 
 	return out, nil
 }
 
+// ResolvePackVersion resolves the highest installed semver version of packID satisfying semverRange.
+func (s *InMemoryPackStore) ResolvePackVersion(_ context.Context, packID, semverRange string) (*pack.Pack, error) {
+	s.mu.RLock()
+	slot, ok := s.packs[strings.TrimSpace(packID)]
+	if !ok || len(slot.versions) == 0 {
+		s.mu.RUnlock()
+		return nil, fmt.Errorf("%w: %s", ErrPackNotFound, packID)
+	}
+	versions := make([]string, 0, len(slot.versions))
+	for v := range slot.versions {
+		versions = append(versions, v)
+	}
+	constraint := strings.TrimSpace(semverRange)
+	if constraint == "" {
+		constraint = "*"
+	}
+	bestVer, err := pack.SelectLatestMatchingVersion(versions, constraint)
+	if err != nil {
+		s.mu.RUnlock()
+		return nil, fmt.Errorf("%w: %s@%s: %v", ErrPackVersionNotFound, packID, constraint, err)
+	}
+	rec := slot.versions[bestVer]
+	s.mu.RUnlock()
+	if rec == nil || rec.Pack == nil {
+		return nil, fmt.Errorf("%w: %s@%s", ErrPackVersionNotFound, packID, bestVer)
+	}
+	return clonePack(rec.Pack)
+}
+
+// ValidateDependencyGraph verifies every pack_ref in candidate resolves to an installed compatible semver
+// and that adding candidate introduces zero transitive cross-pack dependency cycles.
+func (s *InMemoryPackStore) ValidateDependencyGraph(ctx context.Context, candidate *pack.Pack) error {
+	return ValidatePackDependencyGraph(ctx, s, candidate)
+}
+
+// ValidatePackDependencyGraph is a store-agnostic dependency & transitive cycle verifier shared by
+// InMemoryPackStore and PostgresPackStore.
+func ValidatePackDependencyGraph(ctx context.Context, store PackStore, candidate *pack.Pack) error {
+	if candidate == nil {
+		return nil
+	}
+	candID := strings.TrimSpace(candidate.Manifest.ID)
+	if candID == "" {
+		return nil
+	}
+
+	// Build full pack dependency graph across all currently active packs, overriding candID with candidate.
+	adj := make(map[string][]string)
+
+	summaries, err := store.ListPacks(ctx)
+	if err != nil {
+		return err
+	}
+	for _, s := range summaries {
+		if s.PackID == candID {
+			continue
+		}
+		p, err := store.GetActivePack(ctx, s.PackID)
+		if err != nil || p == nil {
+			continue
+		}
+		deps := make([]string, 0, len(p.PackRefs))
+		for _, r := range p.PackRefs {
+			if pid := strings.TrimSpace(r.PackID); pid != "" {
+				deps = append(deps, pid)
+			}
+		}
+		adj[s.PackID] = deps
+	}
+
+	candDeps := make([]string, 0, len(candidate.PackRefs))
+	for _, ref := range candidate.PackRefs {
+		depID := strings.TrimSpace(ref.PackID)
+		if depID == "" {
+			continue
+		}
+		if depID == candID {
+			return fmt.Errorf("%w: pack %q cannot depend on itself", ErrDependencyCycle, candID)
+		}
+		constraint := ref.Constraint()
+		if constraint == "" {
+			constraint = "*"
+		}
+		targetPack, err := store.ResolvePackVersion(ctx, depID, constraint)
+		if err != nil || targetPack == nil {
+			return fmt.Errorf("%w: pack %q requires %s@%s", ErrDependencyMissing, candID, depID, constraint)
+		}
+		candDeps = append(candDeps, depID)
+		// Ensure target's resolved version edges are reflected in graph.
+		if _, exists := adj[depID]; !exists {
+			tDeps := make([]string, 0, len(targetPack.PackRefs))
+			for _, tr := range targetPack.PackRefs {
+				if tpid := strings.TrimSpace(tr.PackID); tpid != "" {
+					tDeps = append(tDeps, tpid)
+				}
+			}
+			adj[depID] = tDeps
+		}
+	}
+	adj[candID] = candDeps
+
+	// 3-color DFS cycle detection across the graph (0=unvisited, 1=visiting, 2=done).
+	color := make(map[string]int, len(adj))
+	var path []string
+	var dfs func(node string) error
+	dfs = func(node string) error {
+		color[node] = 1
+		path = append(path, node)
+		for _, nxt := range adj[node] {
+			if color[nxt] == 1 {
+				cycle := append(append([]string(nil), path...), nxt)
+				return fmt.Errorf("%w: %s", ErrDependencyCycle, strings.Join(cycle, " -> "))
+			}
+			if color[nxt] == 0 {
+				if err := dfs(nxt); err != nil {
+					return err
+				}
+			}
+		}
+		path = path[:len(path)-1]
+		color[node] = 2
+		return nil
+	}
+
+	nodes := make([]string, 0, len(adj))
+	for id := range adj {
+		nodes = append(nodes, id)
+	}
+	sort.Strings(nodes)
+	for _, id := range nodes {
+		if color[id] == 0 {
+			if err := dfs(id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // ConnectorRecord persists a Layer-1 SystemConnector alongside its AES-256-GCM envelope-encrypted secret.
 type ConnectorRecord struct {
 	Connector      pack.SystemConnector `json:"connector"`
@@ -479,6 +629,10 @@ type Config struct {
 	PackStore            PackStore
 	ConnectorStore       ConnectorStore
 	UserMappingStore     UserMappingStore
+	SubmissionStore      SubmissionStore
+	KnowledgeStore       KnowledgeStore
+	WidgetBundleStore    WidgetBundleStore
+	StudioPolicyStore    StudioPolicyStore
 	AuthStore            auth.AuthStore
 	ApprovalEngine       *approval.Engine
 	ApprovalStore        approval.ApprovalStore
@@ -487,11 +641,13 @@ type Config struct {
 	SecretResolver       *auth.EncryptedSecretResolver
 	Resilience           *pipeline.ResilienceManager
 	Sanitizer            *security.Sanitizer
+	SigningSecret        string
+	AllowPersonalBYOKey  *bool
 	Now                  func() time.Time
 	RequireAuthOnMetrics bool
 }
 
-// API implements the Remote Control Plane & Admin Console HTTP API under /control/v1/ and /metrics.
+// API implements the Remote Control Plane & Admin Console HTTP API under /control/v1/, /assets/widgets/, and /metrics.
 type API struct {
 	cfg Config
 }
@@ -510,11 +666,33 @@ func NewAPI(cfg Config) (*API, error) {
 	if cfg.UserMappingStore == nil {
 		cfg.UserMappingStore = NewInMemoryUserMappingStore()
 	}
+	if cfg.SubmissionStore == nil {
+		cfg.SubmissionStore = NewInMemorySubmissionStore()
+	}
+	if cfg.KnowledgeStore == nil {
+		cfg.KnowledgeStore = NewInMemoryKnowledgeStore()
+	}
+	if cfg.WidgetBundleStore == nil {
+		cfg.WidgetBundleStore = NewInMemoryWidgetBundleStore()
+	}
+	if cfg.StudioPolicyStore == nil {
+		allow := true
+		if cfg.AllowPersonalBYOKey != nil {
+			allow = *cfg.AllowPersonalBYOKey
+		}
+		cfg.StudioPolicyStore = NewInMemoryStudioPolicyStore(&StudioPolicy{
+			PolicyID:            "default",
+			AllowPersonalBYOKey: allow,
+		})
+	}
 	if cfg.AuthStore == nil {
 		cfg.AuthStore = auth.NewInMemoryAuthStore()
 	}
 	if cfg.Sanitizer == nil {
 		cfg.Sanitizer = security.NewSanitizer()
+	}
+	if strings.TrimSpace(cfg.SigningSecret) == "" {
+		cfg.SigningSecret = "fde-hub-control-signing-key"
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -530,6 +708,21 @@ func (a *API) PackStore() PackStore {
 // ConnectorStore returns the underlying ConnectorStore.
 func (a *API) ConnectorStore() ConnectorStore {
 	return a.cfg.ConnectorStore
+}
+
+// SubmissionStore returns the underlying SubmissionStore.
+func (a *API) SubmissionStore() SubmissionStore {
+	return a.cfg.SubmissionStore
+}
+
+// KnowledgeStore returns the underlying KnowledgeStore.
+func (a *API) KnowledgeStore() KnowledgeStore {
+	return a.cfg.KnowledgeStore
+}
+
+// WidgetBundleStore returns the underlying WidgetBundleStore.
+func (a *API) WidgetBundleStore() WidgetBundleStore {
+	return a.cfg.WidgetBundleStore
 }
 
 // ResolveSecret implements auth.SecretResolver by decrypting the stored AES-256-GCM envelope for connectorID.
@@ -559,7 +752,8 @@ func (a *API) MetricsHandler() http.Handler {
 	})
 }
 
-// Handler mounts all /control/v1/* endpoints (enforcing admin auth + minimal platform roles) and /metrics.
+// Handler mounts all /control/v1/* endpoints (enforcing admin auth + minimal platform roles),
+// hosted /assets/widgets/* bundle routes, and /metrics.
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 
@@ -571,7 +765,7 @@ func (a *API) Handler() http.Handler {
 		mux.Handle("GET /metrics", a.MetricsHandler())
 	}
 
-	// Packs: list (all platform roles), install & rollback (platform_admin ONLY)
+	// Packs: list (all platform roles), install & rollback (platform_admin ONLY; pack_submitter is 403)
 	mux.Handle("GET /control/v1/packs", a.requireRoles(a.handleListPacks, RolePlatformAdmin, RoleOperator, RoleAuditor))
 	mux.Handle("POST /control/v1/packs/install", a.requireRoles(a.handleInstallPack, RolePlatformAdmin))
 	mux.Handle("POST /control/v1/packs/{id}/rollback", a.requireRoles(a.handleRollbackPack, RolePlatformAdmin))
@@ -581,6 +775,29 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("PUT /control/v1/connectors", a.requireRoles(a.handleUpsertConnector, RolePlatformAdmin))
 	mux.Handle("POST /control/v1/connectors/rotate-key", a.requireRoles(a.handleRotateKey, RolePlatformAdmin))
 	mux.Handle("POST /control/v1/connectors/{id}/probe-permissions", a.requireRoles(a.handleProbePermissions, RolePlatformAdmin, RoleOperator))
+
+	// Read-only Studio catalog (zero secrets + signed studio_policy; pack_submitter allowed)
+	mux.Handle("GET /control/v1/catalog/connectors", a.requireRoles(a.handleCatalogConnectors, RolePlatformAdmin, RoleOperator, RoleAuditor, RolePackSubmitter))
+	mux.Handle("GET /control/v1/catalog/exports", a.requireRoles(a.handleCatalogExports, RolePlatformAdmin, RoleOperator, RoleAuditor, RolePackSubmitter))
+	mux.Handle("GET /control/v1/catalog/knowledge", a.requireRoles(a.handleCatalogKnowledge, RolePlatformAdmin, RoleOperator, RoleAuditor, RolePackSubmitter))
+	mux.Handle("GET /control/v1/studio-policy", a.requireRoles(a.handleGetStudioPolicy, RolePlatformAdmin, RoleOperator, RoleAuditor, RolePackSubmitter))
+	mux.Handle("PUT /control/v1/studio-policy", a.requireRoles(a.handleUpdateStudioPolicy, RolePlatformAdmin))
+
+	// FDE Pack Submissions: submit (pack_submitter + platform_admin), inspect (all 4 roles), approve/reject (platform_admin ONLY)
+	mux.Handle("POST /control/v1/submissions", a.requireRoles(a.handleCreateSubmission, RolePackSubmitter, RolePlatformAdmin))
+	mux.Handle("GET /control/v1/submissions", a.requireRoles(a.handleListSubmissions, RolePlatformAdmin, RoleOperator, RoleAuditor, RolePackSubmitter))
+	mux.Handle("GET /control/v1/submissions/{id}", a.requireRoles(a.handleGetSubmission, RolePlatformAdmin, RoleOperator, RoleAuditor, RolePackSubmitter))
+	mux.Handle("POST /control/v1/submissions/{id}/approve", a.requireRoles(a.handleApproveSubmission, RolePlatformAdmin))
+	mux.Handle("POST /control/v1/submissions/{id}/reject", a.requireRoles(a.handleRejectSubmission, RolePlatformAdmin))
+
+	// Independent Rule KB: list/read/revisions (platform_admin, operator, auditor), online hot-edit (platform_admin, operator)
+	mux.Handle("GET /control/v1/knowledge/docs", a.requireRoles(a.handleListKnowledgeDocs, RolePlatformAdmin, RoleOperator, RoleAuditor))
+	mux.Handle("GET /control/v1/knowledge/docs/{doc_id}", a.requireRoles(a.handleGetKnowledgeDoc, RolePlatformAdmin, RoleOperator, RoleAuditor))
+	mux.Handle("PUT /control/v1/knowledge/docs/{doc_id}", a.requireRoles(a.handleUpsertKnowledgeDoc, RolePlatformAdmin, RoleOperator))
+	mux.Handle("GET /control/v1/knowledge/docs/{doc_id}/revisions", a.requireRoles(a.handleListKnowledgeRevisions, RolePlatformAdmin, RoleOperator, RoleAuditor))
+
+	// Hosted precompiled CustomWidgetSlot assets with strict CSP + SRI headers
+	mux.HandleFunc("GET /assets/widgets/{pack_id}/{version}/{slot_id}/bundle.js", a.handleServeWidgetBundle)
 
 	// Legacy Mode-2 user mappings: read (all platform roles), upsert (platform_admin ONLY)
 	mux.Handle("GET /control/v1/user-mappings", a.requireRoles(a.handleListUserMappings, RolePlatformAdmin, RoleOperator, RoleAuditor))
@@ -692,6 +909,18 @@ func (a *API) handleInstallPack(w http.ResponseWriter, r *http.Request, admin *A
 			"code":    "ENV_MISMATCH",
 			"error":   err.Error(),
 			"hub_env": a.cfg.HubEnv,
+		})
+		return
+	}
+
+	if err := a.cfg.PackStore.ValidateDependencyGraph(r.Context(), p); err != nil {
+		code := "DEPENDENCY_INVALID"
+		if errors.Is(err, ErrDependencyCycle) {
+			code = pack.ErrCodeCrossPackCycle
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"code":  code,
+			"error": a.cfg.Sanitizer.SanitizeError(err),
 		})
 		return
 	}

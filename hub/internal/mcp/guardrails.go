@@ -284,10 +284,18 @@ func ClassifyErrorSanitized(err error, sanitizer *security.Sanitizer) *SemanticE
 		errors.Is(err, pipeline.ErrMaxItemsExceeded) ||
 		errors.Is(err, pipeline.ErrInvalidPipeline) ||
 		errors.Is(err, pipeline.ErrMutationForbiddenInLoopOrRetry) ||
+		errors.Is(err, pipeline.ErrCrossPackCycle) ||
+		errors.Is(err, pipeline.ErrCrossPackExportNotFound) ||
+		errors.Is(err, pipeline.ErrCrossPackMutationForbidden) ||
+		errors.Is(err, pipeline.ErrCrossPackPermissionDenied) ||
 		errors.Is(err, pack.ErrProdWriteForbiddenInLocalMode) {
+		reason := ReasonNonRetryableUpstreamFailure
+		if errors.Is(err, pipeline.ErrCrossPackPermissionDenied) {
+			reason = ReasonPermissionDenied
+		}
 		return &SemanticError{
 			Code:      SemanticCodeNonRetryableBusiness,
-			Reason:    ReasonNonRetryableUpstreamFailure,
+			Reason:    reason,
 			Message:   msg,
 			Retryable: false,
 		}

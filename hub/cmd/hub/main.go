@@ -34,6 +34,7 @@ func run(parentCtx context.Context) error {
 	if err != nil {
 		return err
 	}
+	defer app.Close()
 
 	// Optionally bootstrap local pack directories when HUB_PACK_DIRS is set (strictly env-locked).
 	if rawDirs := strings.TrimSpace(os.Getenv("HUB_PACK_DIRS")); rawDirs != "" {
@@ -142,6 +143,12 @@ func configFromEnv() (AppConfig, error) {
 		httpTimeout = d
 	}
 
+	var allowBYO *bool
+	if rawBYO := strings.TrimSpace(os.Getenv("HUB_ALLOW_PERSONAL_BYO_KEY")); rawBYO != "" {
+		v := !strings.EqualFold(rawBYO, "false") && rawBYO != "0"
+		allowBYO = &v
+	}
+
 	sanitizer := security.NewSanitizer()
 	logger := slog.New(security.NewSanitizingSlogHandler(
 		slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}),
@@ -149,22 +156,25 @@ func configFromEnv() (AppConfig, error) {
 	))
 
 	return AppConfig{
-		Env:            env,
-		ListenAddr:     listenAddr,
-		ResourceURI:    resourceURI,
-		BaseURL:        baseURL,
-		SigningSecret:  strings.TrimSpace(os.Getenv("HUB_SIGNING_SECRET")),
-		AdminToken:     strings.TrimSpace(os.Getenv("HUB_ADMIN_TOKEN")),
-		OperatorToken:  strings.TrimSpace(os.Getenv("HUB_OPERATOR_TOKEN")),
-		AuditorToken:   strings.TrimSpace(os.Getenv("HUB_AUDITOR_TOKEN")),
-		Issuer:         strings.TrimSpace(os.Getenv("HUB_ISSUER")),
-		AuthServers:    authServers,
-		JWKSURL:        strings.TrimSpace(os.Getenv("HUB_JWKS_URL")),
-		KEKVersion:     strings.TrimSpace(os.Getenv("HUB_KEK_VERSION")),
-		KEK:            kek,
-		StaticUIDir:    strings.TrimSpace(os.Getenv("HUB_STATIC_UI_DIR")),
-		StaticAdminDir: strings.TrimSpace(os.Getenv("HUB_STATIC_ADMIN_DIR")),
-		HTTPClient:     &http.Client{Timeout: httpTimeout},
-		Logger:         logger,
+		Env:                 env,
+		ListenAddr:          listenAddr,
+		ResourceURI:         resourceURI,
+		BaseURL:             baseURL,
+		DatabaseURL:         strings.TrimSpace(os.Getenv("HUB_DATABASE_URL")),
+		SigningSecret:       strings.TrimSpace(os.Getenv("HUB_SIGNING_SECRET")),
+		AdminToken:          strings.TrimSpace(os.Getenv("HUB_ADMIN_TOKEN")),
+		OperatorToken:       strings.TrimSpace(os.Getenv("HUB_OPERATOR_TOKEN")),
+		AuditorToken:        strings.TrimSpace(os.Getenv("HUB_AUDITOR_TOKEN")),
+		SubmitterToken:      strings.TrimSpace(os.Getenv("HUB_SUBMITTER_TOKEN")),
+		AllowPersonalBYOKey: allowBYO,
+		Issuer:              strings.TrimSpace(os.Getenv("HUB_ISSUER")),
+		AuthServers:         authServers,
+		JWKSURL:             strings.TrimSpace(os.Getenv("HUB_JWKS_URL")),
+		KEKVersion:          strings.TrimSpace(os.Getenv("HUB_KEK_VERSION")),
+		KEK:                 kek,
+		StaticUIDir:         strings.TrimSpace(os.Getenv("HUB_STATIC_UI_DIR")),
+		StaticAdminDir:      strings.TrimSpace(os.Getenv("HUB_STATIC_ADMIN_DIR")),
+		HTTPClient:          &http.Client{Timeout: httpTimeout},
+		Logger:              logger,
 	}, nil
 }
