@@ -1,5 +1,19 @@
 import type { ConditionOp, VisualConditionRule } from '../types/studio';
 
+export type CelSyncMode = 'visual_synced' | 'code_master';
+
+export interface CelParseResult {
+  synced: boolean;
+  combinator: '&&' | '||';
+  conditions: VisualConditionRule[];
+  reason?: string;
+}
+
+export interface CelExpressionAnalysis extends CelParseResult {
+  mode: CelSyncMode;
+  advancedFeatures: string[];
+}
+
 function formatValueForCel(value: string, valueType: VisualConditionRule['valueType']): string {
   const trimmed = value.trim();
   if (valueType === 'number') {
@@ -38,33 +52,71 @@ export function visualConditionsToCel(
     .join(` ${combinator} `);
 }
 
-export interface CelParseResult {
-  synced: boolean;
-  combinator: '&&' | '||';
-  conditions: VisualConditionRule[];
-  reason?: string;
-}
-
-function inferLiteral(raw: string): { value: string; valueType: VisualConditionRule['valueType'] } {
+function inferLiteral(raw: string): {
+  validLiteral: boolean;
+  value: string;
+  valueType: VisualConditionRule['valueType'];
+} {
   const trimmed = raw.trim();
   if (trimmed === 'true' || trimmed === 'false') {
-    return { value: trimmed, valueType: 'boolean' };
+    return { validLiteral: true, value: trimmed, valueType: 'boolean' };
   }
   if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)
   ) {
-    return { value: trimmed.slice(1, -1), valueType: 'string' };
+    const quote = trimmed[0];
+    // Reject concatenated strings like `"a" + "b"`
+    const inner = trimmed.slice(1, -1);
+    const hasUnescapedQuote = new RegExp(`(?<!\\\\)${quote === '"' ? '"' : "'"}`).test(inner);
+    if (!hasUnescapedQuote) {
+      return { validLiteral: true, value: inner, valueType: 'string' };
+    }
+    return { validLiteral: false, value: trimmed, valueType: 'string' };
   }
-  if (trimmed !== '' && !Number.isNaN(Number(trimmed))) {
-    return { value: trimmed, valueType: 'number' };
+  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(trimmed)) {
+    return { validLiteral: true, value: trimmed, valueType: 'number' };
   }
-  return { value: trimmed, valueType: 'string' };
+  return { validLiteral: false, value: trimmed, valueType: 'string' };
+}
+
+/**
+ * Strips quoted string literals so structural CEL feature detection does not misfire on text inside strings.
+ */
+function stripStringLiterals(expr: string): string {
+  return expr.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""');
+}
+
+/**
+ * Detects advanced CEL constructs (macros, ternary, arithmetic, cross-field references,
+ * mixed combinators) that must be edited in Advanced Code Master mode without overwriting.
+ */
+export function detectAdvancedCelFeatures(expr: string): string[] {
+  const scrubbed = stripStringLiterals(expr.trim());
+  const features: string[] = [];
+
+  if (/\.\s*all\s*\(/.test(scrubbed)) features.push('all()');
+  if (/\.\s*exists\s*\(/.test(scrubbed)) features.push('exists()');
+  if (/\.\s*exists_one\s*\(/.test(scrubbed)) features.push('exists_one()');
+  if (/\.\s*filter\s*\(/.test(scrubbed)) features.push('filter()');
+  if (/\.\s*map\s*\(/.test(scrubbed)) features.push('map()');
+  if (/\?[\s\S]+:/.test(scrubbed)) features.push('ternary');
+  if (/[+*/%]|\s-\s/.test(scrubbed)) features.push('arithmetic');
+  if (scrubbed.includes('&&') && scrubbed.includes('||')) features.push('mixed_combinators');
+  if (/[()]/.test(scrubbed) && !/^[a-zA-Z_][\w.]*\.contains\(""\)$/.test(scrubbed)) {
+    const withoutContains = scrubbed.replace(/\.contains\(""\)/g, '');
+    if (/[()]/.test(withoutContains) && !features.some((f) => f.endsWith('()'))) {
+      features.push('grouped_or_call');
+    }
+  }
+
+  return features;
 }
 
 /**
  * Parses a `cel-go` expression back into Visual Condition Builder blocks when structurally compatible.
- * Preserves lossless sync for standard comparison/contains/in chains joined by `&&` or `||`.
+ * Preserves lossless sync for standard comparison/contains/in chains joined by `&&` or `||`,
+ * and protects advanced expressions (all/exists/ternary/arithmetic/cross-field) from silent overwrite.
  */
 export function celToVisualConditions(expr: string): CelParseResult {
   const trimmed = expr.trim();
@@ -72,14 +124,25 @@ export function celToVisualConditions(expr: string): CelParseResult {
     return { synced: true, combinator: '&&', conditions: [] };
   }
 
-  const hasAnd = trimmed.includes('&&');
-  const hasOr = trimmed.includes('||');
+  const scrubbed = stripStringLiterals(trimmed);
+  const hasAnd = scrubbed.includes('&&');
+  const hasOr = scrubbed.includes('||');
   if (hasAnd && hasOr) {
     return {
       synced: false,
       combinator: '&&',
       conditions: [],
       reason: 'Mixed && and || expression — edit directly in cel-go code mode.',
+    };
+  }
+
+  const advanced = detectAdvancedCelFeatures(trimmed);
+  if (advanced.length > 0) {
+    return {
+      synced: false,
+      combinator: hasOr ? '||' : '&&',
+      conditions: [],
+      reason: `Advanced CEL syntax (${advanced.join(', ')}) — locked in Code Master mode to prevent overwrite.`,
     };
   }
 
@@ -99,6 +162,14 @@ export function celToVisualConditions(expr: string): CelParseResult {
     const containsMatch = clause.match(containsRegex);
     if (containsMatch) {
       const lit = inferLiteral(containsMatch[2]);
+      if (!lit.validLiteral) {
+        return {
+          synced: false,
+          combinator,
+          conditions: [],
+          reason: `Dynamic contains() argument in "${clause}" — locked in Code Master mode.`,
+        };
+      }
       conditions.push({
         id: `parsed_${i + 1}`,
         field: containsMatch[1],
@@ -112,6 +183,14 @@ export function celToVisualConditions(expr: string): CelParseResult {
     const inMatch = clause.match(inRegex);
     if (inMatch) {
       const lit = inferLiteral(inMatch[2]);
+      if (!lit.validLiteral) {
+        return {
+          synced: false,
+          combinator,
+          conditions: [],
+          reason: `Multi-item or dynamic in-list "${clause}" — locked in Code Master mode.`,
+        };
+      }
       conditions.push({
         id: `parsed_${i + 1}`,
         field: inMatch[1],
@@ -125,6 +204,14 @@ export function celToVisualConditions(expr: string): CelParseResult {
     const binMatch = clause.match(binaryRegex);
     if (binMatch) {
       const lit = inferLiteral(binMatch[3]);
+      if (!lit.validLiteral) {
+        return {
+          synced: false,
+          combinator,
+          conditions: [],
+          reason: `Cross-field or dynamic right-hand expression in "${clause}" — locked in Code Master mode.`,
+        };
+      }
       conditions.push({
         id: `parsed_${i + 1}`,
         field: binMatch[1],
@@ -147,6 +234,22 @@ export function celToVisualConditions(expr: string): CelParseResult {
     synced: true,
     combinator,
     conditions,
+  };
+}
+
+/**
+ * Full CEL expression analysis powering CelDualViewEditor's 80/20 Visual <-> Code Master switch.
+ */
+export function analyzeCelExpression(expr: string): CelExpressionAnalysis {
+  const advancedFeatures = detectAdvancedCelFeatures(expr);
+  const parsed = celToVisualConditions(expr);
+  if (!parsed.synced && advancedFeatures.length === 0 && expr.trim().length > 0) {
+    advancedFeatures.push('cross_field_or_custom');
+  }
+  return {
+    ...parsed,
+    mode: parsed.synced ? 'visual_synced' : 'code_master',
+    advancedFeatures,
   };
 }
 
@@ -177,7 +280,7 @@ export function evaluateCelLocally(
   if (trimmed === 'true') return { ok: true, value: true, type: 'bool' };
   if (trimmed === 'false') return { ok: true, value: false, type: 'bool' };
 
-  // Basic syntax sanity: balanced parens & quotes
+  // Basic syntax sanity: balanced parens
   let depth = 0;
   for (const ch of trimmed) {
     if (ch === '(') depth += 1;
