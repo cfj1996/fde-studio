@@ -1,0 +1,201 @@
+import React from 'react';
+import {
+  DRAFT_VERSION_SENTINEL,
+  type BusinessPack,
+  type PackEnvTarget,
+  type PackValidationError,
+} from '../../types/packContract';
+
+export interface GlobalHeaderProps {
+  pack: BusinessPack;
+  gitBranch?: string;
+  targetEnv?: PackEnvTarget;
+  diagnostics: PackValidationError[];
+  isSyncingHub?: boolean;
+  aiDrawerOpen?: boolean;
+  onOpenLauncher?: () => void;
+  onOpenDiagnostics: () => void;
+  onSyncHubCatalog: () => void;
+  onToggleAiCopilot: () => void;
+  onOpenLocalOverrides: () => void;
+  onOpenPreSubmitCheck: () => void;
+}
+
+export function resolveEffectivePackEnv(
+  pack: BusinessPack,
+  overrideEnv?: PackEnvTarget,
+): PackEnvTarget {
+  const connectorEnvs = Object.values(pack.connectors ?? {}).map((c) => c.env);
+  if (overrideEnv === 'prod' || connectorEnvs.includes('prod')) {
+    return 'prod';
+  }
+  if (overrideEnv === 'staging' || connectorEnvs.includes('staging')) {
+    return 'staging';
+  }
+  return overrideEnv ?? 'dev';
+}
+
+export const GlobalHeader: React.FC<GlobalHeaderProps> = ({
+  pack,
+  gitBranch = 'main',
+  targetEnv,
+  diagnostics,
+  isSyncingHub = false,
+  aiDrawerOpen = false,
+  onOpenLauncher,
+  onOpenDiagnostics,
+  onSyncHubCatalog,
+  onToggleAiCopilot,
+  onOpenLocalOverrides,
+  onOpenPreSubmitCheck,
+}) => {
+  const effectiveEnv = resolveEffectivePackEnv(pack, targetEnv);
+  const errorCount = diagnostics.length;
+  const draftVersion = pack.manifest.version?.trim() || DRAFT_VERSION_SENTINEL;
+
+  const envBadgeLabel =
+    effectiveEnv === 'prod'
+      ? 'PROD · LOCAL WRITE LOCKED'
+      : effectiveEnv === 'staging'
+        ? 'STAGING · LOCAL OVERRIDE SAFE'
+        : 'DEV · LOCAL SIMULATION';
+
+  const envBadgeClass =
+    effectiveEnv === 'prod'
+      ? 'env-lock-badge env-prod'
+      : effectiveEnv === 'staging'
+        ? 'env-lock-badge env-staging'
+        : 'env-lock-badge env-dev';
+
+  return (
+    <header
+      className="topbar"
+      data-testid="global-header"
+      style={{
+        padding: '10px 18px',
+        position: 'sticky',
+        top: 0,
+        zIndex: 20,
+      }}
+    >
+      {/* Left: Brand + Pack Name + Git Branch + Draft Indicator */}
+      <div className="topbar-brand" style={{ flexWrap: 'wrap', gap: 10 }}>
+        {onOpenLauncher ? (
+          <button
+            type="button"
+            className="btn-secondary btn-sm"
+            data-testid="header-open-launcher-btn"
+            onClick={onOpenLauncher}
+            title="Switch or Create Business Pack"
+            style={{ padding: '6px 10px', fontWeight: 700 }}
+          >
+            FDE
+          </button>
+        ) : (
+          <div className="brand-mark" style={{ width: 32, height: 32, fontSize: 11 }}>
+            FDE
+          </div>
+        )}
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <h1 style={{ margin: 0, fontSize: 15 }} data-testid="header-pack-name">
+              {pack.manifest.name || pack.manifest.id}
+            </h1>
+            <span className="pill mono" data-testid="header-pack-id">
+              {pack.manifest.id}
+            </span>
+            <span className="pill pill-info mono" data-testid="header-git-branch">
+              git:{gitBranch}
+            </span>
+            <span
+              className="pill pill-warn mono"
+              data-testid="header-draft-indicator"
+              title="Draft authoring sentinel — formal Semver is assigned by Hub Admin Console upon review"
+            >
+              draft · {draftVersion === DRAFT_VERSION_SENTINEL ? DRAFT_VERSION_SENTINEL : `${draftVersion} (draft)`}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Right: Env Physical Lock Badge + Static Lint Status Pill + Quick Actions */}
+      <div className="topbar-actions" style={{ gap: 8 }}>
+        <span
+          className={envBadgeClass}
+          data-testid="header-env-lock-badge"
+          title={
+            effectiveEnv === 'prod'
+              ? 'Local mutations against env=prod connectors are physically locked'
+              : `Current pack connectors target ${effectiveEnv}`
+          }
+        >
+          {envBadgeLabel}
+        </span>
+
+        <button
+          type="button"
+          data-testid="header-lint-status-pill"
+          onClick={onOpenDiagnostics}
+          className={errorCount === 0 ? 'pill pill-ok' : 'pill pill-danger'}
+          style={{
+            border: '1px solid transparent',
+            cursor: 'pointer',
+            gap: 6,
+            padding: '5px 11px',
+          }}
+          title="Click to inspect static validation diagnostics"
+        >
+          <span
+            aria-hidden="true"
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: '50%',
+              background: errorCount === 0 ? '#34d399' : '#f87171',
+              display: 'inline-block',
+            }}
+          />
+          {errorCount === 0 ? 'Lint OK (0)' : `Lint Errors (${errorCount})`}
+        </button>
+
+        <button
+          type="button"
+          className="btn-secondary btn-sm"
+          data-testid="header-sync-hub-btn"
+          disabled={isSyncingHub}
+          onClick={onSyncHubCatalog}
+        >
+          {isSyncingHub ? 'Syncing Hub...' : 'Sync Hub Catalog'}
+        </button>
+
+        <button
+          type="button"
+          className={aiDrawerOpen ? 'btn-sm' : 'btn-secondary btn-sm'}
+          data-testid="header-ai-copilot-btn"
+          onClick={onToggleAiCopilot}
+        >
+          AI Copilot
+        </button>
+
+        <button
+          type="button"
+          className="btn-secondary btn-sm"
+          data-testid="header-local-overrides-btn"
+          onClick={onOpenLocalOverrides}
+        >
+          Local Overrides
+        </button>
+
+        <button
+          type="button"
+          className="btn-sm"
+          data-testid="header-pre-submit-btn"
+          onClick={onOpenPreSubmitCheck}
+        >
+          Pre-Submit Check
+        </button>
+      </div>
+    </header>
+  );
+};
