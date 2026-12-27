@@ -1,0 +1,40 @@
+{
+  "name": "FDE 企业业务助理工作台",
+  "short_name": "FDE 业务助理",
+  "description": "任务工作台为主（70%）+ 专属业务助理副驾（30%），单据级隔离上下文、云端定时巡检与国内 IM 双向 WebSocket 长连接机器人。",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f6f8fb",
+  "theme_color": "#1d4ed8",
+  "lang": "zh-CN",
+  "categories": ["business", "productivity"],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "协同工作区",
+      "short_name": "工作区",
+      "description": "进入 70/30 协同工作区与伴随副驾",
+      "url": "/?view=workspace"
+    },
+    {
+      "name": "云端定时任务",
+      "short_name": "定时巡检",
+      "description": "管理服务端只读/草稿定时巡检任务",
+      "url": "/?view=automations"
+    },
+    {
+      "name": "IM 长连接机器人",
+      "short_name": "IM 机器人",
+      "description": "企微/钉钉/飞书双向 WebSocket 长连接通道",
+      "url": "/?view=im-channels"
+    }
+  ]
+}
