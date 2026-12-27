@@ -479,3 +479,456 @@ capabilities:
 		t.Fatalf("expected ErrEnvMismatch for dev pack in prod hub, got %v", err)
 	}
 }
+
+func TestLoadModularPackDirectory(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite := func(relPath, content string) {
+		t.Helper()
+		full := filepath.Join(dir, relPath)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", relPath, err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatalf("write %s: %v", relPath, err)
+		}
+	}
+
+	// pack.yaml intentionally omits manifest.version (Studio draft mode)
+	mustWrite("pack.yaml", `
+manifest:
+  id: order-aftersales
+  name: Order Aftersales
+  namespace: order
+connector_refs:
+  - mall-api
+pack_refs:
+  - pack_id: wms-core
+    version: "^1.2.0"
+exports:
+  order.refund_eligibility:
+    description: Read-only refund eligibility check
+    required_permissions:
+      connector_id: mall-api
+      match: ALL
+      keys:
+        - order:refund:read
+    pipeline:
+      timeout: 5s
+      steps:
+        - id: check_order
+          op: call
+          call: mall-api.get_order
+`)
+
+	mustWrite("connectors/mall-api.yaml", `
+id: mall-api
+env: dev
+base_url: http://mall.dev.internal:8080
+auth_mode: hub_signed_header
+endpoints:
+  get_order:
+    method: GET
+    path: /api/v1/orders/{order_id}
+    kind: query
+  presign_upload:
+    method: POST
+    path: /api/v1/oss/presign
+    kind: query
+  submit_refund:
+    method: POST
+    path: /api/v1/orders/{order_id}/refund
+    kind: mutation
+`)
+
+	mustWrite("policies/sku-images.yaml", `
+id: sku-images
+mode: r1_direct_oss
+connector_id: mall-api
+presign_endpoint_id: presign_upload
+allowed_mimes:
+  - image/jpeg
+  - image/png
+max_size_bytes: 5242880
+max_count: 5
+`)
+
+	mustWrite("capabilities/order.refund.yaml", `
+id: order.refund
+name: Order Refund
+surface_id: refund
+asset_policy: sku-images
+entities:
+  - order
+  - refund
+required_permissions:
+  connector_id: mall-api
+  match: ALL
+  keys:
+    - order:refund:create
+query_pipeline:
+  timeout: 10s
+  steps:
+    - id: fetch_order
+      op: call
+      call: mall-api.get_order
+    - id: check_stock
+      op: call
+      pack_ref: wms-core
+      export_id: wms.avail_stock
+guardrails:
+  - id: max_refund_cap
+    expr: "draft.refund_amount <= 1000"
+    message: "refund amount exceeds 1000 cap"
+    source_doc_ref: "rule-refund-2026#section-2"
+handoff_edges:
+  - id: to_wms_release
+    target: wms-core::wms.avail_stock
+    title: Check Warehouse Stock
+    when_expr: "output.status == 'approved'"
+    param_mapping:
+      sku_id: "output.sku_id"
+    intent_hints:
+      - check stock after refund
+save_endpoint:
+  connector_id: mall-api
+  endpoint_id: submit_refund
+`)
+
+	mustWrite("surfaces/refund.yaml", `
+id: refund
+version: "1.0.0"
+title: Refund Workbench
+catalog: a2ui-core-v1
+root:
+  id: root_stack
+  type: Stack
+  children:
+    - id: refund_form
+      type: FormRenderer
+      bind: draft
+actions:
+  - id: act_submit
+    label: Submit Refund
+    variant: primary
+    action_type: submit_refund
+    requires_confirm: true
+`)
+
+	mustWrite("knowledge/rule-refund-2026.md", `---
+doc_id: rule-refund-2026
+title: 2026 Refund Policy
+base_revision: 3
+required_permissions:
+  connector_id: mall-api
+  match: ALL
+  keys:
+    - order:refund:rule
+linked_entities:
+  - order
+linked_capabilities:
+  - order.refund
+---
+# 2026 Refund Policy
+
+## section-2
+Refunds over 1000 are strictly blocked.
+`)
+
+	mustWrite("triggers/low-stock.yaml", `
+id: low-stock
+type: cron
+schedule: "*/15 * * * *"
+alert_condition: "steps.check_order.stock < 5"
+pipeline:
+  timeout: 5s
+  steps:
+    - id: check_order
+      op: call
+      call: mall-api.get_order
+`)
+
+	mustWrite("pack-deps.lock.yaml", `
+lock_version: 1
+packs:
+  wms-core:
+    pack_id: wms-core
+    version: "1.4.0"
+    dependencies: []
+    exports:
+      wms.avail_stock:
+        pack_id: wms-core
+        export_id: wms.avail_stock
+        version: "1.4.0"
+        required_permissions:
+          connector_id: wms-api
+          match: ALL
+          keys:
+            - stock:read
+        sample_response:
+          available: 42
+`)
+
+	p, err := LoadPackFromDir(dir)
+	if err != nil {
+		t.Fatalf("LoadPackFromDir modular dir error = %v", err)
+	}
+	lock, err := LoadPackDepsLock(dir)
+	if err != nil {
+		t.Fatalf("LoadPackDepsLock error = %v", err)
+	}
+
+	if _, ok := p.Connectors["mall-api"]; !ok {
+		t.Fatalf("expected connector mall-api merged from connectors/")
+	}
+	if _, ok := p.AssetPolicies["sku-images"]; !ok {
+		t.Fatalf("expected asset policy sku-images merged from policies/")
+	}
+	capSpec, ok := p.Capabilities["order.refund"]
+	if !ok {
+		t.Fatalf("expected capability order.refund merged from capabilities/")
+	}
+	if len(capSpec.Entities) != 2 || len(capSpec.HandoffEdges) != 1 || capSpec.Guardrails[0].SourceDocRef != "rule-refund-2026#section-2" {
+		t.Fatalf("unexpected capability fields: %+v", capSpec)
+	}
+	surf, ok := p.Surfaces["refund"]
+	if !ok || surf.Root == nil || surf.Root.Type != "Stack" || len(surf.Actions) != 1 {
+		t.Fatalf("expected tree surface merged from surfaces/, got %+v", surf)
+	}
+	doc, ok := p.KnowledgeDocs["rule-refund-2026"]
+	if !ok || doc.BaseRevision != 3 || len(doc.RequiredPermissions.Keys) != 1 || doc.Content == "" {
+		t.Fatalf("expected knowledge doc merged from knowledge/*.md, got %+v", doc)
+	}
+	if len(p.Triggers) != 1 || p.Triggers[0].ID != "low-stock" {
+		t.Fatalf("expected trigger merged from triggers/, got %+v", p.Triggers)
+	}
+
+	// Draft mode validation passes with omitted version and valid lockfile.
+	if errs := ValidatePackWithOptions(p, ValidateOptions{DraftMode: true, DepsLock: lock}); len(errs) != 0 {
+		t.Fatalf("expected 0 errors in draft mode, got %+v", errs)
+	}
+}
+
+func TestValidateDraftVersionVsInstallSemver(t *testing.T) {
+	p := validMinimalPack()
+	p.Manifest.Version = ""
+
+	if errs := ValidatePackWithOptions(p, ValidateOptions{DraftMode: true}); len(errs) != 0 {
+		t.Fatalf("DraftMode=true should allow empty version, got %+v", errs)
+	}
+	if errs := ValidatePackWithOptions(p, ValidateOptions{DraftMode: false}); !hasErrorCode(errs, ErrCodeInvalidManifest) {
+		t.Fatalf("DraftMode=false must reject empty version with %s, got %+v", ErrCodeInvalidManifest, errs)
+	}
+
+	p.Manifest.Version = DraftVersionSentinel
+	if errs := ValidatePackWithOptions(p, ValidateOptions{DraftMode: true}); len(errs) != 0 {
+		t.Fatalf("DraftMode=true should allow %s, got %+v", DraftVersionSentinel, errs)
+	}
+	if errs := ValidatePackWithOptions(p, ValidateOptions{DraftMode: false}); !hasErrorCode(errs, ErrCodeInvalidManifest) {
+		t.Fatalf("DraftMode=false must reject %s with %s, got %+v", DraftVersionSentinel, ErrCodeInvalidManifest, errs)
+	}
+
+	p.Manifest.Version = "not-a-semver"
+	if errs := ValidatePackWithOptions(p, ValidateOptions{DraftMode: false}); !hasErrorCode(errs, ErrCodeInvalidManifest) {
+		t.Fatalf("DraftMode=false must reject malformed semver with %s, got %+v", ErrCodeInvalidManifest, errs)
+	}
+}
+
+func TestValidateCrossPackCyclesAndReadOnly(t *testing.T) {
+	p := validMinimalPack()
+	p.Manifest.ID = "pack-a"
+	p.PackRefs = []PackRef{{PackID: "pack-b", Version: "^1.0.0"}}
+
+	// Transitive cycle: pack-a -> pack-b -> pack-c -> pack-a
+	lock := &PackDepsLock{
+		LockVersion: 1,
+		Packs: map[string]LockedPack{
+			"pack-b": {
+				PackID:       "pack-b",
+				Version:      "1.1.0",
+				Dependencies: []string{"pack-c"},
+				Exports: map[string]LockedExport{
+					"b.read": {PackID: "pack-b", ExportID: "b.read"},
+				},
+			},
+			"pack-c": {
+				PackID:       "pack-c",
+				Version:      "1.0.0",
+				Dependencies: []string{"pack-a"},
+			},
+		},
+	}
+
+	// Undeclared export call
+	capSpec := p.Capabilities["store.replenish.submit"]
+	capSpec.QueryPipeline.Steps = append(capSpec.QueryPipeline.Steps, StepSpec{
+		ID:       "bad_cross_pack",
+		Op:       OpCall,
+		PackRef:  "pack-unknown",
+		ExportID: "x.read",
+	})
+	p.Capabilities["store.replenish.submit"] = capSpec
+
+	// ExportedNode containing a mutation endpoint (forbidden)
+	p.Exports = map[string]ExportedNode{
+		"store.bad_export": {
+			ID: "store.bad_export",
+			Pipeline: &PipelineSpec{
+				Timeout: "5s",
+				Steps: []StepSpec{
+					{ID: "mut", Op: OpCall, ConnectorID: "wms-api", EndpointID: "save_order"},
+				},
+			},
+		},
+	}
+
+	// KnowledgeDoc missing required_permissions (forbidden)
+	p.KnowledgeDocs = map[string]KnowledgeDocSpec{
+		"public-leak": {
+			DocID:   "public-leak",
+			Title:   "Unprotected Doc",
+			Content: "secret policy",
+		},
+	}
+
+	errs := ValidatePackWithOptions(p, ValidateOptions{DraftMode: false, DepsLock: lock})
+	if !hasErrorCode(errs, ErrCodeCrossPackCycle) {
+		t.Fatalf("expected %s for transitive A->B->C->A cycle, got %+v", ErrCodeCrossPackCycle, errs)
+	}
+	if !hasErrorCode(errs, ErrCodeUndeclaredExport) {
+		t.Fatalf("expected %s for undeclared pack_ref/export_id, got %+v", ErrCodeUndeclaredExport, errs)
+	}
+	if !hasErrorCode(errs, ErrCodeExportMutationForbidden) {
+		t.Fatalf("expected %s for mutation inside ExportedNode, got %+v", ErrCodeExportMutationForbidden, errs)
+	}
+	if !hasErrorCode(errs, ErrCodeKnowledgeMissingPermissions) {
+		t.Fatalf("expected %s for knowledge doc without required_permissions, got %+v", ErrCodeKnowledgeMissingPermissions, errs)
+	}
+}
+
+func TestMatchSemverRangeAndBindPackConnectors(t *testing.T) {
+	cases := []struct {
+		version    string
+		constraint string
+		want       bool
+	}{
+		{"1.2.0", "^1.2.0", true},
+		{"1.9.4", "^1.2.0", true},
+		{"2.0.0", "^1.2.0", false},
+		{"1.1.9", "^1.2.0", false},
+		{"1.2.5", "~1.2.0", true},
+		{"1.3.0", "~1.2.0", false},
+		{"2.1.0", ">=1.5.0", true},
+		{"1.4.9", ">=1.5.0", false},
+		{"1.2.0", "1.2.0", true},
+		{"1.2.1", "1.2.0", false},
+	}
+	for _, tc := range cases {
+		got, err := MatchSemverRange(tc.version, tc.constraint)
+		if err != nil {
+			t.Fatalf("MatchSemverRange(%q, %q) error = %v", tc.version, tc.constraint, err)
+		}
+		if got != tc.want {
+			t.Fatalf("MatchSemverRange(%q, %q) = %v, want %v", tc.version, tc.constraint, got, tc.want)
+		}
+	}
+
+	latest, err := SelectLatestMatchingVersion([]string{"1.1.0", "1.4.0", "1.2.3", "2.0.0"}, "^1.2.0")
+	if err != nil || latest != "1.4.0" {
+		t.Fatalf("SelectLatestMatchingVersion = (%q, %v), want (1.4.0, nil)", latest, err)
+	}
+
+	// BindPackConnectors replaces dev snapshot with Hub ConnectorStore prod connector
+	p := validMinimalPack()
+	liveProdConn := p.Connectors["wms-api"]
+	liveProdConn.Env = EnvProd
+	liveProdConn.BaseURL = "https://wms.prod.corp.internal"
+	liveProdConn.Endpoints = make(map[string]EndpointSpec, len(p.Connectors["wms-api"].Endpoints))
+	for k, v := range p.Connectors["wms-api"].Endpoints {
+		liveProdConn.Endpoints[k] = v
+	}
+
+	bound, err := BindPackConnectors(p, EnvProd, func(connectorID string) (SystemConnector, bool) {
+		if connectorID == "wms-api" {
+			return liveProdConn, true
+		}
+		return SystemConnector{}, false
+	})
+	if err != nil {
+		t.Fatalf("BindPackConnectors prod error = %v", err)
+	}
+	if bound.Connectors["wms-api"].BaseURL != "https://wms.prod.corp.internal" || bound.Connectors["wms-api"].Env != EnvProd {
+		t.Fatalf("expected bound connector from Hub store, got %+v", bound.Connectors["wms-api"])
+	}
+	// Original pack should remain untouched (dev)
+	if p.Connectors["wms-api"].Env != EnvDev {
+		t.Fatalf("original pack should not be mutated")
+	}
+
+	// Reject env mismatch
+	_, err = BindPackConnectors(p, EnvStaging, func(connectorID string) (SystemConnector, bool) {
+		if connectorID == "wms-api" {
+			return liveProdConn, true // env is prod != staging
+		}
+		return SystemConnector{}, false
+	})
+	if !errors.Is(err, ErrEnvMismatch) {
+		t.Fatalf("expected ErrEnvMismatch when connector.Env != hubEnv, got %v", err)
+	}
+
+	// Reject missing endpoint allowlist
+	missingEpConn := liveProdConn
+	missingEpConn.Endpoints = map[string]EndpointSpec{
+		"list_skus": liveProdConn.Endpoints["list_skus"],
+	}
+	_, err = BindPackConnectors(p, EnvProd, func(connectorID string) (SystemConnector, bool) {
+		if connectorID == "wms-api" {
+			return missingEpConn, true
+		}
+		return SystemConnector{}, false
+	})
+	if err == nil {
+		t.Fatalf("expected error when target Hub connector is missing referenced allowlist endpoint")
+	}
+
+	// Reject endpoint kind mismatch (e.g. save_order declared as query in Hub store)
+	wrongKindConn := liveProdConn
+	wrongKindConn.Endpoints = make(map[string]EndpointSpec, len(liveProdConn.Endpoints))
+	for k, v := range liveProdConn.Endpoints {
+		wrongKindConn.Endpoints[k] = v
+	}
+	saveEp := wrongKindConn.Endpoints["save_order"]
+	saveEp.Kind = EndpointKindQuery
+	wrongKindConn.Endpoints["save_order"] = saveEp
+	_, err = BindPackConnectors(p, EnvProd, func(connectorID string) (SystemConnector, bool) {
+		if connectorID == "wms-api" {
+			return wrongKindConn, true
+		}
+		return SystemConnector{}, false
+	})
+	if err == nil {
+		t.Fatalf("expected error when Hub connector endpoint kind mismatches mutation requirement")
+	}
+}
+
+func TestValidatePack_InvalidHandoffEdge(t *testing.T) {
+	p := validMinimalPack()
+	capSpec := p.Capabilities["store.replenish.submit"]
+	capSpec.HandoffEdges = []HandoffEdge{
+		{ID: "bad_local", Target: "store.does_not_exist"},
+		{ID: "bad_cross", Target: "unknown-pack::exp"},
+	}
+	p.Capabilities["store.replenish.submit"] = capSpec
+
+	errs := ValidatePack(p)
+	count := 0
+	for _, e := range errs {
+		if e.Code == ErrCodeInvalidHandoffEdge {
+			count++
+		}
+	}
+	if count < 2 {
+		t.Fatalf("expected >= 2 %s errors, got %d: %+v", ErrCodeInvalidHandoffEdge, count, errs)
+	}
+}
+
+
