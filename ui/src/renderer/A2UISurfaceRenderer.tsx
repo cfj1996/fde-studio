@@ -10,6 +10,7 @@ import type {
   GuardrailResult,
   RestrictedWidgetSDK,
   SkuRow,
+  SuggestedNextNode,
   TimelineStep,
 } from '../types/a2ui';
 import type { AssetClientLike } from '../bus/assetClient';
@@ -23,15 +24,21 @@ import {
   FormRenderer,
   JsonFallbackView,
   MetricKpiCard,
+  NextNodesBanner,
   SkuDataTable,
   StatusTimeline,
   Tag,
+  normalizeSuggestedNextNodes,
   type AlertBannerTone,
   type BadgeTone,
   type FormFieldSchema,
   type SkuColumnDef,
 } from '../catalog';
-import { CustomWidgetSlot, type CustomWidgetComponent } from '../sandbox/CustomWidgetSlot';
+import {
+  CustomWidgetSlot,
+  type CustomWidgetComponent,
+  type ResolveWidgetUrlFn,
+} from '../sandbox/CustomWidgetSlot';
 
 export interface A2UISurfaceRendererProps {
   surface: A2UISurfaceTemplate;
@@ -44,6 +51,9 @@ export interface A2UISurfaceRendererProps {
   assetClient?: AssetClientLike;
   customWidgets?: Record<string, CustomWidgetComponent>;
   widgetSdk?: RestrictedWidgetSDK;
+  resolveWidgetUrl?: ResolveWidgetUrlFn;
+  fetchWidgetBundle?: typeof fetch;
+  onSelectNextNode?: (node: SuggestedNextNode) => void;
   onDispatchAction?: (action: Omit<AtomicAction, 'baseVersion'>) => void | Promise<void>;
 }
 
@@ -71,9 +81,29 @@ export function A2UISurfaceRenderer({
   assetClient,
   customWidgets = {},
   widgetSdk,
+  resolveWidgetUrl,
+  fetchWidgetBundle,
+  onSelectNextNode,
   onDispatchAction,
 }: A2UISurfaceRendererProps) {
   const isReadOnly = Boolean(readOnly ?? surface.readOnly);
+
+  const handleSelectNextNode = (selected: SuggestedNextNode) => {
+    if (onSelectNextNode) {
+      onSelectNextNode(selected);
+      return;
+    }
+    void onDispatchAction?.({
+      type: 'navigate_handoff',
+      targetId: selected.capabilityId,
+      payload: {
+        capabilityId: selected.capabilityId,
+        ...(selected.packId ? { packId: selected.packId } : {}),
+        title: selected.title,
+        mappedParams: selected.mappedParams ?? {},
+      },
+    });
+  };
 
   const fallbackSdk: RestrictedWidgetSDK = widgetSdk ?? {
     workspaceId,
@@ -327,21 +357,60 @@ export function A2UISurfaceRenderer({
           />
         );
 
+      case 'NextNodesBanner': {
+        const rawNodes = Array.isArray(boundValue)
+          ? boundValue
+          : Array.isArray(props.nodes)
+            ? props.nodes
+            : Array.isArray(draftState.suggestedNextNodes)
+              ? draftState.suggestedNextNodes
+              : Array.isArray(draftState.suggested_next_nodes)
+                ? draftState.suggested_next_nodes
+                : [];
+        const nodes = normalizeSuggestedNextNodes(rawNodes);
+        return (
+          <NextNodesBanner
+            key={node.id}
+            title={typeof props.title === 'string' ? props.title : undefined}
+            description={typeof props.description === 'string' ? props.description : undefined}
+            emptyText={typeof props.emptyText === 'string' ? props.emptyText : undefined}
+            nodes={nodes}
+            onSelectNode={handleSelectNextNode}
+          />
+        );
+      }
+
       case 'CustomWidgetSlot': {
         const widgetId = String(props.widgetId ?? node.id);
+        const bundleUrl =
+          typeof props.bundleUrl === 'string'
+            ? props.bundleUrl
+            : typeof props.url === 'string'
+              ? props.url
+              : undefined;
+        const bundleSource =
+          typeof props.bundleSource === 'string' ? props.bundleSource : undefined;
+        const expectedIntegrity = String(
+          props.expectedIntegrity ?? props.sriHash ?? props.sri_hash ?? '',
+        );
         return (
           <CustomWidgetSlot
             key={node.id}
             widgetId={widgetId}
             packId={String(props.packId ?? surface.namespace)}
-            expectedIntegrity={String(props.expectedIntegrity ?? '')}
-            bundleSource={String(props.bundleSource ?? '')}
+            expectedIntegrity={expectedIntegrity}
+            bundleSource={bundleSource}
+            bundleUrl={bundleUrl}
+            resolveWidgetUrl={resolveWidgetUrl}
+            fetchBundle={fetchWidgetBundle}
             bundleSizeBytes={typeof props.bundleSizeBytes === 'number' ? props.bundleSizeBytes : undefined}
             sdk={fallbackSdk}
             WidgetComponent={customWidgets[widgetId]}
             config={props.config as Record<string, unknown> | undefined}
             baseSnapshot={baseSnapshot}
             draftState={draftState}
+            onHandoff={handleSelectNextNode}
+            simulateCrash={Boolean(props.simulateCrash)}
           />
         );
       }

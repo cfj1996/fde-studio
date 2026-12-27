@@ -20,5 +20,11 @@ export {
 } from './FormRenderer';
 export { JsonFallbackView, type JsonFallbackViewProps } from './JsonFallbackView';
 export { MetricKpiCard, type MetricKpiCardProps } from './MetricKpiCard';
+export {
+  NextNodesBanner,
+  normalizeSuggestedNextNode,
+  normalizeSuggestedNextNodes,
+  type NextNodesBannerProps,
+} from './NextNodesBanner';
 export { SkuDataTable, type SkuColumnDef, type SkuDataTableProps } from './SkuDataTable';
 export { StatusTimeline, type StatusTimelineProps } from './StatusTimeline';

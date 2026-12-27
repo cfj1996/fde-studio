@@ -6,11 +6,16 @@
 export const MAX_WIDGET_BUNDLE_BYTES = 300 * 1024; // 300 KB gzip/bundle budget
 
 /**
- * Network-isolated CSP enforced on CustomWidgetSlot bundles:
- * blocks fetch/XHR/WebSocket egress (`connect-src 'none'`).
+ * Network-isolated strict CSP enforced on CustomWidgetSlot iframes (Spec §5.2):
+ * blocks fetch/XHR/WebSocket egress (`connect-src 'none'`) and restricts scripts to `'self'`.
  */
-export const WIDGET_CSP_POLICY =
-  "default-src 'none'; connect-src 'none'; img-src blob: data:; style-src 'unsafe-inline'; script-src 'self'";
+export const WIDGET_CSP_POLICY = "default-src 'none'; script-src 'self'; connect-src 'none'";
+
+export interface ForbiddenApiScanResult {
+  ok: boolean;
+  violations: string[];
+  reason?: string;
+}
 
 export interface SriVerificationResult {
   valid: boolean;
@@ -213,5 +218,38 @@ export function checkWidgetSizeBudget(
     reason: ok
       ? undefined
       : `Widget bundle (${(sizeBytes / 1024).toFixed(1)} KB) exceeds ${(maxBytes / 1024).toFixed(0)} KB budget`,
+  };
+}
+
+const FORBIDDEN_API_PATTERNS: ReadonlyArray<{ label: string; pattern: RegExp }> = [
+  { label: 'fetch()', pattern: /\bfetch\s*\(/ },
+  { label: 'XMLHttpRequest', pattern: /\bXMLHttpRequest\b/ },
+  { label: 'WebSocket', pattern: /\bWebSocket\b/ },
+  { label: 'eval()', pattern: /\beval\s*\(/ },
+  { label: 'new Function()', pattern: /\bnew\s+Function\s*\(/ },
+  { label: 'importScripts()', pattern: /\bimportScripts\s*\(/ },
+];
+
+/**
+ * Defense-in-depth static check rejecting widget bundles that reference forbidden
+ * network or dynamic code-execution escape APIs (Spec §5.2, Review Focus #5).
+ */
+export function scanWidgetBundleForbiddenApis(
+  content: string | Uint8Array,
+): ForbiddenApiScanResult {
+  const text = typeof content === 'string' ? content : new TextDecoder().decode(content);
+  const violations: string[] = [];
+  for (const { label, pattern } of FORBIDDEN_API_PATTERNS) {
+    if (pattern.test(text)) {
+      violations.push(label);
+    }
+  }
+  return {
+    ok: violations.length === 0,
+    violations,
+    reason:
+      violations.length === 0
+        ? undefined
+        : `Widget bundle references forbidden API(s): ${violations.join(', ')}`,
   };
 }

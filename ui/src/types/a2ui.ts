@@ -93,7 +93,27 @@ export type A2UICoreComponentType =
   | 'ConfirmModal'
   | 'EmptyState'
   | 'JsonFallbackView'
+  | 'NextNodesBanner'
   | 'CustomWidgetSlot';
+
+export interface SuggestedNextNode {
+  /** Target capability ID or cross-pack export ID (e.g. 'wms.set_stock' or 'wms-core::wms.set_stock'). */
+  capabilityId: string;
+  /** Owning Business Pack ID (e.g. 'wms-core'). */
+  packId?: string;
+  /** Human-readable display title of the recommended next action. */
+  title: string;
+  /** Pre-mapped entity parameters computed via CEL param_mapping (e.g. { sku_id: 'SKU-1001' }). */
+  mappedParams?: Record<string, unknown>;
+  /** Semantic hints for upper-layer AI personalization / role context. */
+  intentHints?: string[];
+  /** Human-readable explanation of why this follow-up node is recommended. */
+  reason?: string;
+  /** Optional caller historical frequency / preference weight. */
+  preferenceWeight?: number;
+  /** Optional business entity label (e.g. 'sku', 'order'). */
+  entityType?: string;
+}
 
 export interface A2UIComponentNode {
   /** Stable semantic component ID inside the fixed Surface template. */
@@ -161,6 +181,7 @@ export interface GuardrailResult {
   severity: 'hard_block' | 'warning';
   message: string;
   celExpr?: string;
+  sourceDocRef?: string;
 }
 
 export type ApprovalStatus =
