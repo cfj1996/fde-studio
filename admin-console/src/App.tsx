@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  BookOpen,
   Cable,
+  ClipboardCheck,
   PackageCheck,
   PowerOff,
   Server,
@@ -18,8 +20,16 @@ import { ConnectorsPage } from './pages/ConnectorsPage';
 import { PacksPage } from './pages/PacksPage';
 import { IdentityOpsPage } from './pages/IdentityOpsPage';
 import { AuditKillSwitchPage } from './pages/AuditKillSwitchPage';
+import { SubmissionsReviewPage } from './pages/SubmissionsReviewPage';
+import { KnowledgeBasePage } from './pages/KnowledgeBasePage';
 
-export type WorkspaceTab = 'connectors' | 'packs' | 'identity' | 'audit';
+export type WorkspaceTab =
+  | 'connectors'
+  | 'submissions'
+  | 'packs'
+  | 'knowledge'
+  | 'identity'
+  | 'audit';
 
 export interface AppProps {
   client?: ControlPlaneClient;
@@ -96,12 +106,37 @@ export function App({ client: injectedClient, initialTab = 'connectors' }: AppPr
 
           <button
             type="button"
+            className={`nav-item ${activeTab === 'submissions' ? 'active' : ''}`}
+            onClick={() => setActiveTab('submissions')}
+            aria-current={activeTab === 'submissions' ? 'page' : undefined}
+          >
+            <ClipboardCheck size={16} />
+            <span>Submissions Review</span>
+            {status && (status.pendingSubmissions ?? 0) > 0 && (
+              <span className="nav-badge warn" title="Pending FDE submissions">
+                {status.pendingSubmissions}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
             className={`nav-item ${activeTab === 'packs' ? 'active' : ''}`}
             onClick={() => setActiveTab('packs')}
             aria-current={activeTab === 'packs' ? 'page' : undefined}
           >
             <PackageCheck size={16} />
             <span>Packs &amp; Releases</span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeTab === 'knowledge' ? 'active' : ''}`}
+            onClick={() => setActiveTab('knowledge')}
+            aria-current={activeTab === 'knowledge' ? 'page' : undefined}
+          >
+            <BookOpen size={16} />
+            <span>Rule Knowledge Base</span>
           </button>
 
           <button
@@ -206,8 +241,14 @@ export function App({ client: injectedClient, initialTab = 'connectors' }: AppPr
           {activeTab === 'connectors' && (
             <ConnectorsPage client={client} onDataMutated={refreshStatus} />
           )}
+          {activeTab === 'submissions' && (
+            <SubmissionsReviewPage client={client} onDataMutated={refreshStatus} />
+          )}
           {activeTab === 'packs' && (
             <PacksPage client={client} onDataMutated={refreshStatus} />
+          )}
+          {activeTab === 'knowledge' && (
+            <KnowledgeBasePage client={client} onDataMutated={refreshStatus} />
           )}
           {activeTab === 'identity' && (
             <IdentityOpsPage client={client} onDataMutated={refreshStatus} />

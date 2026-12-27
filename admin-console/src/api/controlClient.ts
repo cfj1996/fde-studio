@@ -1,7 +1,8 @@
-import { ControlApiError, evaluateEnvMatch } from './controlErrors';
+import { ControlApiError, evaluateEnvMatch, isValidFormalSemver } from './controlErrors';
 import { MockControlStore } from './mockStore';
 import type {
   ActivateKillSwitchInput,
+  ApproveSubmissionPayload,
   AuditQueryFilter,
   AuditRecordDTO,
   CanaryStrategy,
@@ -16,15 +17,19 @@ import type {
   ManualReviewDecision,
   ManualReviewLockDTO,
   PackGovernanceSnapshotDTO,
+  PackSubmissionDTO,
   PermissionProbeResultDTO,
   PlatformAdminDTO,
   PlatformAdminRole,
   RevocationRecordDTO,
+  RuleDocumentDTO,
+  RuleDocumentRevisionDTO,
   UpsertConnectorInput,
+  UpsertKnowledgeDocPayload,
   UpsertLegacyMappingInput,
 } from './types';
 
-export { ControlApiError, evaluateEnvMatch };
+export { ControlApiError, evaluateEnvMatch, isValidFormalSemver };
 export * from './types';
 
 export interface ControlClientOptions {
@@ -315,6 +320,93 @@ export class ControlPlaneClient {
       undefined,
       () => this.mockStore.deactivateKillSwitch(id),
     );
+  }
+
+  // --- Workspace 5: Pack Submissions Review Queue ---
+
+  async listSubmissions(): Promise<PackSubmissionDTO[]> {
+    const raw = await this.request<PackSubmissionDTO[] | { submissions?: PackSubmissionDTO[] }>(
+      'GET',
+      '/control/v1/submissions',
+      undefined,
+      () => this.mockStore.listSubmissions(),
+    );
+    return Array.isArray(raw) ? raw : (raw.submissions ?? []);
+  }
+
+  async getSubmission(id: string): Promise<PackSubmissionDTO> {
+    const raw = await this.request<PackSubmissionDTO | { submission: PackSubmissionDTO }>(
+      'GET',
+      `/control/v1/submissions/${encodeURIComponent(id)}`,
+      undefined,
+      () => this.mockStore.getSubmission(id),
+    );
+    return 'submission' in raw && raw.submission ? raw.submission : (raw as PackSubmissionDTO);
+  }
+
+  async approveSubmission(
+    id: string,
+    payload: ApproveSubmissionPayload,
+  ): Promise<PackSubmissionDTO> {
+    const body: ApproveSubmissionPayload = {
+      formal_version: payload.formal_version,
+      env: payload.env,
+      knowledge_resolutions: payload.knowledge_resolutions ?? {},
+    };
+    const raw = await this.request<PackSubmissionDTO | { submission: PackSubmissionDTO }>(
+      'POST',
+      `/control/v1/submissions/${encodeURIComponent(id)}/approve`,
+      body,
+      () => this.mockStore.approveSubmission(id, body),
+    );
+    return 'submission' in raw && raw.submission ? raw.submission : (raw as PackSubmissionDTO);
+  }
+
+  async rejectSubmission(id: string, reason: string): Promise<PackSubmissionDTO> {
+    const raw = await this.request<PackSubmissionDTO | { submission: PackSubmissionDTO }>(
+      'POST',
+      `/control/v1/submissions/${encodeURIComponent(id)}/reject`,
+      { reason },
+      () => this.mockStore.rejectSubmission(id, reason),
+    );
+    return 'submission' in raw && raw.submission ? raw.submission : (raw as PackSubmissionDTO);
+  }
+
+  // --- Workspace 6: Governed Rule Knowledge Base ---
+
+  async listKnowledgeDocs(): Promise<RuleDocumentDTO[]> {
+    const raw = await this.request<RuleDocumentDTO[] | { docs?: RuleDocumentDTO[] }>(
+      'GET',
+      '/control/v1/knowledge/docs',
+      undefined,
+      () => this.mockStore.listKnowledgeDocs(),
+    );
+    return Array.isArray(raw) ? raw : (raw.docs ?? []);
+  }
+
+  async upsertKnowledgeDoc(
+    docId: string,
+    payload: UpsertKnowledgeDocPayload,
+  ): Promise<RuleDocumentDTO> {
+    const raw = await this.request<RuleDocumentDTO | { doc: RuleDocumentDTO }>(
+      'PUT',
+      `/control/v1/knowledge/docs/${encodeURIComponent(docId)}`,
+      payload,
+      () => this.mockStore.upsertKnowledgeDoc(docId, payload),
+    );
+    return 'doc' in raw && raw.doc ? raw.doc : (raw as RuleDocumentDTO);
+  }
+
+  async listKnowledgeRevisions(docId: string): Promise<RuleDocumentRevisionDTO[]> {
+    const raw = await this.request<
+      RuleDocumentRevisionDTO[] | { revisions?: RuleDocumentRevisionDTO[] }
+    >(
+      'GET',
+      `/control/v1/knowledge/docs/${encodeURIComponent(docId)}/revisions`,
+      undefined,
+      () => this.mockStore.listKnowledgeRevisions(docId),
+    );
+    return Array.isArray(raw) ? raw : (raw.revisions ?? []);
   }
 }
 

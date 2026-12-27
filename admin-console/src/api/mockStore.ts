@@ -1,5 +1,6 @@
 import type {
   ActivateKillSwitchInput,
+  ApproveSubmissionPayload,
   AuditQueryFilter,
   AuditRecordDTO,
   CanaryStrategy,
@@ -9,20 +10,26 @@ import type {
   InstalledPackDTO,
   KeyRotationResultDTO,
   KillSwitchDTO,
+  KnowledgeConflictDTO,
+  KnowledgeResolutionAction,
   LegacyUserMappingDTO,
   ManualReviewDecision,
   ManualReviewLockDTO,
   PackGovernanceSnapshotDTO,
+  PackSubmissionDTO,
   PendingPackReleaseDTO,
   PermissionProbeResultDTO,
   PinnedWorkspaceDTO,
   PlatformAdminDTO,
   PlatformAdminRole,
   RevocationRecordDTO,
+  RuleDocumentDTO,
+  RuleDocumentRevisionDTO,
   UpsertConnectorInput,
+  UpsertKnowledgeDocPayload,
   UpsertLegacyMappingInput,
 } from './types';
-import { ControlApiError, evaluateEnvMatch } from './controlErrors';
+import { ControlApiError, evaluateEnvMatch, isValidFormalSemver } from './controlErrors';
 
 export interface MockControlState {
   hubEnv: HubEnvironment;
@@ -39,6 +46,9 @@ export interface MockControlState {
   auditLogs: AuditRecordDTO[];
   manualReviewLocks: ManualReviewLockDTO[];
   killSwitches: KillSwitchDTO[];
+  submissions: PackSubmissionDTO[];
+  knowledgeDocs: RuleDocumentDTO[];
+  knowledgeRevisions: Record<string, RuleDocumentRevisionDTO[]>;
   traceCounter: number;
 }
 
@@ -258,6 +268,19 @@ function createInitialState(hubEnv: HubEnvironment = 'prod'): MockControlState {
         connectorSlots: ['mall-api', 'wms-api'],
         installedAt: '2026-12-24T11:00:00Z',
         installedBy: 'ops-lead-02',
+      },
+      {
+        packId: 'order-aftersales',
+        namespace: 'order-aftersales',
+        env: 'prod',
+        activeVersion: '1.0.0',
+        previousVersion: null,
+        canaryVersion: null,
+        canaryStrategy: null,
+        status: 'active',
+        connectorSlots: ['mall-api', 'finance-api'],
+        installedAt: '2026-12-19T10:00:00Z',
+        installedBy: 'sec-admin-01',
       },
     ],
     pinnedWorkspaces: [
@@ -570,6 +593,333 @@ function createInitialState(hubEnv: HubEnvironment = 'prod'): MockControlState {
         },
       },
     ],
+    knowledgeDocs: [
+      {
+        doc_id: 'rule-refund-2026',
+        title: '2026 After-Sales Refund Policy (order.refund)',
+        content_md:
+          '# 2026 After-Sales Refund Policy\n\n## Section 1: Refundable Balance Floor\nRefund amount MUST NEVER exceed `order.refundable_balance` (hard CEL guardrail).\n\n## Section 2: Finance Approval Threshold\n**Live Online Hot-Edit (v2):** Any refund exceeding **¥300** requires Finance Director dual-signoff before execution.',
+        revision: 2,
+        required_permissions: ['mall-api::order:refund:read', 'finance-api::refund:policy:read'],
+        data_scopes: ['store_ids', 'legal_entities'],
+        linked_entities: ['order', 'refund_ticket'],
+        linked_capabilities: ['order.refund'],
+        source: 'admin_hot_edit',
+        updated_by: 'ops-lead-02',
+        updated_at: '2026-12-26T14:20:00Z',
+        pack_id: 'order-aftersales',
+      },
+      {
+        doc_id: 'rule-promo-2026',
+        title: '2026 Mega Promo Pricing & Floor Policy',
+        content_md:
+          '# 2026 Mega Promo Pricing Policy\n\n## Section 1: Margin Floor\nPromotional markdown price must stay >= 80% of SKU landed cost (`sku.price >= sku.cost * 0.80`).',
+        revision: 1,
+        required_permissions: ['mall-api::pricing:rule'],
+        data_scopes: ['store_ids'],
+        linked_entities: ['sku', 'promo_floor'],
+        linked_capabilities: ['mall.upsert_sku', 'store.replenish'],
+        source: 'pack_import',
+        updated_by: 'sec-admin-01',
+        updated_at: '2026-12-21T09:30:00Z',
+        pack_id: 'mall-listing',
+      },
+      {
+        doc_id: 'rule-replenish-expiry',
+        title: 'Store Fresh Expiry Markdown SOP',
+        content_md:
+          '# Fresh Expiry Markdown SOP\n\n## Section 1: Near-Expiry Window\nFresh SKUs within 48h of expiry may be marked down up to 20% with store manager approval.',
+        revision: 1,
+        required_permissions: ['wms-api::stock:read', 'finance-api::fin:markdown:stage'],
+        data_scopes: ['store_ids', 'warehouse_ids'],
+        linked_entities: ['sku', 'replenish_order'],
+        linked_capabilities: ['store.replenish'],
+        source: 'pack_import',
+        updated_by: 'sec-admin-01',
+        updated_at: '2026-12-21T09:30:00Z',
+        pack_id: 'store-replenish',
+      },
+    ],
+    knowledgeRevisions: {
+      'rule-refund-2026': [
+        {
+          doc_id: 'rule-refund-2026',
+          revision: 2,
+          title: '2026 After-Sales Refund Policy (order.refund)',
+          content_md:
+            '# 2026 After-Sales Refund Policy\n\n## Section 1: Refundable Balance Floor\nRefund amount MUST NEVER exceed `order.refundable_balance` (hard CEL guardrail).\n\n## Section 2: Finance Approval Threshold\n**Live Online Hot-Edit (v2):** Any refund exceeding **¥300** requires Finance Director dual-signoff before execution.',
+          required_permissions: ['mall-api::order:refund:read', 'finance-api::refund:policy:read'],
+          data_scopes: ['store_ids', 'legal_entities'],
+          linked_entities: ['order', 'refund_ticket'],
+          source: 'admin_hot_edit',
+          changed_by: 'ops-lead-02',
+          changed_at: '2026-12-26T14:20:00Z',
+          change_note: 'Holiday risk hot-edit: lowered finance approval threshold from ¥500 to ¥300.',
+        },
+        {
+          doc_id: 'rule-refund-2026',
+          revision: 1,
+          title: '2026 After-Sales Refund Policy (order.refund)',
+          content_md:
+            '# 2026 After-Sales Refund Policy\n\n## Section 1: Refundable Balance Floor\nRefund amount MUST NEVER exceed `order.refundable_balance` (hard CEL guardrail).\n\n## Section 2: Finance Approval Threshold\nAny refund exceeding **¥500** requires Finance Director dual-signoff before execution.',
+          required_permissions: ['mall-api::order:refund:read', 'finance-api::refund:policy:read'],
+          data_scopes: ['store_ids', 'legal_entities'],
+          linked_entities: ['order', 'refund_ticket'],
+          source: 'pack_import',
+          changed_by: 'sec-admin-01',
+          changed_at: '2026-12-19T10:00:00Z',
+          change_note: 'Initial import from order-aftersales v1.0.0.',
+        },
+      ],
+      'rule-promo-2026': [
+        {
+          doc_id: 'rule-promo-2026',
+          revision: 1,
+          title: '2026 Mega Promo Pricing & Floor Policy',
+          content_md:
+            '# 2026 Mega Promo Pricing Policy\n\n## Section 1: Margin Floor\nPromotional markdown price must stay >= 80% of SKU landed cost (`sku.price >= sku.cost * 0.80`).',
+          required_permissions: ['mall-api::pricing:rule'],
+          data_scopes: ['store_ids'],
+          linked_entities: ['sku', 'promo_floor'],
+          source: 'pack_import',
+          changed_by: 'sec-admin-01',
+          changed_at: '2026-12-21T09:30:00Z',
+          change_note: 'Initial import from mall-listing v1.5.0.',
+        },
+      ],
+      'rule-replenish-expiry': [
+        {
+          doc_id: 'rule-replenish-expiry',
+          revision: 1,
+          title: 'Store Fresh Expiry Markdown SOP',
+          content_md:
+            '# Fresh Expiry Markdown SOP\n\n## Section 1: Near-Expiry Window\nFresh SKUs within 48h of expiry may be marked down up to 20% with store manager approval.',
+          required_permissions: ['wms-api::stock:read', 'finance-api::fin:markdown:stage'],
+          data_scopes: ['store_ids', 'warehouse_ids'],
+          linked_entities: ['sku', 'replenish_order'],
+          source: 'pack_import',
+          changed_by: 'sec-admin-01',
+          changed_at: '2026-12-21T09:30:00Z',
+          change_note: 'Initial import from store-replenish v2.1.0.',
+        },
+      ],
+    },
+    submissions: [
+      {
+        id: 'sub-20261227-001',
+        pack_id: 'order-aftersales',
+        namespace: 'order-aftersales',
+        draft_version: '0.0.0-draft',
+        formal_version: null,
+        target_env: null,
+        status: 'pending_review',
+        submitted_by: 'fde-chen',
+        submitted_at: '2026-12-27T03:15:00Z',
+        change_summary:
+          'Add order.refund capability with refundable-balance CEL guardrail, finance approval routing, cross-pack wms.release_stock handoff, and precompiled refund-evidence widget.',
+        archive_sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+        archive_size_bytes: 184320,
+        validation_checks: [
+          {
+            id: 'gate-1-validate',
+            name: '1. fde-cli validate Static Compile',
+            passed: true,
+            detail: '0 errors · DAG acyclic, read-only exports verified, CEL types valid, single-write enforced.',
+          },
+          {
+            id: 'gate-2-widget',
+            name: '2. CustomWidgetSlot Vite Precompile & SRI',
+            passed: true,
+            detail: '1 widget (refund-evidence): gzip 42.6 KB <= 300 KB, real SHA-256 SRI, AST 0 forbidden APIs.',
+          },
+          {
+            id: 'gate-3-secrets',
+            name: '3. Secret & Dirty-File Scan',
+            passed: true,
+            detail: '0 hits · .fde-local.json, tokens, private keys, and AI keys excluded from archive.',
+          },
+          {
+            id: 'gate-4-kb-perms',
+            name: '4. Rule KB required_permissions Mandate',
+            passed: true,
+            detail: 'All 1 knowledge/*.md docs declare non-empty federated permission keys.',
+          },
+          {
+            id: 'gate-5-sim',
+            name: '5. Local Simulation Fixtures Summary',
+            passed: true,
+            detail: '4/4 regression scenarios passed (normal refund, CEL block, approval route, non-idempotent timeout lock).',
+          },
+        ],
+        simulation_summary: {
+          total_cases: 4,
+          passed_cases: 4,
+          failed_cases: 0,
+          last_run_at: '2026-12-27T03:10:00Z',
+          scenarios: [
+            {
+              name: '¥120 standard refund',
+              capability_id: 'order.refund',
+              status: 'passed',
+              note: 'Readback matched + NextNodesBanner emitted wms.release_stock',
+            },
+            {
+              name: '¥1500 exceeds balance CEL guardrail',
+              capability_id: 'order.refund',
+              status: 'passed',
+              note: 'Blocked before downstream write with citation rule-refund-2026#section-1',
+            },
+            {
+              name: '¥600 finance approval route',
+              capability_id: 'order.refund',
+              status: 'passed',
+              note: 'Routed to finance_director_approval queue',
+            },
+            {
+              name: 'Non-idempotent save timeout lock',
+              capability_id: 'order.refund',
+              status: 'passed',
+              note: 'retry=0 enforced; business_object_key locked to manual_review',
+            },
+          ],
+        },
+        pack_diff: {
+          previous_version: '1.0.0',
+          capabilities_added: ['order.refund'],
+          capabilities_modified: ['order.query_detail'],
+          capabilities_removed: [],
+          guardrails_summary: [
+            'refund_amount <= order.refundable_balance (source: rule-refund-2026#section-1)',
+            'refund_amount > 500 -> finance_director_approval (source: rule-refund-2026#section-2)',
+          ],
+          connector_refs: ['mall-api', 'finance-api'],
+          pack_refs: ['wms-core@^1.2.0'],
+          widgets_bundled: [
+            {
+              slot_id: 'refund-evidence',
+              sri_hash: 'sha256-9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
+              gzip_kb: 42.6,
+            },
+          ],
+        },
+        knowledge_docs: [
+          {
+            doc_id: 'rule-refund-2026',
+            title: '2026 After-Sales Refund Policy (order.refund)',
+            base_revision: 1,
+            content_md:
+              '# 2026 After-Sales Refund Policy\n\n## Section 1: Refundable Balance Floor\nRefund amount MUST NEVER exceed `order.refundable_balance` (hard CEL guardrail).\n\n## Section 2: Finance Approval Threshold\nAny refund exceeding **¥500** requires Finance Director dual-signoff before execution.',
+            required_permissions: ['mall-api::order:refund:read', 'finance-api::refund:policy:read'],
+            data_scopes: ['store_ids', 'legal_entities'],
+            linked_entities: ['order', 'refund_ticket'],
+            linked_capabilities: ['order.refund'],
+          },
+        ],
+        knowledge_conflicts: [],
+        reviewed_by: null,
+        reviewed_at: null,
+        rejection_reason: null,
+      },
+      {
+        id: 'sub-20261227-002',
+        pack_id: 'mall-listing',
+        namespace: 'mall-listing',
+        draft_version: '0.0.0-draft',
+        formal_version: null,
+        target_env: null,
+        status: 'pending_review',
+        submitted_by: 'fde-lin',
+        submitted_at: '2026-12-27T03:42:00Z',
+        change_summary:
+          'Add entity-driven handoff edge from mall.upsert_sku to wms.set_stock when output.stock == 0.',
+        archive_sha256: '4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a',
+        archive_size_bytes: 96256,
+        validation_checks: [
+          {
+            id: 'gate-1-validate',
+            name: '1. fde-cli validate Static Compile',
+            passed: true,
+            detail: '0 errors · Handoff edges & CEL param_mapping verified.',
+          },
+          {
+            id: 'gate-2-widget',
+            name: '2. CustomWidgetSlot Vite Precompile & SRI',
+            passed: true,
+            detail: '0 custom widgets enabled (official Core Catalog only).',
+          },
+          {
+            id: 'gate-3-secrets',
+            name: '3. Secret & Dirty-File Scan',
+            passed: true,
+            detail: '0 hits · .fde-local.json excluded.',
+          },
+          {
+            id: 'gate-4-kb-perms',
+            name: '4. Rule KB required_permissions Mandate',
+            passed: true,
+            detail: 'All 1 knowledge/*.md docs declare required_permissions.',
+          },
+          {
+            id: 'gate-5-sim',
+            name: '5. Local Simulation Fixtures Summary',
+            passed: true,
+            detail: '3/3 regression scenarios passed.',
+          },
+        ],
+        simulation_summary: {
+          total_cases: 3,
+          passed_cases: 3,
+          failed_cases: 0,
+          last_run_at: '2026-12-27T03:38:00Z',
+          scenarios: [
+            {
+              name: 'Zero-stock SKU triggers wms.set_stock handoff',
+              capability_id: 'mall.upsert_sku',
+              status: 'passed',
+              note: 'mapped_params.sku_id == SKU-1001 for ops user',
+            },
+            {
+              name: 'Store clerk without wms-api::stock:write hides handoff',
+              capability_id: 'mall.upsert_sku',
+              status: 'passed',
+              note: 'Fail-Closed permission filter removed unauthorized edge',
+            },
+            {
+              name: 'Margin floor guardrail >= 80% cost',
+              capability_id: 'mall.upsert_sku',
+              status: 'passed',
+            },
+          ],
+        },
+        pack_diff: {
+          previous_version: '1.5.2',
+          capabilities_added: [],
+          capabilities_modified: ['mall.upsert_sku'],
+          capabilities_removed: [],
+          guardrails_summary: ['sku.price >= sku.cost * 0.80 (source: rule-promo-2026#section-1)'],
+          connector_refs: ['mall-api', 'wms-api'],
+          pack_refs: ['wms-core@^1.2.0'],
+          widgets_bundled: [],
+        },
+        knowledge_docs: [
+          {
+            doc_id: 'rule-promo-2026',
+            title: '2026 Mega Promo Pricing & Floor Policy',
+            base_revision: 1,
+            content_md:
+              '# 2026 Mega Promo Pricing Policy\n\n## Section 1: Margin Floor\nPromotional markdown price must stay >= 80% of SKU landed cost (`sku.price >= sku.cost * 0.80`).',
+            required_permissions: ['mall-api::pricing:rule'],
+            data_scopes: ['store_ids'],
+            linked_entities: ['sku', 'promo_floor'],
+            linked_capabilities: ['mall.upsert_sku', 'store.replenish'],
+          },
+        ],
+        knowledge_conflicts: [],
+        reviewed_by: null,
+        reviewed_at: null,
+        rejection_reason: null,
+      },
+    ],
   };
 }
 
@@ -608,6 +958,9 @@ export class MockControlStore {
       (l) => l.status === 'locked',
     ).length;
     const activeKillSwitches = this.state.killSwitches.filter((k) => k.active).length;
+    const pendingSubmissions = this.state.submissions.filter(
+      (s) => s.status === 'pending_review',
+    ).length;
 
     return {
       hubEnv: this.state.hubEnv,
@@ -619,6 +972,7 @@ export class MockControlStore {
       openCircuitBreakers,
       lockedManualReviews,
       activeKillSwitches,
+      pendingSubmissions,
     };
   }
 
@@ -1170,4 +1524,460 @@ export class MockControlStore {
 
     return structuredClone(existing);
   }
+
+  // --- Submissions Review & Governed Rule KB (Task 7 / Review Focus #1) ---
+
+  private computeKnowledgeConflicts(submission: PackSubmissionDTO): KnowledgeConflictDTO[] {
+    if (submission.status !== 'pending_review') {
+      return structuredClone(submission.knowledge_conflicts);
+    }
+    const conflicts: KnowledgeConflictDTO[] = [];
+    for (const draft of submission.knowledge_docs) {
+      const live = this.state.knowledgeDocs.find((d) => d.doc_id === draft.doc_id);
+      if (live && draft.base_revision < live.revision) {
+        conflicts.push({
+          doc_id: draft.doc_id,
+          title: live.title || draft.title,
+          base_revision: draft.base_revision,
+          live_revision: live.revision,
+          submitted_content_md: draft.content_md,
+          live_content_md: live.content_md,
+          live_updated_by: live.updated_by,
+          live_updated_at: live.updated_at,
+          default_resolution: 'keep_live',
+        });
+      }
+    }
+    return conflicts;
+  }
+
+  private hydrateSubmission(submission: PackSubmissionDTO): PackSubmissionDTO {
+    return {
+      ...structuredClone(submission),
+      knowledge_conflicts: this.computeKnowledgeConflicts(submission),
+    };
+  }
+
+  listSubmissions(): PackSubmissionDTO[] {
+    return this.state.submissions.map((sub) => this.hydrateSubmission(sub));
+  }
+
+  getSubmission(id: string): PackSubmissionDTO {
+    const sub = this.state.submissions.find((s) => s.id === id);
+    if (!sub) {
+      throw new ControlApiError(404, 'ErrSubmissionNotFound', `Submission ${id} not found`);
+    }
+    return this.hydrateSubmission(sub);
+  }
+
+  approveSubmission(id: string, payload: ApproveSubmissionPayload): PackSubmissionDTO {
+    const sub = this.state.submissions.find((s) => s.id === id);
+    if (!sub) {
+      throw new ControlApiError(404, 'ErrSubmissionNotFound', `Submission ${id} not found`);
+    }
+    if (sub.status !== 'pending_review') {
+      throw new ControlApiError(
+        409,
+        'ErrSubmissionAlreadyReviewed',
+        `Submission ${id} is already ${sub.status}`,
+      );
+    }
+
+    const formalVersion = payload.formal_version.trim();
+    if (!isValidFormalSemver(formalVersion)) {
+      throw new ControlApiError(
+        400,
+        'ErrInvalidSemver',
+        `Formal Semver version (e.g. 1.2.0) is required; "${payload.formal_version}" is invalid or draft.`,
+      );
+    }
+
+    const failedChecks = sub.validation_checks.filter((c) => !c.passed);
+    if (failedChecks.length > 0) {
+      throw new ControlApiError(
+        400,
+        'ErrValidationGateFailed',
+        `Cannot approve submission with failed pre-submission check(s): ${failedChecks.map((c) => c.name).join(', ')}`,
+      );
+    }
+
+    const now = this.nowIso();
+    const traceId = this.nextTraceId();
+    const conflictsSnapshot = this.computeKnowledgeConflicts(sub);
+    const appliedResolutions: Record<string, KnowledgeResolutionAction> = {};
+
+    for (const draft of sub.knowledge_docs) {
+      const liveIdx = this.state.knowledgeDocs.findIndex((d) => d.doc_id === draft.doc_id);
+      const live = liveIdx >= 0 ? this.state.knowledgeDocs[liveIdx] : undefined;
+
+      if (live && draft.base_revision < live.revision) {
+        const chosen: KnowledgeResolutionAction =
+          payload.knowledge_resolutions?.[draft.doc_id] === 'overwrite' ? 'overwrite' : 'keep_live';
+        appliedResolutions[draft.doc_id] = chosen;
+
+        if (chosen === 'overwrite') {
+          const nextRev = live.revision + 1;
+          const overwritten: RuleDocumentDTO = {
+            ...live,
+            title: draft.title.trim() || live.title,
+            content_md: draft.content_md,
+            revision: nextRev,
+            required_permissions:
+              draft.required_permissions.length > 0
+                ? [...draft.required_permissions]
+                : [...live.required_permissions],
+            data_scopes: draft.data_scopes ? [...draft.data_scopes] : [...live.data_scopes],
+            linked_entities: draft.linked_entities
+              ? [...draft.linked_entities]
+              : [...live.linked_entities],
+            linked_capabilities: draft.linked_capabilities
+              ? [...draft.linked_capabilities]
+              : [...live.linked_capabilities],
+            source: 'pack_import',
+            updated_by: 'sec-admin-01',
+            updated_at: now,
+            pack_id: sub.pack_id,
+          };
+          this.state.knowledgeDocs[liveIdx] = overwritten;
+          const prevHistory = this.state.knowledgeRevisions[draft.doc_id] ?? [];
+          this.state.knowledgeRevisions[draft.doc_id] = [
+            {
+              doc_id: overwritten.doc_id,
+              revision: nextRev,
+              title: overwritten.title,
+              content_md: overwritten.content_md,
+              required_permissions: [...overwritten.required_permissions],
+              data_scopes: [...overwritten.data_scopes],
+              linked_entities: [...overwritten.linked_entities],
+              source: 'pack_import',
+              changed_by: 'sec-admin-01',
+              changed_at: now,
+              change_note: `Explicitly overwritten during approval of ${sub.pack_id} v${formalVersion} (submission ${sub.id}).`,
+            },
+            ...prevHistory,
+          ];
+        }
+        // When chosen === 'keep_live', live hot-edited Rule KB doc stays untouched.
+      } else if (!live) {
+        const created: RuleDocumentDTO = {
+          doc_id: draft.doc_id,
+          title: draft.title,
+          content_md: draft.content_md,
+          revision: 1,
+          required_permissions: [...draft.required_permissions],
+          data_scopes: [...(draft.data_scopes ?? [])],
+          linked_entities: [...(draft.linked_entities ?? [])],
+          linked_capabilities: [...(draft.linked_capabilities ?? [])],
+          source: 'pack_import',
+          updated_by: 'sec-admin-01',
+          updated_at: now,
+          pack_id: sub.pack_id,
+        };
+        this.state.knowledgeDocs.push(created);
+        this.state.knowledgeRevisions[created.doc_id] = [
+          {
+            doc_id: created.doc_id,
+            revision: 1,
+            title: created.title,
+            content_md: created.content_md,
+            required_permissions: [...created.required_permissions],
+            data_scopes: [...created.data_scopes],
+            linked_entities: [...created.linked_entities],
+            source: 'pack_import',
+            changed_by: 'sec-admin-01',
+            changed_at: now,
+            change_note: `Imported from ${sub.pack_id} v${formalVersion} (submission ${sub.id}).`,
+          },
+        ];
+      } else if (live.content_md !== draft.content_md || live.title !== draft.title) {
+        const nextRev = live.revision + 1;
+        const updated: RuleDocumentDTO = {
+          ...live,
+          title: draft.title.trim() || live.title,
+          content_md: draft.content_md,
+          revision: nextRev,
+          required_permissions:
+            draft.required_permissions.length > 0
+              ? [...draft.required_permissions]
+              : [...live.required_permissions],
+          data_scopes: draft.data_scopes ? [...draft.data_scopes] : [...live.data_scopes],
+          linked_entities: draft.linked_entities
+            ? [...draft.linked_entities]
+            : [...live.linked_entities],
+          linked_capabilities: draft.linked_capabilities
+            ? [...draft.linked_capabilities]
+            : [...live.linked_capabilities],
+          source: 'pack_import',
+          updated_by: 'sec-admin-01',
+          updated_at: now,
+          pack_id: sub.pack_id,
+        };
+        this.state.knowledgeDocs[liveIdx] = updated;
+        const prevHistory = this.state.knowledgeRevisions[draft.doc_id] ?? [];
+        this.state.knowledgeRevisions[draft.doc_id] = [
+          {
+            doc_id: updated.doc_id,
+            revision: nextRev,
+            title: updated.title,
+            content_md: updated.content_md,
+            required_permissions: [...updated.required_permissions],
+            data_scopes: [...updated.data_scopes],
+            linked_entities: [...updated.linked_entities],
+            source: 'pack_import',
+            changed_by: 'sec-admin-01',
+            changed_at: now,
+            change_note: `Updated from ${sub.pack_id} v${formalVersion} (submission ${sub.id}).`,
+          },
+          ...prevHistory,
+        ];
+      }
+    }
+
+    // Install or upgrade pack in installedPacks (decoupled from Rule KB lifecycle)
+    const existingPack = this.state.installedPacks.find((p) => p.packId === sub.pack_id);
+    if (existingPack) {
+      const upgraded: InstalledPackDTO = {
+        ...existingPack,
+        env: payload.env,
+        previousVersion: existingPack.activeVersion,
+        activeVersion: formalVersion,
+        canaryVersion: null,
+        canaryStrategy: null,
+        status: 'active',
+        connectorSlots: [...sub.pack_diff.connector_refs],
+        installedAt: now,
+        installedBy: 'sec-admin-01',
+      };
+      this.state.installedPacks = this.state.installedPacks.map((p) =>
+        p.packId === upgraded.packId ? upgraded : p,
+      );
+    } else {
+      this.state.installedPacks.push({
+        packId: sub.pack_id,
+        namespace: sub.namespace,
+        env: payload.env,
+        activeVersion: formalVersion,
+        previousVersion: sub.pack_diff.previous_version,
+        canaryVersion: null,
+        canaryStrategy: null,
+        status: 'active',
+        connectorSlots: [...sub.pack_diff.connector_refs],
+        installedAt: now,
+        installedBy: 'sec-admin-01',
+      });
+    }
+
+    sub.status = 'approved';
+    sub.formal_version = formalVersion;
+    sub.target_env = payload.env;
+    sub.reviewed_by = 'sec-admin-01';
+    sub.reviewed_at = now;
+    sub.knowledge_conflicts = conflictsSnapshot;
+    sub.applied_knowledge_resolutions = appliedResolutions;
+
+    this.state.auditLogs.unshift({
+      id: `aud-${Date.now()}`,
+      timestamp: now,
+      traceId,
+      traceparent: `00-sub${traceId.replace(/[^a-z0-9]/gi, '').padEnd(29, '0')}-00f067aa0ba902b7-01`,
+      actorId: 'sec-admin-01',
+      packId: sub.pack_id,
+      capabilityId: '*',
+      connectorId: 'hub-control',
+      actionType: 'SUBMISSION_APPROVED_AND_PUBLISHED',
+      outcome: 'submission_approved',
+      piiMasked: true,
+      summary: `Approved submission ${sub.id} as ${sub.pack_id} v${formalVersion} (${payload.env.toUpperCase()}).`,
+      diffSnapshot: {
+        before: { status: 'pending_review', draft_version: sub.draft_version },
+        after: {
+          status: 'approved',
+          formal_version: formalVersion,
+          env: payload.env,
+          knowledge_resolutions: appliedResolutions,
+        },
+        maskedFields: [],
+        strippedHeaders: ['Authorization'],
+      },
+    });
+
+    return structuredClone(sub);
+  }
+
+  rejectSubmission(id: string, reason: string): PackSubmissionDTO {
+    const sub = this.state.submissions.find((s) => s.id === id);
+    if (!sub) {
+      throw new ControlApiError(404, 'ErrSubmissionNotFound', `Submission ${id} not found`);
+    }
+    if (sub.status !== 'pending_review') {
+      throw new ControlApiError(
+        409,
+        'ErrSubmissionAlreadyReviewed',
+        `Submission ${id} is already ${sub.status}`,
+      );
+    }
+    const trimmedReason = reason.trim();
+    if (!trimmedReason) {
+      throw new ControlApiError(400, 'ErrReasonRequired', 'Rejection reason is required');
+    }
+
+    const now = this.nowIso();
+    const traceId = this.nextTraceId();
+    sub.status = 'rejected';
+    sub.rejection_reason = trimmedReason;
+    sub.reviewed_by = 'sec-admin-01';
+    sub.reviewed_at = now;
+    sub.knowledge_conflicts = this.computeKnowledgeConflicts(sub);
+
+    this.state.auditLogs.unshift({
+      id: `aud-${Date.now()}`,
+      timestamp: now,
+      traceId,
+      traceparent: `00-rej${traceId.replace(/[^a-z0-9]/gi, '').padEnd(29, '0')}-00f067aa0ba902b7-01`,
+      actorId: 'sec-admin-01',
+      packId: sub.pack_id,
+      capabilityId: '*',
+      connectorId: 'hub-control',
+      actionType: 'SUBMISSION_REJECTED',
+      outcome: 'submission_rejected',
+      piiMasked: true,
+      summary: `Rejected submission ${sub.id} (${sub.pack_id}): ${trimmedReason}`,
+      diffSnapshot: {
+        before: { status: 'pending_review' },
+        after: { status: 'rejected', reason: trimmedReason },
+        maskedFields: [],
+        strippedHeaders: ['Authorization'],
+      },
+    });
+
+    return structuredClone(sub);
+  }
+
+  listKnowledgeDocs(): RuleDocumentDTO[] {
+    return structuredClone(this.state.knowledgeDocs);
+  }
+
+  upsertKnowledgeDoc(docId: string, payload: UpsertKnowledgeDocPayload): RuleDocumentDTO {
+    const normalizedId = docId.trim();
+    if (!normalizedId) {
+      throw new ControlApiError(400, 'ErrInvalidDocId', 'Document ID is required');
+    }
+    const title = payload.title.trim();
+    if (!title) {
+      throw new ControlApiError(400, 'ErrInvalidTitle', 'Document title is required');
+    }
+    const contentMd = payload.content_md.trim();
+    if (!contentMd) {
+      throw new ControlApiError(400, 'ErrEmptyContent', 'Rule Markdown content is required');
+    }
+    const perms = Array.from(
+      new Set(payload.required_permissions.map((p) => p.trim()).filter(Boolean)),
+    );
+    if (perms.length === 0) {
+      throw new ControlApiError(
+        400,
+        'ErrKnowledgeMissingPermissions',
+        'At least one required_permissions key (<connector_id>::<perm_key>) is mandatory (Fail-Closed).',
+      );
+    }
+
+    const dataScopes = Array.from(
+      new Set((payload.data_scopes ?? []).map((s) => s.trim()).filter(Boolean)),
+    );
+    const linkedEntities = Array.from(
+      new Set((payload.linked_entities ?? []).map((e) => e.trim()).filter(Boolean)),
+    );
+    const linkedCapabilities = Array.from(
+      new Set((payload.linked_capabilities ?? []).map((c) => c.trim()).filter(Boolean)),
+    );
+
+    const now = this.nowIso();
+    const traceId = this.nextTraceId();
+    const existingIdx = this.state.knowledgeDocs.findIndex((d) => d.doc_id === normalizedId);
+    const existing = existingIdx >= 0 ? this.state.knowledgeDocs[existingIdx] : undefined;
+    const nextRevision = existing ? existing.revision + 1 : 1;
+    const changeNote =
+      payload.change_note?.trim() ||
+      (existing ? `Online hot-edit revision v${nextRevision}` : 'Created via Admin Console');
+
+    const updated: RuleDocumentDTO = {
+      doc_id: normalizedId,
+      title,
+      content_md: payload.content_md,
+      revision: nextRevision,
+      required_permissions: perms,
+      data_scopes: dataScopes,
+      linked_entities: linkedEntities,
+      linked_capabilities: linkedCapabilities,
+      source: 'admin_hot_edit',
+      updated_by: 'sec-admin-01',
+      updated_at: now,
+      pack_id: existing?.pack_id ?? null,
+    };
+
+    if (existingIdx >= 0) {
+      this.state.knowledgeDocs[existingIdx] = updated;
+    } else {
+      this.state.knowledgeDocs = [updated, ...this.state.knowledgeDocs];
+    }
+
+    const revisionRecord: RuleDocumentRevisionDTO = {
+      doc_id: normalizedId,
+      revision: nextRevision,
+      title,
+      content_md: payload.content_md,
+      required_permissions: [...perms],
+      data_scopes: [...dataScopes],
+      linked_entities: [...linkedEntities],
+      source: 'admin_hot_edit',
+      changed_by: 'sec-admin-01',
+      changed_at: now,
+      change_note: changeNote,
+    };
+    const prevRevs = this.state.knowledgeRevisions[normalizedId] ?? [];
+    this.state.knowledgeRevisions[normalizedId] = [revisionRecord, ...prevRevs];
+
+    this.state.auditLogs.unshift({
+      id: `aud-${Date.now()}`,
+      timestamp: now,
+      traceId,
+      traceparent: `00-kbe${traceId.replace(/[^a-z0-9]/gi, '').padEnd(29, '0')}-00f067aa0ba902b7-01`,
+      actorId: 'sec-admin-01',
+      packId: updated.pack_id ?? 'rule-kb',
+      capabilityId: 'knowledge.hot_edit',
+      connectorId: 'hub-control',
+      actionType: 'RULE_KB_HOT_EDITED',
+      outcome: 'knowledge_hot_edited',
+      piiMasked: true,
+      summary: `Hot-edited Rule KB doc ${normalizedId} to v${nextRevision}: ${changeNote}`,
+      diffSnapshot: {
+        before: existing
+          ? { revision: existing.revision, required_permissions: existing.required_permissions }
+          : { revision: 0 },
+        after: {
+          revision: nextRevision,
+          required_permissions: perms,
+          change_note: changeNote,
+        },
+        maskedFields: [],
+        strippedHeaders: ['Authorization'],
+      },
+    });
+
+    return structuredClone(updated);
+  }
+
+  listKnowledgeRevisions(docId: string): RuleDocumentRevisionDTO[] {
+    const normalizedId = docId.trim();
+    const revisions = this.state.knowledgeRevisions[normalizedId];
+    if (!revisions) {
+      throw new ControlApiError(
+        404,
+        'ErrKnowledgeDocNotFound',
+        `Rule document ${normalizedId} not found`,
+      );
+    }
+    return structuredClone(revisions);
+  }
 }
+

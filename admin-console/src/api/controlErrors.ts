@@ -48,3 +48,19 @@ export function evaluateEnvMatch(
     mismatches: [],
   };
 }
+
+const FORMAL_SEMVER_RE =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+/**
+ * Validates formal Semver versions assigned during Admin Console submission approval.
+ * Explicitly rejects empty strings and the Studio draft sentinel (`0.0.0-draft`).
+ */
+export function isValidFormalSemver(version: string): boolean {
+  const trimmed = version.trim();
+  if (!trimmed || trimmed === '0.0.0-draft' || trimmed.startsWith('0.0.0-draft')) {
+    return false;
+  }
+  return FORMAL_SEMVER_RE.test(trimmed);
+}
+

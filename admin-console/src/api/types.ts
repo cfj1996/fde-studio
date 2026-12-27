@@ -224,7 +224,10 @@ export type AuditOutcome =
   | 'kill_switched'
   | 'unlocked'
   | 'revoked'
-  | 'key_rotated';
+  | 'key_rotated'
+  | 'submission_approved'
+  | 'submission_rejected'
+  | 'knowledge_hot_edited';
 
 export interface AuditDiffSnapshot {
   before: Record<string, unknown>;
@@ -314,4 +317,145 @@ export interface HubStatusSummaryDTO {
   openCircuitBreakers: number;
   lockedManualReviews: number;
   activeKillSwitches: number;
+  pendingSubmissions?: number;
 }
+
+// --- Submissions Review & Governed Rule KB (Task 7 / Spec §3.2, §8.3) ---
+
+export type KnowledgeResolutionAction = 'keep_live' | 'overwrite';
+
+export type SubmissionStatus = 'pending_review' | 'approved' | 'rejected';
+
+export interface SubmissionValidationCheck {
+  id: string;
+  name: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface SubmissionSimulationScenario {
+  name: string;
+  capability_id: string;
+  status: 'passed' | 'failed';
+  note?: string;
+}
+
+export interface SubmissionSimulationSummary {
+  total_cases: number;
+  passed_cases: number;
+  failed_cases: number;
+  last_run_at: string;
+  scenarios: SubmissionSimulationScenario[];
+}
+
+export interface SubmissionWidgetBundle {
+  slot_id: string;
+  sri_hash: string;
+  gzip_kb: number;
+}
+
+export interface SubmissionPackDiff {
+  previous_version: string | null;
+  capabilities_added: string[];
+  capabilities_modified: string[];
+  capabilities_removed: string[];
+  guardrails_summary: string[];
+  connector_refs: string[];
+  pack_refs: string[];
+  widgets_bundled: SubmissionWidgetBundle[];
+}
+
+export interface SubmissionKnowledgeDocDraft {
+  doc_id: string;
+  title: string;
+  base_revision: number;
+  content_md: string;
+  required_permissions: string[];
+  data_scopes?: string[];
+  linked_entities?: string[];
+  linked_capabilities?: string[];
+}
+
+export interface KnowledgeConflictDTO {
+  doc_id: string;
+  title: string;
+  base_revision: number;
+  live_revision: number;
+  submitted_content_md: string;
+  live_content_md: string;
+  live_updated_by: string;
+  live_updated_at: string;
+  default_resolution: KnowledgeResolutionAction;
+}
+
+export interface PackSubmissionDTO {
+  id: string;
+  pack_id: string;
+  namespace: string;
+  draft_version: string;
+  formal_version?: string | null;
+  target_env?: HubEnvironment | null;
+  status: SubmissionStatus;
+  submitted_by: string;
+  submitted_at: string;
+  change_summary: string;
+  archive_sha256: string;
+  archive_size_bytes: number;
+  validation_checks: SubmissionValidationCheck[];
+  simulation_summary: SubmissionSimulationSummary;
+  pack_diff: SubmissionPackDiff;
+  knowledge_docs: SubmissionKnowledgeDocDraft[];
+  knowledge_conflicts: KnowledgeConflictDTO[];
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
+  rejection_reason?: string | null;
+  applied_knowledge_resolutions?: Record<string, KnowledgeResolutionAction>;
+}
+
+export interface ApproveSubmissionPayload {
+  formal_version: string;
+  env: HubEnvironment;
+  knowledge_resolutions?: Record<string, KnowledgeResolutionAction>;
+}
+
+export type RuleDocumentSource = 'pack_import' | 'admin_hot_edit';
+
+export interface RuleDocumentDTO {
+  doc_id: string;
+  title: string;
+  content_md: string;
+  revision: number;
+  required_permissions: string[];
+  data_scopes: string[];
+  linked_entities: string[];
+  linked_capabilities: string[];
+  source: RuleDocumentSource;
+  updated_by: string;
+  updated_at: string;
+  pack_id?: string | null;
+}
+
+export interface UpsertKnowledgeDocPayload {
+  title: string;
+  content_md: string;
+  required_permissions: string[];
+  data_scopes?: string[];
+  linked_entities?: string[];
+  linked_capabilities?: string[];
+  change_note?: string;
+}
+
+export interface RuleDocumentRevisionDTO {
+  doc_id: string;
+  revision: number;
+  title: string;
+  content_md: string;
+  required_permissions: string[];
+  data_scopes: string[];
+  linked_entities: string[];
+  source: RuleDocumentSource;
+  changed_by: string;
+  changed_at: string;
+  change_note: string;
+}
+

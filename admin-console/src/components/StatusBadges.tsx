@@ -48,6 +48,8 @@ export function OutcomeBadge({ outcome }: { outcome: AuditOutcome }) {
     case 'committed':
     case 'unlocked':
     case 'key_rotated':
+    case 'submission_approved':
+    case 'knowledge_hot_edited':
       return <span className="badge badge-ok">{outcome}</span>;
     case 'manual_review':
     case 'blocked_cel':
@@ -55,6 +57,7 @@ export function OutcomeBadge({ outcome }: { outcome: AuditOutcome }) {
     case 'denied_permission':
     case 'kill_switched':
     case 'revoked':
+    case 'submission_rejected':
       return <span className="badge badge-danger">{outcome}</span>;
   }
 }
