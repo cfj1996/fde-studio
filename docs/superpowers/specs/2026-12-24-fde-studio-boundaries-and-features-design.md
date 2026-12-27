@@ -43,7 +43,7 @@
 - **生产级弹性与零改造补齐体验**：内置熔断/舱壁/限流、多副本 WS 广播与 Cron 防重、信封加密与日志脱敏，并为“只有查询+保存”的老接口免费补齐草稿、撤销、Diff 与移动端续改。
 
 ### 2.2 非目标（Non-Goals — 明确砍掉或后置）
-- **不做 Agent 编排平台**：不自研类似 Dify / Coze 的多 Agent 流程图与提示词平台（仅在底座外提供独立极简企微自建应用 Bot 参考壳子）。
+- **一期不自建 LLM Agent 与编排平台**：不自研类似 Dify / Coze 的多 Agent 流程图，也不在一期自建独立聊天 Bot 壳；一期专注打牢底座与研发台，仅对接第三方 Agent App（Codex / Gemini / Claude / 企微官方 AI 助理 / 现有 AI 平台等），自建 LLM Agent 服务与自有 L3 App 统一后置至二期。
 - **不做跨系统分布式事务（2PC / TCC / Saga）**：高危写操作严格遵循“单写端点铁律”，跨多系统强事务写交由业务侧 Java 轻 BFF。
 - **不在底座维护业务角色表**：业务功能权限完全联邦复用 10 个原系统的权限 Key，一期不做 HR/企微组织架构树增量同步（放二期）。
 - **一期不做长耗时异步任务队列（`AsyncJob`，>10s）**：一期 6 算子管道硬上限 30 秒，仅预留 `202 Accepted + job_id` 响应契约（队列实现放 Phase 1.5/2）。
@@ -78,9 +78,9 @@
    - *用户*：全端复用（不单独面向用户售卖，嵌入各终端）。
    - *形态*：React 19 + TypeScript 官方 A2UI Core Catalog + State Bus 客户端 + `CustomWidgetSlot` CSP 沙盒容器。
    - *边界*：“一鱼四吃”驱动 FDE Studio 仿真、Enterprise Hub 托管 H5（企微/裸端）、`MCP Apps (ui://)` 桌面侧边栏与二期自建 App 离线缓存 WebView。
-4. **产品面 4｜一线业务入口与外部通道适配器**
+4. **产品面 4｜一线业务入口（一期接第三方 Agent App，二期自建 LLM Agent）**
    - *用户*：店长、运营、仓管、财务等一线业务人员。
-   - *形态*：一期为「第三方桌面 Agent（Codex/Gemini/Claude 一行 URL 接入）」+「底座外独立的极简企微自建应用参考壳子」；二期按需提供「自建 L3 参考 Agent App（桌面 + 移动）」。
+   - *形态*：一期仅对接**第三方 Agent App / 现有 AI 平台**（Codex / Gemini / Claude / 企微官方 AI 助理 / 现有 Dify 等，一行 URL 接入 Remote MCP + 托管 H5）；二期再按需启动**自建 LLM Agent 服务 + 自建 L3 参考 App（桌面 + 移动）**。
    - *边界*：承载对话循环、前置多模态理解（语音 ASR / 拍照 OCR / 扫码）、原生外设调用与一线 4 大视图呈现。
 
 ### 3.2 双层核心概念模型（连接器按系统沉淀 + 能力包按场景封装）
@@ -152,7 +152,7 @@ flowchart TB
 | **2. 资产与分包模型** | A. 每个包自己重复接 10 套老系统<br>B. **底层系统连接器（按 10 系统复用）+ 上层 FDE 能力包（按业务场景域封装）** | **选 B**：10 系统认证/权限 Key/OSS 策略只接 1 次；场景包跨 2–3 系统协作自然顺畅，且兼容未来多厂商分包。 |
 | **3. 权限治理模型** | A. 在底座重建全公司 RBAC 角色与组织树<br>B. **零业务角色，直接对接各系统「功能权限 Key」查询接口（+ 可选 `data_scopes`）** | **选 B**：消灭双份 RBAC 维护漂移债，直接复用 Vue+Java 既有权限点；靠短缓存+高危写回源+Fail-Closed 兜住安全。 |
 | **4. 业务请求归属** | A. 客户端/端侧直调老 Java API<br>B. **一期业务请求放服务器端（Enterprise Hub），大文件 OSS 直传与多模态感知留在端侧** | **选 B**：满足防绕过、内网零暴露、DLP 脱敏、企微兼容与离线闭环 5 大硬约束，同时用 R1 OSS 直传卸掉带宽压力。 |
-| **5. Agent 编排归属** | A. 核心底座内置多 Agent 编排与 LLM 循环<br>B. **核心底座零 LLM 循环、零多模态推理模型，外部宿主作为平等 MCP Client 接入** | **选 B**：不与 Dify/Coze/模型厂商卷红海；Codex、Gemini、企微 Bot 壳子与二期自建 App 全部复用底座。 |
+| **5. Agent 编排归属** | A. 核心底座内置多 Agent 编排与 LLM 循环<br>B. **核心底座零 LLM 循环、零多模态推理模型，外部宿主作为平等 MCP Client 接入** | **选 B**：不与 Dify/Coze/模型厂商卷红海；一期专注对接第三方 Agent App（Codex/Gemini/Claude/企微 AI 助理/Dify），二期再自建 LLM Agent + App。 |
 | **6. 协议 UI 与组件分层** | A. 重写全部重型老 Vue 页面 / 多端维护多套组件库<br>B. **A2UI 内核 + 1 套 React 19 官方 Core Catalog（~25–40 组件）“一鱼四吃” + 能力包扩展槽 + 极重存量页深链** | **选 B**：React 生态最强、零多端漂移；防止官方库膨胀，不为 50 组件商城装修器背双份前端维护债。 |
 | **7. 多接口编排与写一致性** | A. 引入重型工作流集群（Temporal）或在 Hub 做跨系统 Saga 分布式事务<br>B. **6 算子受限异步管道 + `cel-go` + 10%–15% 畸形/跨系统强事务写交由 Java 轻 BFF（单写端点铁律）** | **选 B**：零服务端厂商代码沙盒、零分布式事务脏数据泥潭；静态检查无环、上限与端点白名单。 |
 | **8. 侧边栏与一线交互骨架** | A. 纯聊天框 + 本地宿主 Bridge + 草稿塞会话消息<br>B. **远程 Workspace State Bus（Redis + WS/SSE）+ 一线 4 大视图（含草稿箱/待我审批/异常待办收件箱）** | **选 B**：抗移动端杀后台与企微断联，不强迫员工靠打字找草稿与待审批单。 |
@@ -178,9 +178,9 @@ flowchart LR
     end
 
     subgraph S3["3. 一线业务入口（外部 MCP Client · 均在核心底座之外）"]
-        C1["桌面个人 Agent<br/>Codex / Gemini / Claude<br/>（一行 URL OAuth2.1；支持 MCP Apps 直出侧边栏）"]
-        C2["企微 / 钉钉自建应用壳子<br/>（5秒异步ACK · 前置语音/OCR/扫码 · 模板卡片 + 托管H5待办/工作区）"]
-        C3["（二期）自建 L3 参考 App<br/>（原生多模态/外设 + 离线WebView + 4大一线视图骨架）"]
+        C1["一期｜第三方桌面 Agent App<br/>Codex / Gemini / Claude<br/>（一行 URL OAuth2.1；支持 MCP Apps 直出侧边栏）"]
+        C2["一期｜第三方企业 AI 平台 / IM 助理<br/>企微官方 AI 助理 / 企业现有 Dify 等<br/>（作为标准 MCP Client 接入 + 托管 H5 工作区与待办）"]
+        C3["二期｜自建 LLM Agent 服务 & L3 参考 App<br/>（自建对话大脑 + 原生多模态/外设 + 离线WebView + 4大视图）"]
     end
 
     subgraph S4["4. 企业内网 10 个存量系统 & 业务 OSS（Java API 零公网暴露）"]
@@ -204,7 +204,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | **保持零后端** | **FDE Studio（桌面端）**：四步引导建模、`dev/staging/prod` 环境锁、6 算子管道与 `cel-go` 静态类型校验、R1/R2 资产策略、A2UI 模板与外部 IDE 脚手架、可选本地 AI 辅助草拟、本地 L0–L3 与 Step Inspector 仿真、Git 打包提审 | **Tauri 2 + React 19 + TypeScript + 本地 Go CLI Sidecar（`fde-cli`）**（物理阻断 `prod` 写调用，不持生产密钥，关机零影响） |
 | **唯一常驻服务（Enterprise Hub）** | 1. **内置轻量 Web 管理台（Admin Console）**：装包审批/灰度回滚、系统连接器与信封加密密钥、权限 Key 映射、全局审计、`manual_review` 解锁、3 秒熔断<br>2. **增强 MCP 网关**：OAuth 2.1、分层发现、Payload 预算/语义错误码/防死循环、L0–L3 与 `MCP Apps (ui://)`<br>3. **6 算子管道与弹性层**：Go `errgroup` + `cel-go` + 按连接器熔断/舱壁/限流 + `traceparent`<br>4. **工作区与资源资产服务**：Redis 临时态 + 跨副本 Pub/Sub + WS/SSE + 禁 Base64 + 托管 React 19 渲染壳 + R1 OSS 直传签发 / R2 临时暂存桶<br>5. **治理与权限联邦层**：权限 Key 懒缓存/高危回源（Fail-Closed）、CEL 硬护栏、双阶段审批（单写端点）、非幂等对象锁、日志与审计 PII 脱敏<br>6. **主动触达调度**：分布式锁 Cron / Webhook | **Go 1.24 单二进制多副本 + `google/cel-go` + PostgreSQL + 高可用 Redis + 对象存储（S3/OSS/MinIO）+ 静态前端托管**；**无 LLM 对话循环、无多模态推理模型、无容器化代码沙盒**；仅 DMZ 暴露 HTTPS，10 个内网 Java 系统零公网暴露 |
-| **外部独立层（不在核心底座内）** | **各类 MCP Client**：Codex / Gemini / Claude、企微/钉钉 AI 助理、企业现有 Dify，或独立极简企微自建应用 Bot 壳子（5 秒异步 ACK + 前置多模态 ASR/OCR/扫码）及二期自建 L3 App | 严格与核心底座解耦，承载对话循环与前置多模态感知 |
+| **外部独立层（不在核心底座内）** | **一期**：第三方 Agent App 与现有 AI 平台（Codex / Gemini / Claude / 企微官方 AI 助理 / 现有 Dify）直接作为标准 MCP Client 接入；<br>**二期**：自建 LLM Agent 服务 + 自建 L3 参考 App | 严格与核心底座解耦，承载 LLM 对话循环与前置多模态感知 |
 
 ### 5.2 交互形态与 L0–L3 务实降级矩阵
 
@@ -261,11 +261,9 @@ flowchart LR
   - 10 个系统的签名密钥、服务账号密码、OAuth Secret 与 OSS 凭证严禁明文落 PG，统一经外部 KMS/Vault 或外部 KEK 做 **AES-256-GCM 信封加密**（带 `key_version` 支持平滑轮换）；
   - 全局日志与错误堆栈出口配置清洗中间件，自动擦除 `Authorization`、`X-Hub-Sig`、`Cookie`、凭证与 DLP 敏感值。
 
-### 6.6 企业微信 / 钉钉端到端落地机制
-- **载体限定**：必须采用 **企微自建应用（或代开发应用）**，禁用无双向回复与免登能力的群机器人。
-- **5 秒回调异步 ACK**：外部企微壳子同步秒回 HTTP 200 ACK，后台异步完成语音 ASR、图片识图/条码解析及 Remote MCP 调用，再调企微「发送应用消息 API」推送模板卡片与托管 H5 链接。
-- **WebView OAuth2 静默免登与防串号**：点开托管 H5（工作区或待办收件箱）走企微 OAuth2 静默换取 `userid`，底座强制校验 `userid == workspace.ownerId`。
-- **L2 vs L2.5 & 审批推送**：L2 在 WebView 微调保存后回企微续聊，L2.5 可选底部悬浮语音/文字输入条；高危审批支持企微模板卡片或原生审批 API 回调；仅 Hub 暴露 DMZ HTTPS，内网 10 系统零公网暴露。
+### 6.6 企业微信 / 钉钉对接机制（一期借力第三方/官方 AI 助理 + 托管 H5，二期自建 LLM Agent）
+- **一期聚焦对接现有入口（不自建独立企微聊天 Bot 壳）**：对话循环交给企微官方 AI 助理、Dify 等现成平台（作为标准 MCP Client 连 `hub/mcp`），`hub/` 侧专注提供托管 H5（工作区与待办收件箱）、OAuth2 免登 `ownerId` 校验与主动推送接口契约（`ChannelDispatcher`）。
+- **二期自建 LLM Agent 接入企微自建应用时的约束**：载体限定为企微自建应用（禁群机器人），同步秒回 HTTP 200 ACK 绕开 5 秒超时、后台异步完成前置多模态（ASR/OCR）与 LLM Tool Calling，再以模板卡片 + 托管 H5 回推；点开 WebView 强制校验 `userid == workspace.ownerId`；仅 Hub 暴露 DMZ HTTPS，内网 10 系统零公网暴露。
 
 ### 6.7 资源与媒体服务（Agent 前置多模态 + R1 业务 OSS 直传 / R2 临时暂存桶）
 将“语义理解”与“二进制承载”彻底解耦：
@@ -324,7 +322,7 @@ flowchart LR
 | **3. 业务请求多一跳 & 易替老系统背锅** | 流量经 Hub 中转，大文件会打爆带宽，老系统慢也容易被怪罪到 Hub | R1 业务 OSS 走端侧直传零穿透 Hub；出站强透传 `traceparent` / `X-Hub-Trace-Id` + 按连接器分桶监控自证定界 |
 | **4. 异步管道 + 单写端点对畸形老接口的边界** | ~10%–15% 含私有非标加密、旧 RPC 或跨系统强事务写回滚的老接口无法靠管道硬扛 | 立项明确交由业务侧 Java 轻 Adapter/BFF 补齐，绝不在 Hub 做 Saga 或塞脚本；并发/循环设硬上限 |
 | **5. 无法代理本机 UKey 与本地外设/私有文件** | 服务端在机房，摸不到员工电脑 UKey、本地未上传 Excel 或门店串口小票打印机 | UKey/极端重型页走带态深链跳原系统；本地文件走上传通道落 DLP 监管；门店外设留在端侧/二期自建 App |
-| **6. 第三方封闭端体验天花板** | 手机企微不开放原生侧边栏；缺现成 AI 中台的客户单装底座聊不起来 | 桌面端借 `MCP Apps (ui://)` 免插件出侧边栏；企微端靠托管 H5（待办收件箱 + 可选 L2.5 悬浮条）兜底；底座外附赠独立企微 Bot 壳子 |
+| **6. 第三方封闭端体验天花板** | 手机企微等封闭容器不开放原生侧边栏；依赖第三方 Agent 客户端本身能力 | 桌面端借 `MCP Apps (ui://)` 免插件出侧边栏；移动端/封闭端靠托管 H5（工作区 + 待办收件箱）兜底；二期再启动自建 LLM Agent + 自有 L3 App |
 | **7. 老系统权限 Key 粒度与数据范围不齐** | 部分老系统只有粗粒度菜单权限，或权限接口不返回门店/仓库 `data_scopes` | 允许 `data_scopes` 可选，先由老 Java 接口按当前身份兜底过滤；立项前对 2~3 个标杆系统摸底接口与权限现状 |
 
 ---
@@ -338,7 +336,7 @@ flowchart LR
 | **1. Enterprise Hub + 内置 Web 管理台** | Go 核心底座（含 9 条生产边界 + 权限 Key 联邦 + R1/R2 OSS + 环境锁）+ 极简内置 Web 管理台（装包审发、连接器与信封密钥、工号映射、`manual_review` 解锁、审计与熔断） | `AsyncJob`（>10s 长任务队列与回调）、HR/企微组织树增量同步、审计自动冷归档与合规报表 | 多租户 SaaS 托管模式、跨企业联邦治理 |
 | **2. FDE Studio（桌面端 + `fde-cli`）** | 四步引导流、6 算子/CEL 双视图/A2UI 配置、本地 L0–L3 仿真与 Step Inspector、外部 IDE 脚手架、Git 打包提审、可选本地 AI 辅助草拟 | 可视化连线管道画布、拖拽式 A2UI 构建器、策略红队压测套件 | 多厂商包仓库检索、第三方包数字签名与跨客户模板复用 |
 | **3. Workspace Renderer（React 19 壳）** | ~15–20 个高频官方 A2UI 组件 + 托管 H5（含待办收件箱/草稿箱/记录）+ `MCP Apps (ui://)` + `CustomWidgetSlot` CSP/SRI/ErrorBoundary | 扩至 ~30–40 个成熟组件 + 移动端离线版本包预缓存加速 + 按需静态长图导出 | 行业组件扩展规范 |
-| **4. 一线业务入口 & 通道壳子** | 第三方桌面 Agent 一行 URL 接入（Codex/Gemini/Claude）+ 底座外独立极简企微自建应用参考壳子（5s ACK + 前置多模态） | **自建 L3 参考 Agent App（桌面 + 移动）**（原生多模态/扫码/外设、原生多 Tab 离线 WebView、原生待办收件箱与推送） | 多生态渠道插件与多厂商包市场 |
+| **4. 一线业务入口** | **仅对接第三方 Agent App / 现有 AI 平台**（Codex / Gemini / Claude / 企微官方 AI 助理 / 现有 Dify 一行 URL 接入 MCP + 托管 H5），不自建 LLM Agent | **自建 LLM Agent 服务 + 自建 L3 参考 App（桌面 + 移动）**（自建对话大脑 + 原生多模态/扫码/外设 + 离线 WebView + 原生待办收件箱与企微通道） | 多生态渠道插件与多厂商包市场 |
 
 ### 9.2 动手写代码前的 1 项必做前置摸底
 进入编码前，优先对目标 10 个系统中最典型的 **2~3 个标杆系统**（建议选 1 个核心交易/商城系统 + 1 个老仓配或财务系统）做一次快速摸底：
