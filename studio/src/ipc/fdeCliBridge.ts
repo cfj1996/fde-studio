@@ -1,4 +1,22 @@
 import type {
+  EffectiveStudioPolicy,
+  EvalCELReport,
+  GitCommitPushResult,
+  GitStatusDiffReport,
+  HubCatalogSyncResult,
+  HubSubmissionResult,
+  LocalOverrides,
+  McpDevQueryRequest,
+  McpDevQueryResponse,
+  PackageReport,
+  PackEnvTarget,
+  RunPipelineReport,
+  SecretScanReport,
+  ValidateReport,
+  WidgetBuildResult,
+  WidgetWatchStatus,
+} from '../types/packContract';
+import type {
   BusinessPack,
   CelEvalResult,
   EnvTarget,
@@ -551,3 +569,425 @@ export const fdeCliBridge: FdeCliBridge = {
     };
   },
 };
+
+// ============================================================================
+// Canonical v2 Sidecar & Desktop Shell Bridge (1:1 Go fde-cli + Tauri 2 Rust)
+// Zero silent fake-simulator fallback!
+// ============================================================================
+
+export class FdeSidecarUnavailableError extends Error {
+  readonly code = 'FDE_SIDECAR_UNAVAILABLE';
+  constructor(command: string, detail?: string) {
+    super(
+      `Local Tauri sidecar IPC is unavailable for '${command}'${detail ? `: ${detail}` : ''}. Run inside FDE Studio desktop shell with fde-cli installed.`,
+    );
+    this.name = 'FdeSidecarUnavailableError';
+  }
+}
+
+/**
+ * Checks whether an override URL's hostname matches any entry in `prod_domain_blocklist`.
+ * Mirrors Go `isProdBlocklistedURL` and Rust `guard::is_prod_blocklisted_url` 1:1.
+ */
+export function isProdBlocklistedUrl(rawUrl: string, blocklist: string[]): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || blocklist.length === 0) return false;
+  let host = '';
+  try {
+    host = new URL(trimmed).hostname.toLowerCase();
+  } catch {
+    try {
+      host = new URL(`https://${trimmed}`).hostname.toLowerCase();
+    } catch {
+      return false;
+    }
+  }
+  if (!host) return false;
+  for (const entry of blocklist) {
+    const pat = entry.trim().toLowerCase();
+    if (!pat) continue;
+    if (pat.startsWith('*.')) {
+      const suffix = pat.slice(2);
+      if (suffix && (host === suffix || host.endsWith(`.${suffix}`))) {
+        return true;
+      }
+    } else if (host === pat || host.endsWith(`.${pat}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function parseValidateReport(raw: TauriSidecarOutput): ValidateReport {
+  const text = raw.stdout.trim();
+  if (!text) {
+    if (raw.exitCode === 0) {
+      return { valid: true, error_count: 0, errors: [] };
+    }
+    throw new Error(raw.stderr.trim() || `fde-cli validate exited with code ${raw.exitCode}`);
+  }
+  const parsed = JSON.parse(text) as Partial<ValidateReport>;
+  const errors = Array.isArray(parsed.errors) ? parsed.errors : [];
+  return {
+    valid: Boolean(parsed.valid),
+    pack_id: parsed.pack_id,
+    namespace: parsed.namespace,
+    version: parsed.version,
+    error_count: typeof parsed.error_count === 'number' ? parsed.error_count : errors.length,
+    errors,
+  };
+}
+
+export function parseEvalCelReport(raw: TauriSidecarOutput): EvalCELReport {
+  const text = raw.stdout.trim();
+  if (!text) {
+    return {
+      ok: false,
+      kind: 'any',
+      error: raw.stderr.trim() || `fde-cli eval-cel exited with code ${raw.exitCode}`,
+    };
+  }
+  const parsed = JSON.parse(text) as Partial<EvalCELReport>;
+  return {
+    ok: Boolean(parsed.ok),
+    kind: parsed.kind ?? 'any',
+    result: parsed.result,
+    type: parsed.type,
+    error: parsed.error ?? (parsed.ok ? undefined : raw.stderr.trim() || undefined),
+  };
+}
+
+export function parseRunPipelineReport(raw: TauriSidecarOutput): RunPipelineReport {
+  const text = raw.stdout.trim();
+  if (!text) {
+    return {
+      ok: false,
+      error_code: 'SIDECAR_EMPTY_OUTPUT',
+      error_message: raw.stderr.trim() || `fde-cli run-pipeline exited with code ${raw.exitCode}`,
+      output: {},
+      steps: {},
+      traces: [],
+      guardrail_results: [],
+      handoff_candidates: [],
+    };
+  }
+  const parsed = JSON.parse(text) as Partial<RunPipelineReport>;
+  return {
+    ok: Boolean(parsed.ok),
+    error_code: parsed.error_code,
+    error_message: parsed.error_message,
+    output: parsed.output && typeof parsed.output === 'object' ? parsed.output : {},
+    steps: parsed.steps && typeof parsed.steps === 'object' ? parsed.steps : {},
+    traces: Array.isArray(parsed.traces) ? parsed.traces : [],
+    trace_id: parsed.trace_id,
+    guardrail_results: Array.isArray(parsed.guardrail_results) ? parsed.guardrail_results : [],
+    handoff_candidates: Array.isArray(parsed.handoff_candidates) ? parsed.handoff_candidates : [],
+    manual_review_lock: parsed.manual_review_lock,
+  };
+}
+
+export function parsePackageReport(raw: TauriSidecarOutput): PackageReport {
+  const text = raw.stdout.trim();
+  if (!text) {
+    return {
+      ok: false,
+      files_count: 0,
+      checks: [],
+      errors: [raw.stderr.trim() || `fde-cli package exited with code ${raw.exitCode}`],
+    };
+  }
+  const parsed = JSON.parse(text) as Partial<PackageReport>;
+  return {
+    ok: Boolean(parsed.ok),
+    archive_path: parsed.archive_path,
+    sha256: parsed.sha256,
+    files_count: typeof parsed.files_count === 'number' ? parsed.files_count : 0,
+    checks: Array.isArray(parsed.checks) ? parsed.checks : [],
+    errors: Array.isArray(parsed.errors) ? parsed.errors : [],
+  };
+}
+
+export interface RunPipelineV2Params {
+  packDir: string;
+  capabilityId: string;
+  input: Record<string, unknown>;
+  connectorEnv: PackEnvTarget;
+  isMutation: boolean;
+  save?: boolean;
+  allowProdReadonly?: boolean;
+  overrideFile?: string;
+  perms?: string[];
+  overrideUrl?: string;
+  prodDomainBlocklist?: string[];
+  userId?: string;
+  siteId?: string;
+}
+
+export interface FdeCliV2Bridge {
+  validatePack(
+    packDir: string,
+    options?: { draft?: boolean; format?: 'json' | 'text' },
+  ): Promise<ValidateReport>;
+  evalCel(
+    expr: string,
+    data: Record<string, unknown>,
+    kind?: 'any' | 'bool' | 'string',
+  ): Promise<EvalCELReport>;
+  runPipeline(params: RunPipelineV2Params): Promise<RunPipelineReport>;
+  packagePack(packDir: string, outPath: string, widgetDistDir?: string): Promise<PackageReport>;
+  buildCustomWidget(
+    packDir: string,
+    slotId: string,
+    maxGzipBytes?: number,
+  ): Promise<WidgetBuildResult>;
+  watchWidgetDir(
+    widgetDir: string,
+    slotId: string,
+    pollIntervalMs?: number,
+  ): Promise<WidgetWatchStatus>;
+  readLocalOverrides(packDir: string): Promise<LocalOverrides>;
+  writeLocalOverrides(packDir: string, overrides: LocalOverrides): Promise<string>;
+  secretScanPack(packDir: string): Promise<SecretScanReport>;
+  gitStatusDiff(packDir: string): Promise<GitStatusDiffReport>;
+  gitCommitPush(params: {
+    packDir: string;
+    message: string;
+    push?: boolean;
+    remote?: string;
+    branch?: string;
+  }): Promise<GitCommitPushResult>;
+  syncHubCatalog(params: {
+    hubUrl: string;
+    token: string;
+    packDir: string;
+    policyCachePath?: string;
+  }): Promise<HubCatalogSyncResult>;
+  getCachedStudioPolicy(policyCachePath?: string): Promise<EffectiveStudioPolicy>;
+  submitPackBundle(params: {
+    hubUrl: string;
+    token: string;
+    archivePath: string;
+    packId: string;
+    summary: string;
+    simulationSummaryJson?: string;
+  }): Promise<HubSubmissionResult>;
+  mcpDevQuery(request: McpDevQueryRequest): Promise<McpDevQueryResponse>;
+  readLocalGitPack(packDir: string): Promise<Record<string, string>>;
+  writeLocalGitPack(packDir: string, files: Record<string, string>): Promise<string[]>;
+  launchExternalIde(params: {
+    ide: ExternalIde;
+    workspacePath: string;
+    scaffoldFiles: Record<string, string>;
+  }): Promise<IdeLaunchResponse>;
+}
+
+export function createFdeCliV2Bridge(invokeOverride?: TauriInvokeFn): FdeCliV2Bridge {
+  async function requireInvoke(command: string): Promise<TauriInvokeFn> {
+    if (invokeOverride) return invokeOverride;
+    const inv = await getTauriInvoke();
+    if (!inv) {
+      throw new FdeSidecarUnavailableError(command);
+    }
+    return inv;
+  }
+
+  return {
+    async validatePack(packDir, options) {
+      const inv = await requireInvoke('fde_cli_validate');
+      const res = await inv<TauriSidecarOutput>('fde_cli_validate', {
+        packDir,
+        draft: options?.draft ?? true,
+        format: options?.format ?? 'json',
+      });
+      return parseValidateReport(res);
+    },
+
+    async evalCel(expr, data, kind = 'any') {
+      const inv = await requireInvoke('fde_cli_eval_cel');
+      const res = await inv<TauriSidecarOutput>('fde_cli_eval_cel', {
+        expr,
+        dataJson: JSON.stringify(data),
+        kind,
+      });
+      return parseEvalCelReport(res);
+    },
+
+    async runPipeline(params) {
+      const effectiveMutation = Boolean(params.isMutation || params.save);
+      const blocklist = params.prodDomainBlocklist ?? [];
+
+      // Layer-1 UI/TS physical prod mutation lock (mirrors Rust guard.rs & Go fde-cli)
+      if (
+        effectiveMutation &&
+        (params.connectorEnv === 'prod' ||
+          (params.overrideUrl ? isProdBlocklistedUrl(params.overrideUrl, blocklist) : false))
+      ) {
+        return {
+          ok: false,
+          error_code: ERR_PROD_WRITE_FORBIDDEN,
+          error_message: `${ERR_PROD_WRITE_FORBIDDEN}: Local mutation against env="${params.connectorEnv}"${params.overrideUrl ? ` / override "${params.overrideUrl}"` : ''} is physically forbidden in FDE Studio.`,
+          output: {},
+          steps: {},
+          traces: [],
+          guardrail_results: [],
+          handoff_candidates: [],
+        };
+      }
+
+      const inv = await requireInvoke('fde_cli_run_pipeline');
+      try {
+        const res = await inv<TauriSidecarOutput>('fde_cli_run_pipeline', {
+          packDir: params.packDir,
+          capabilityId: params.capabilityId,
+          inputJson: JSON.stringify(params.input),
+          connectorEnv: params.connectorEnv,
+          isMutation: params.isMutation,
+          save: params.save ?? false,
+          allowProdReadonly: params.allowProdReadonly ?? false,
+          overrideFile: params.overrideFile,
+          permsJson: params.perms ? JSON.stringify(params.perms) : undefined,
+          overrideUrl: params.overrideUrl,
+          prodDomainBlocklist: params.prodDomainBlocklist,
+          userId: params.userId,
+          siteId: params.siteId,
+        });
+        return parseRunPipelineReport(res);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes(ERR_PROD_WRITE_FORBIDDEN)) {
+          return {
+            ok: false,
+            error_code: ERR_PROD_WRITE_FORBIDDEN,
+            error_message: msg,
+            output: {},
+            steps: {},
+            traces: [],
+            guardrail_results: [],
+            handoff_candidates: [],
+          };
+        }
+        throw err;
+      }
+    },
+
+    async packagePack(packDir, outPath, widgetDistDir) {
+      const inv = await requireInvoke('fde_cli_package');
+      const res = await inv<TauriSidecarOutput>('fde_cli_package', {
+        packDir,
+        outPath,
+        widgetDistDir,
+      });
+      return parsePackageReport(res);
+    },
+
+    async buildCustomWidget(packDir, slotId, maxGzipBytes) {
+      const inv = await requireInvoke('build_custom_widget');
+      return inv<WidgetBuildResult>('build_custom_widget', {
+        packDir,
+        slotId,
+        maxGzipBytes,
+      });
+    },
+
+    async watchWidgetDir(widgetDir, slotId, pollIntervalMs) {
+      const inv = await requireInvoke('watch_widget_dir');
+      return inv<WidgetWatchStatus>('watch_widget_dir', {
+        widgetDir,
+        slotId,
+        pollIntervalMs,
+      });
+    },
+
+    async readLocalOverrides(packDir) {
+      const inv = await requireInvoke('read_local_overrides');
+      return inv<LocalOverrides>('read_local_overrides', { packDir });
+    },
+
+    async writeLocalOverrides(packDir, overrides) {
+      const inv = await requireInvoke('write_local_overrides');
+      return inv<string>('write_local_overrides', { packDir, overrides });
+    },
+
+    async secretScanPack(packDir) {
+      const inv = await requireInvoke('secret_scan_pack');
+      return inv<SecretScanReport>('secret_scan_pack', { packDir });
+    },
+
+    async gitStatusDiff(packDir) {
+      const inv = await requireInvoke('git_status_diff');
+      return inv<GitStatusDiffReport>('git_status_diff', { packDir });
+    },
+
+    async gitCommitPush(params) {
+      const inv = await requireInvoke('git_commit_push');
+      return inv<GitCommitPushResult>('git_commit_push', {
+        packDir: params.packDir,
+        message: params.message,
+        push: params.push ?? false,
+        remote: params.remote,
+        branch: params.branch,
+      });
+    },
+
+    async syncHubCatalog(params) {
+      const inv = await requireInvoke('sync_hub_catalog');
+      return inv<HubCatalogSyncResult>('sync_hub_catalog', {
+        hubUrl: params.hubUrl,
+        token: params.token,
+        packDir: params.packDir,
+        policyCachePath: params.policyCachePath,
+      });
+    },
+
+    async getCachedStudioPolicy(policyCachePath) {
+      const inv = await requireInvoke('get_cached_studio_policy');
+      return inv<EffectiveStudioPolicy>('get_cached_studio_policy', { policyCachePath });
+    },
+
+    async submitPackBundle(params) {
+      const inv = await requireInvoke('submit_pack_bundle');
+      return inv<HubSubmissionResult>('submit_pack_bundle', {
+        hubUrl: params.hubUrl,
+        token: params.token,
+        archivePath: params.archivePath,
+        packId: params.packId,
+        summary: params.summary,
+        simulationSummaryJson: params.simulationSummaryJson,
+      });
+    },
+
+    async mcpDevQuery(request) {
+      const inv = await requireInvoke('mcp_dev_query');
+      return inv<McpDevQueryResponse>('mcp_dev_query', { request });
+    },
+
+    async readLocalGitPack(packDir) {
+      const inv = await requireInvoke('read_local_git_pack');
+      return inv<Record<string, string>>('read_local_git_pack', { packDir });
+    },
+
+    async writeLocalGitPack(packDir, files) {
+      const inv = await requireInvoke('write_local_git_pack');
+      return inv<string[]>('write_local_git_pack', { packDir, files });
+    },
+
+    async launchExternalIde(params) {
+      const inv = await requireInvoke('launch_external_ide');
+      const res = await inv<{
+        launched: boolean;
+        ide: ExternalIde;
+        workspacePath: string;
+        filesWritten: string[];
+        message: string;
+      }>('launch_external_ide', {
+        ide: params.ide,
+        workspacePath: params.workspacePath,
+        scaffoldFiles: params.scaffoldFiles,
+      });
+      return { ...res, engine: 'tauri-fde-cli' };
+    },
+  };
+}
+
+export const fdeCliV2Bridge: FdeCliV2Bridge = createFdeCliV2Bridge();
+
