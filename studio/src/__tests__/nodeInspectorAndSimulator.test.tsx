@@ -211,11 +211,15 @@ describe('US4: NodeInspectorDrawer, 4-State Lighting, L3 Viewport Restore & Glob
         onEnterL3={vi.fn()}
         onRunInlineSimulate={vi.fn()}
         onLoadFeatureDetail={async () => ({
+          key: 'order.refund',
           nodeId: 'order.refund',
           title: '发起退款',
+          titleSource: 'manual',
+          routePath: '/orders/refund',
           permissionKey: 'order:refund',
           lockedFields: [],
           operations: [],
+          subPages: [],
           knowledge: [],
         })}
         onUpdatePermissionKey={async () => ({ permissionKey: 'order:refund', lockedFields: [] })}
@@ -244,11 +248,15 @@ describe('US4: NodeInspectorDrawer, 4-State Lighting, L3 Viewport Restore & Glob
         onEnterL3={vi.fn()}
         onRunInlineSimulate={vi.fn()}
         onLoadFeatureDetail={async () => ({
+          key: 'order.refund',
           nodeId: 'order.refund',
           title: '发起退款',
+          titleSource: 'manual',
+          routePath: '/orders/refund',
           permissionKey: 'order:refund',
           lockedFields: [],
           operations: [],
+          subPages: [],
           knowledge: [],
         })}
         onUpdatePermissionKey={async () => ({ permissionKey: 'order:refund', lockedFields: [] })}
@@ -256,5 +264,83 @@ describe('US4: NodeInspectorDrawer, 4-State Lighting, L3 Viewport Restore & Glob
     );
 
     expect(screen.getByTestId('inspector-section-permissions')).toHaveAttribute('data-focused', 'true');
+  });
+
+  it('keeps canvas visible in split-screen on double-click, restores viewport on Esc (BDD #15), and opens CallChainNode in IDE with clipboard fallback (BDD #16 & #18)', async () => {
+    Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true });
+    const { project, pack, nodes } = createUs4Fixture();
+    const bridge = createInMemoryStudioEngineBridge({
+      projects: [{ summary: project, pack, nodes, edges: [] }],
+    });
+    vi.spyOn(bridge, 'codeGraphGetCallChain').mockResolvedValue({
+      nodeId: 'order.refund',
+      entrySymbols: [
+        {
+          symbolId: 'sym_1',
+          sourceId: 'src_backend',
+          kind: 'method',
+          name: 'RefundHandler',
+          qualifiedName: 'refund.RefundHandler',
+          filePath: 'src/refund.go',
+          startLine: 42,
+          hop: 0,
+          confidence: 'high',
+          edgeKind: 'ENTRY',
+        },
+      ],
+      chain: [],
+      totalSymbolsInGraph: 1,
+      lowConfidenceCount: 0,
+    });
+    const openSpy = vi.spyOn(bridge, 'openInEditor');
+
+    render(
+      <FullscreenMapStage
+        project={project}
+        pack={pack}
+        globalDocs={[]}
+        localOverrides={{}}
+        initialViewport={{ x: 40, y: 40, zoom: 1.15 }}
+        engineBridge={bridge}
+        onPackChange={vi.fn()}
+        onLocalOverridesChange={vi.fn()}
+        onBackToProjects={vi.fn()}
+        onOpenGlobalKb={vi.fn()}
+        onPromoteToGlobalKb={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('map-node-order.refund')).toBeInTheDocument());
+
+    // Double-click opens split-screen while canvas stays mounted (BDD #15)
+    fireEvent.doubleClick(screen.getByTestId('map-node-order.refund'));
+    expect(screen.getByTestId('l3-split-editor')).toBeInTheDocument();
+    expect(screen.getByTestId('pixi-map-canvas')).toBeInTheDocument();
+
+    // Esc exits split-screen and restores viewport
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('l3-split-editor')).toBeNull();
+    expect(screen.getByTestId('map-zoom-pct')).toHaveTextContent('115%');
+
+    // Click node -> expand call chain -> click "↗ 在 IDE 中打开" (BDD #16 & #18)
+    fireEvent.click(screen.getByTestId('map-node-order.refund'));
+    await waitFor(() => expect(screen.getByTestId('toggle-call-chain-btn')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('toggle-call-chain-btn'));
+    await waitFor(() => expect(screen.getByTestId('call-chain-open-ide-sym_1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('call-chain-open-ide-sym_1'));
+
+    await waitFor(() =>
+      expect(openSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          packDir: project.packDir,
+          sourceId: 'src_backend',
+          filePath: 'src/refund.go',
+          line: 42,
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('workbench-toast').textContent).toContain('已复制路径'),
+    );
   });
 });

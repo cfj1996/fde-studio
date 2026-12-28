@@ -14,7 +14,11 @@ const CONFIDENCE_LABEL: Record<string, { text: string; cls: string }> = {
   rejected: { text: '已驳回', cls: 'pill' },
 };
 
-const renderChainItem = (item: CallChainNode, idx: number) => {
+const renderChainItem = (
+  item: CallChainNode,
+  idx: number,
+  onOpenInEditor?: (req: { sourceId?: string; filePath: string; line?: number }) => void,
+) => {
   const conf = CONFIDENCE_LABEL[item.confidence] ?? { text: item.confidence, cls: 'pill' };
   return (
     <div
@@ -30,15 +34,34 @@ const renderChainItem = (item: CallChainNode, idx: number) => {
         <span className={conf.cls}>{conf.text}</span>
       </div>
       {item.httpMethod && item.httpPath && (
-        <div className="small mono" style={{ color: '#60a5fa' }}>
+        <div className="small mono" style={{ color: '#2563eb' }}>
           {item.httpMethod} {item.httpPath}
         </div>
       )}
-      <div className="small muted mono">
-        {item.filePath}:{item.startLine}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+        <span className="small muted mono">
+          {item.filePath}:{item.startLine}
+        </span>
+        {onOpenInEditor && (
+          <button
+            type="button"
+            className="btn-secondary btn-sm"
+            data-testid={`call-chain-open-ide-${item.symbolId}`}
+            style={{ padding: '1px 6px', fontSize: 10.5 }}
+            onClick={() =>
+              onOpenInEditor({
+                sourceId: item.sourceId,
+                filePath: item.filePath,
+                line: item.startLine,
+              })
+            }
+          >
+            ↗ 在 IDE 中打开
+          </button>
+        )}
       </div>
       {item.alignedFactTitle && (
-        <div className="small" style={{ color: '#34d399', marginTop: 2 }}>
+        <div className="small" style={{ color: '#047857', marginTop: 2 }}>
           对齐文档：{item.alignedFactTitle}
         </div>
       )}
@@ -49,6 +72,7 @@ const renderChainItem = (item: CallChainNode, idx: number) => {
 export const NodeCallChainSection: React.FC<NodeCallChainSectionProps> = ({
   nodeId,
   onLoadCallChain,
+  onOpenInEditor,
 }) => {
   const [expanded, setExpanded] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -106,8 +130,8 @@ export const NodeCallChainSection: React.FC<NodeCallChainSectionProps> = ({
                 </div>
               ) : (
                 <>
-                  {data.entrySymbols.map(renderChainItem)}
-                  {data.chain.map(renderChainItem)}
+                  {data.entrySymbols.map((item, idx) => renderChainItem(item, idx, onOpenInEditor))}
+                  {data.chain.map((item, idx) => renderChainItem(item, idx, onOpenInEditor))}
                 </>
               )}
             </>
