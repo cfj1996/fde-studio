@@ -378,6 +378,7 @@ pub fn run() {
             workspace_store::workspace_rename_project,
             workspace_store::workspace_remove_project,
             map_db::map_query_viewport,
+            map_db::map_get_node,
             map_db::map_search_fts,
             map_db::map_mutate_node,
             map_db::map_list_problems,

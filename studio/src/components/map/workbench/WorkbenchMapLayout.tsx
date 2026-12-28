@@ -1,5 +1,8 @@
-import React, { useEffect, useState } from 'react';
-import type { WorkbenchLayoutState } from '../../../state/workbenchLayoutStore';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  clampWorkbenchLayout,
+  type WorkbenchLayoutState,
+} from '../../../state/workbenchLayoutStore';
 
 export interface WorkbenchMapLayoutProps {
   layout: WorkbenchLayoutState;
@@ -51,7 +54,18 @@ export const WorkbenchMapLayout: React.FC<WorkbenchMapLayoutProps> = ({
   onSimulateSelected,
 }) => {
   const [splitRatio, setSplitRatio] = useState(0.45);
-  const isNarrow = typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 1280;
+  const [windowWidth, setWindowWidth] = useState(() =>
+    typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1440,
+  );
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth > 0) setWindowWidth(window.innerWidth);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const isNarrow = windowWidth < 1280;
+  const effLayout = useMemo(() => clampWorkbenchLayout(layout, windowWidth), [layout, windowWidth]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -166,7 +180,7 @@ export const WorkbenchMapLayout: React.FC<WorkbenchMapLayoutProps> = ({
       {topBar}
 
       <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
-        {layout.outlineOpen && (
+        {effLayout.outlineOpen && (
           <>
             {leftPane}
             <div
@@ -220,7 +234,7 @@ export const WorkbenchMapLayout: React.FC<WorkbenchMapLayoutProps> = ({
           )}
         </div>
 
-        {layout.inspectorOpen && rightPane && (
+        {effLayout.inspectorOpen && rightPane && (
           <>
             <div
               role="separator"
@@ -233,7 +247,7 @@ export const WorkbenchMapLayout: React.FC<WorkbenchMapLayoutProps> = ({
         )}
       </div>
 
-      {layout.problemsOpen && (
+      {effLayout.problemsOpen && (
         <>
           <div
             role="separator"

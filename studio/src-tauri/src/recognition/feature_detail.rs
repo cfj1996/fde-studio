@@ -316,6 +316,40 @@ pub fn update_feature_permission_key_core(
         )
         .map_err(|e| format!("update bsg_nodes.permission_key: {e}"))?;
 
+    // Critical #1: sync map_nodes.missing_json / missing_count / light_state immediately
+    if let Ok((cur_state, review_status, missing_raw)) = db.conn().query_row(
+        "SELECT light_state, review_status, missing_json FROM map_nodes WHERE node_id = ?1 AND level = 2",
+        params![node_id],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+    ) {
+        let mut missing: Vec<crate::map_db::MissingCheckItem> =
+            serde_json::from_str(&missing_raw).unwrap_or_default();
+        if cleaned.is_empty() {
+            if !missing.iter().any(|m| m.code == crate::map_db::CODE_MISSING_PERMISSIONS) {
+                missing.push(crate::map_db::MissingCheckItem {
+                    code: crate::map_db::CODE_MISSING_PERMISSIONS.to_string(),
+                    message: "Capability requires at least one permission key".to_string(),
+                    field_path: Some("required_permissions".to_string()),
+                });
+            }
+        } else {
+            missing.retain(|m| m.code != crate::map_db::CODE_MISSING_PERMISSIONS);
+        }
+        let next_state = if cur_state == "dark" {
+            "dark".to_string()
+        } else if missing.is_empty() && review_status == "reviewed" {
+            if cur_state == "released" { "released".to_string() } else { "lit".to_string() }
+        } else {
+            "warm".to_string()
+        };
+        let next_json = serde_json::to_string(&missing).unwrap_or_else(|_| "[]".to_string());
+        let _ = db.conn().execute(
+            "UPDATE map_nodes SET missing_json = ?1, missing_count = ?2, light_state = ?3 WHERE node_id = ?4",
+            params![next_json, missing.len() as i64, next_state, node_id],
+        );
+        let _ = db.recompute_parent_aggregates(None);
+    }
+
     Ok(PermissionKeyUpdateResult {
         permission_key: cleaned,
         locked_fields,

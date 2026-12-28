@@ -28,11 +28,26 @@ fn has_traversal_or_absolute(rel: &Path) -> bool {
     false
 }
 
+fn strip_windows_verbatim_prefix(path: &Path) -> String {
+    let raw = path.to_string_lossy().to_string();
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(stripped) = raw.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{stripped}");
+        }
+        if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+            return stripped.to_string();
+        }
+    }
+    raw
+}
+
 fn collect_allowed_roots(pack_dir: &Path, source_id: Option<&str>) -> Result<Vec<PathBuf>, String> {
     let db = MapDb::open_for_pack(pack_dir)?;
     let mut roots: Vec<PathBuf> = Vec::new();
+    let explicit_sid = source_id.map(str::trim).filter(|s| !s.is_empty());
 
-    if let Some(sid) = source_id.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(sid) = explicit_sid {
         if let Ok(loc) = db.conn().query_row(
             "SELECT locator FROM sources WHERE source_id = ?1 LIMIT 1",
             params![sid],
@@ -42,6 +57,8 @@ fn collect_allowed_roots(pack_dir: &Path, source_id: Option<&str>) -> Result<Vec
             if p.is_dir() {
                 if let Ok(canon) = fs::canonicalize(&p) {
                     roots.push(canon);
+                    // Explicit local source matched: do NOT widen to unrelated remote-repos
+                    return Ok(roots);
                 }
             }
         }
@@ -67,16 +84,19 @@ fn collect_allowed_roots(pack_dir: &Path, source_id: Option<&str>) -> Result<Vec
         }
     }
 
-    // Also allow registered remote git clone directories under <pack>/.fde/remote-repos/<sha>
+    // Registered remote git clone directories under <pack>/.fde/remote-repos/<sha>
+    // Security: each child must canonicalize strictly inside canonical remote_base (prevents symlink escape)
     let remote_base = pack_dir.join(".fde").join("remote-repos");
     if remote_base.is_dir() {
-        if let Ok(entries) = fs::read_dir(&remote_base) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if p.is_dir() {
-                    if let Ok(canon) = fs::canonicalize(&p) {
-                        if !roots.contains(&canon) {
-                            roots.push(canon);
+        if let Ok(canon_remote_base) = fs::canonicalize(&remote_base) {
+            if let Ok(entries) = fs::read_dir(&canon_remote_base) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.is_dir() {
+                        if let Ok(canon) = fs::canonicalize(&p) {
+                            if canon.starts_with(&canon_remote_base) && !roots.contains(&canon) {
+                                roots.push(canon);
+                            }
                         }
                     }
                 }
@@ -133,7 +153,7 @@ pub fn build_editor_command_spec(
     target: &Path,
     line: Option<usize>,
 ) -> Result<(&'static str, Vec<String>), String> {
-    let path_str = target.to_string_lossy().to_string();
+    let path_str = strip_windows_verbatim_prefix(target);
     match preset.trim().to_ascii_lowercase().as_str() {
         "vscode" => {
             let loc = match line.filter(|&l| l > 0) {
@@ -188,9 +208,10 @@ pub fn open_in_editor_core(
     let preset = editor.unwrap_or("vscode");
     let (default_bin, args) = build_editor_command_spec(preset, &target, line)?;
     let bin = binary_override_for_test.unwrap_or(default_bin);
+    let clean_path = strip_windows_verbatim_prefix(&target);
     let display_path = match line.filter(|&l| l > 0) {
-        Some(l) => format!("{}:{l}", target.display()),
-        None => target.display().to_string(),
+        Some(l) => format!("{clean_path}:{l}"),
+        None => clean_path,
     };
 
     match Command::new(bin).args(&args).spawn() {

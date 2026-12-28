@@ -108,6 +108,29 @@ export function createRecognitionFallback(ctx: InMemoryStoreContext) {
         if (!node.lockedFields.includes('permissionKey')) {
           node.lockedFields = [...node.lockedFields, 'permissionKey'];
         }
+        if (clean) {
+          node.missing = node.missing.filter((m) => m.code !== 'MISSING_PERMISSIONS');
+        } else if (!node.missing.some((m) => m.code === 'MISSING_PERMISSIONS')) {
+          node.missing = [
+            ...node.missing,
+            {
+              code: 'MISSING_PERMISSIONS',
+              passed: false,
+              label: '缺权限标识',
+              detail: '缺少权限声明',
+              jumpSection: 'permissions',
+            },
+          ];
+        }
+        node.missingCount = node.missing.filter((m) => !m.passed).length;
+        if (node.lightState !== 'dark') {
+          node.lightState =
+            node.missingCount === 0 && node.reviewStatus === 'reviewed'
+              ? node.lightState === 'released'
+                ? 'released'
+                : 'lit'
+              : 'warm';
+        }
       }
       return { permissionKey: clean, lockedFields: node?.lockedFields ?? ['permissionKey'] };
     },

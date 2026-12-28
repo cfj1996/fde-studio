@@ -72,6 +72,7 @@ export function useMapStageController({
 
   const [stateFilter, setStateFilter] = useState<LightState[]>([...ALL_LIGHT_STATES]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedNodeFallback, setSelectedNodeFallback] = useState<MapNodeView | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [highlightedNodeIds, setHighlightedNodeIds] = useState<string[]>([]);
   const [highlightedEdgeIds, setHighlightedEdgeIds] = useState<string[]>([]);
@@ -181,6 +182,9 @@ export function useMapStageController({
     setHistoryData(await engineBridge.releaseListHistory({ packDir: project.packDir }));
   }, [engineBridge, project.packDir]);
 
+  const refreshViewportRef = useRef(refreshViewport);
+  refreshViewportRef.current = refreshViewport;
+
   useEffect(() => {
     void refreshViewport();
   }, [refreshViewport]);
@@ -191,10 +195,10 @@ export function useMapStageController({
       return;
     }
     const timer = window.setTimeout(() => {
-      void refreshViewport(viewport);
+      void refreshViewportRef.current(viewport);
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [viewport, refreshViewport]);
+  }, [viewport]);
 
   useEffect(() => {
     void refreshSources();
@@ -216,10 +220,12 @@ export function useMapStageController({
     });
   }, [engineBridge]);
 
-  const selectedNode = useMemo(
-    () => nodes.find((n) => n.nodeId === selectedNodeId) ?? null,
-    [nodes, selectedNodeId],
-  );
+  const selectedNode = useMemo(() => {
+    if (!selectedNodeId) return null;
+    const inView = nodes.find((n) => n.nodeId === selectedNodeId);
+    if (inView) return inView;
+    return selectedNodeFallback?.nodeId === selectedNodeId ? selectedNodeFallback : null;
+  }, [nodes, selectedNodeId, selectedNodeFallback]);
 
   const selectedEvaluation = useMemo(() => {
     if (!selectedNode || selectedNode.level !== 2) return null;
@@ -367,7 +373,7 @@ export function useMapStageController({
 
   return {
     viewport, setViewport, nodes, edges, stats, stateFilter, toggleFilter,
-    selectedNodeId, setSelectedNodeId, selectedNode, selectedEvaluation,
+    selectedNodeId, setSelectedNodeId, selectedNode, setSelectedNodeFallback, selectedEvaluation,
     hoveredNodeId, setHoveredNodeId, highlightedNodeIds, setHighlightedNodeIds,
     highlightedEdgeIds, setHighlightedEdgeIds, microOverlayNodes, releaseGates,
     sideMenuOpen, setSideMenuOpen, searchOpen, setSearchOpen,

@@ -184,6 +184,7 @@ export interface ProblemsTotals {
   unreviewedOnlyNodes: number;
   pendingProposals: number;
   unmappedFacts: number;
+  unreleasedLitCount?: number;
   byCode: Record<string, number>;
 }
 

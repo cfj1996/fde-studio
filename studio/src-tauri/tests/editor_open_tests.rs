@@ -132,3 +132,43 @@ fn open_in_editor_falls_back_to_clipboard_when_binary_missing() {
     let _ = fs::remove_dir_all(&pack_dir);
     let _ = fs::remove_dir_all(&local_repo);
 }
+
+#[test]
+fn explicit_source_id_does_not_leak_into_remote_repos_and_strips_windows_verbatim_prefix() {
+    let pack_dir = temp_dir("pack-iso");
+    let local_repo = temp_dir("local-iso");
+    fs::create_dir_all(local_repo.join("src")).unwrap();
+    fs::write(local_repo.join("src/only_local.go"), "package a\n").unwrap();
+
+    let remote_clone = pack_dir.join(".fde").join("remote-repos").join("sha999");
+    fs::create_dir_all(remote_clone.join("src")).unwrap();
+    fs::write(remote_clone.join("src/only_remote.go"), "package b\n").unwrap();
+
+    let db = MapDb::open_for_pack(&pack_dir).unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO sources(source_id,kind,name,locator,digest,status,fact_count,last_synced_at) VALUES ('src_local','code_repo','local',?1,'d1','ready',1,'2026-12-28T00:00:00Z')",
+            [local_repo.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+    drop(db);
+
+    // Explicit source_id=src_local MUST NOT fall back into .fde/remote-repos/*
+    assert!(resolve_safe_editor_target(&pack_dir, Some("src_local"), "src/only_remote.go").is_err());
+
+    // Resolved path must not leak Windows \\?\ verbatim prefix
+    let res = open_in_editor_core(
+        &pack_dir,
+        Some("src_local"),
+        "src/only_local.go",
+        Some(5),
+        Some("vscode"),
+        Some("__missing_bin_for_test__"),
+    )
+    .unwrap();
+    let rp = res.resolved_path.unwrap();
+    assert!(!rp.starts_with(r"\\?\"), "must strip Windows verbatim prefix, got: {rp}");
+
+    let _ = fs::remove_dir_all(&pack_dir);
+    let _ = fs::remove_dir_all(&local_repo);
+}

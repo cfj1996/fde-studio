@@ -21,6 +21,7 @@ export function useWorkbenchProblemsState(params: {
   const [problemsLoading, setProblemsLoading] = useState(false);
   const [problemDomainFilter, setProblemDomainFilter] = useState('');
   const [problemCodeFilter, setProblemCodeFilter] = useState<LightingCheckCode | ''>('');
+  const [rootDomains, setRootDomains] = useState<Array<{ id: string; title: string }>>([]);
   const [outlineRefreshToken, setOutlineRefreshToken] = useState(0);
   const [inspectorFocusSection, setInspectorFocusSection] = useState<JumpSection | null>(null);
   const [inspectorFocusReqId, setInspectorFocusReqId] = useState(0);
@@ -42,10 +43,17 @@ export function useWorkbenchProblemsState(params: {
     savePreferredEditor(ed);
   }, []);
 
+  const problemPageRef = useRef(problemPage);
+  problemPageRef.current = problemPage;
+
   const refreshProblems = useCallback(
     async (cursor?: string, append = false) => {
+      if (problemsTab === 'proposals' && !append && problemPageRef.current !== null) return;
       const tab = problemsTab === 'proposals' ? 'config_missing' : problemsTab;
       const seq = ++problemReqSeqRef.current;
+      if (!append) {
+        setProblemPage((prev) => (prev ? { ...prev, items: [] } : null));
+      }
       setProblemsLoading(true);
       try {
         const res = await engineBridge.mapListProblems({
@@ -93,10 +101,17 @@ export function useWorkbenchProblemsState(params: {
   const loadOutlineChildren = useCallback(
     async (parentId: string | null): Promise<OutlineChildItem[]> => {
       const res = await engineBridge.mapListChildren({ packDir, parentId });
+      if (parentId === null) {
+        setRootDomains(res.items.map((d) => ({ id: d.nodeId, title: d.title })));
+      }
       return res.items;
     },
     [engineBridge, packDir],
   );
+
+  useEffect(() => {
+    void loadOutlineChildren(null);
+  }, [loadOutlineChildren, outlineRefreshToken]);
 
   const focusInspector = useCallback((section: JumpSection) => {
     setInspectorFocusSection(section);
@@ -134,6 +149,7 @@ export function useWorkbenchProblemsState(params: {
     problemPage, problemsLoading,
     problemDomainFilter, setProblemDomainFilter,
     problemCodeFilter, setProblemCodeFilter,
+    rootDomains,
     outlineRefreshToken, bumpWorkbenchData,
     inspectorFocusSection, inspectorFocusReqId, focusInspector,
     simulatedPassedInSession, setSimulatedPassedInSession,

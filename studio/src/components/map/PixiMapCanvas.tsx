@@ -52,7 +52,8 @@ export const PixiMapCanvas: React.FC<PixiMapCanvasProps> = ({
   const pixiAppRef = useRef<{ destroy: () => void; stage: unknown } | null>(null);
   const textCacheRef = useRef(createViewportTextCache());
   const [rendererMode, setRendererMode] = useState<'pixi_webgl2' | 'headless_svg'>('headless_svg');
-  const dragRef = useRef({ dragging: false, pointerId: -1, startX: 0, startY: 0, origX: 0, origY: 0 });
+  const dragRef = useRef({ dragging: false, moved: false, pointerId: -1, startX: 0, startY: 0, origX: 0, origY: 0 });
+  const suppressNextClickRef = useRef(false);
   const spacePanRef = useRef(false);
   const [draggingUi, setDraggingUi] = useState(false);
   const lodLevel: LodLevel = resolveLodLevel(viewport.zoom);
@@ -70,11 +71,16 @@ export const PixiMapCanvas: React.FC<PixiMapCanvasProps> = ({
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') spacePanRef.current = false;
     };
+    const onBlur = () => {
+      spacePanRef.current = false;
+    };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
     };
   }, []);
 
@@ -188,6 +194,7 @@ export const PixiMapCanvas: React.FC<PixiMapCanvasProps> = ({
     if (!spacePanRef.current && (e.target as HTMLElement).closest('[data-map-node-id]')) return;
     dragRef.current = {
       dragging: true,
+      moved: false,
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
@@ -201,7 +208,11 @@ export const PixiMapCanvas: React.FC<PixiMapCanvasProps> = ({
   const stopDragging = (el: HTMLDivElement) => {
     if (!dragRef.current.dragging) return;
     const pid = dragRef.current.pointerId;
+    if (dragRef.current.moved) {
+      suppressNextClickRef.current = true;
+    }
     dragRef.current.dragging = false;
+    dragRef.current.moved = false;
     dragRef.current.pointerId = -1;
     setDraggingUi(false);
     if (pid >= 0) {
@@ -215,10 +226,13 @@ export const PixiMapCanvas: React.FC<PixiMapCanvasProps> = ({
 
   const handlePointerMove: React.PointerEventHandler<HTMLDivElement> = (e) => {
     if (dragRef.current.dragging) {
+      const dx = e.clientX - dragRef.current.startX;
+      const dy = e.clientY - dragRef.current.startY;
+      if (Math.abs(dx) > 4 || Math.abs(dy) > 4) dragRef.current.moved = true;
       onViewportChange({
         ...viewport,
-        x: dragRef.current.origX + (e.clientX - dragRef.current.startX),
-        y: dragRef.current.origY + (e.clientY - dragRef.current.startY),
+        x: dragRef.current.origX + dx,
+        y: dragRef.current.origY + dy,
       });
       return;
     }
@@ -256,6 +270,12 @@ export const PixiMapCanvas: React.FC<PixiMapCanvasProps> = ({
       onPointerMove={handlePointerMove}
       onPointerUp={(e) => stopDragging(e.currentTarget)}
       onPointerCancel={(e) => stopDragging(e.currentTarget)}
+      onClickCapture={(e) => {
+        if (suppressNextClickRef.current) {
+          suppressNextClickRef.current = false;
+          e.stopPropagation();
+        }
+      }}
       onClick={(e) => {
         if ((e.target as HTMLElement).closest('[data-map-node-id]')) return;
         onSelectNode(null);
@@ -287,19 +307,20 @@ export const PixiMapCanvas: React.FC<PixiMapCanvasProps> = ({
           willChange: 'transform',
         }}
       >
-        {sortedNodes.map((node) => (
-          <MapNodeCard
-            key={node.nodeId}
-            node={node}
-            displayMode={resolveCardDisplayMode(viewport.zoom, node.w)}
-            isSelected={selectedSet.has(node.nodeId)}
-            isHovered={hoveredNodeId === node.nodeId}
-            isHighlighted={hlNodeSet.has(node.nodeId)}
-            onSelect={onSelectNode}
-            onDoubleClick={onDoubleClickNode}
-            onHover={onHoverNode}
-          />
-        ))}
+        {useDomCards &&
+          sortedNodes.map((node) => (
+            <MapNodeCard
+              key={node.nodeId}
+              node={node}
+              displayMode={resolveCardDisplayMode(viewport.zoom, node.w)}
+              isSelected={selectedSet.has(node.nodeId)}
+              isHovered={hoveredNodeId === node.nodeId}
+              isHighlighted={hlNodeSet.has(node.nodeId)}
+              onSelect={onSelectNode}
+              onDoubleClick={onDoubleClickNode}
+              onHover={onHoverNode}
+            />
+          ))}
       </div>
 
       <svg

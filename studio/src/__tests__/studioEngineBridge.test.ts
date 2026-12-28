@@ -410,5 +410,15 @@ describe('studioEngineBridge Tauri IPC response normalization', () => {
     ).rejects.toThrow();
     const openRes = await mem.openInEditor({ packDir: './p1', filePath: 'src/refund.go', line: 42 });
     expect(openRes).toEqual({ opened: false, resolvedPath: 'src/refund.go:42', fallback: 'copied_to_clipboard' });
+
+    // Critical #1 (fallback): featureUpdatePermissionKey clears MISSING_PERMISSIONS & moves node to unreviewed_only
+    await mem.featureUpdatePermissionKey('./p1', 'order.cfg', 'order:refund');
+    const afterPermCfg = await mem.mapListProblems({ packDir: './p1', tab: 'config_missing', limit: 10 });
+    expect(afterPermCfg.totals.configMissingNodes).toBe(0);
+    expect(afterPermCfg.totals.unreviewedOnlyNodes).toBe(1);
+
+    // Important #4 (fallback): mapGetNode fetches single node by ID regardless of viewport
+    const fetched = await mem.mapGetNode('./p1', 'order.cfg');
+    expect(fetched?.nodeId).toBe('order.cfg');
   });
 });

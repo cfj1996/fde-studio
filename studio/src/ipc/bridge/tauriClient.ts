@@ -98,6 +98,14 @@ export function createTauriEngineBridge(
         ),
       };
     },
+    async mapGetNode(packDir, nodeId) {
+      const raw = await invokeOrFallback<MapNodeView | null>(
+        'map_get_node',
+        { packDir, nodeId },
+        () => fallbackAdapter.mapGetNode(packDir, nodeId),
+      );
+      return raw ? normalizeMapNodeView(raw as MapNodeView & { missing?: RawMissingItem[] }) : null;
+    },
     mapSearchFts(input) {
       return invokeOrFallback('map_search_fts', { ...input }, () =>
         fallbackAdapter.mapSearchFts(input),

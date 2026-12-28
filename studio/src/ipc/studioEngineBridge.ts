@@ -86,6 +86,7 @@ export interface StudioEngineBridge {
   workspaceRemoveProject(tenantId: string, projectId: string): Promise<{ removed: boolean }>;
 
   mapQueryViewport(input: ViewportQueryInput): Promise<ViewportQueryResult>;
+  mapGetNode(packDir: string, nodeId: string): Promise<MapNodeView | null>;
   mapSearchFts(input: {
     packDir: string;
     query: string;

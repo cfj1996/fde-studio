@@ -1107,3 +1107,154 @@ fn list_children_50k_root_under_5ms_and_module_under_10ms() {
     assert_eq!(caps.items.len(), 250);
     assert!(caps_ms < 10, "list_children(mod.d00.m00) took {caps_ms}ms (limit < 10ms)");
 }
+
+#[test]
+fn critical_3_single_missing_permission_on_unreviewed_node_stays_in_config_missing() {
+    let mut db = seed_small_hierarchy_db();
+    db.conn().execute("DELETE FROM map_nodes WHERE level = 2", []).unwrap();
+    // Node has missing_count=1 and review_status='unreviewed', but its ONLY item is MISSING_PERMISSIONS (NOT UNREVIEWED_CHANGES)
+    db.upsert_node(&UpsertMapNode {
+        node_id: "order.only_perm".into(),
+        parent_id: Some("mod.orders.refund".into()),
+        level: 2,
+        domain_id: "dom.orders".into(),
+        title: "仅缺权限未审".into(),
+        subtitle: None,
+        light_state: "warm".into(),
+        excluded: false,
+        origin: "extracted".into(),
+        review_status: "unreviewed".into(),
+        locked_fields: vec![],
+        missing: vec![MissingCheckItem {
+            code: CODE_MISSING_PERMISSIONS.into(),
+            message: "缺权限".into(),
+            field_path: Some("required_permissions".into()),
+        }],
+        fact_count: 1,
+        x: 60.0,
+        y: 100.0,
+        w: 264.0,
+        h: 116.0,
+        last_released_version: None,
+    })
+    .unwrap();
+
+    let cfg = db.list_problems_page("config_missing", None, None, None, 20).unwrap();
+    let rev = db.list_problems_page("unreviewed_only", None, None, None, 20).unwrap();
+    assert_eq!(cfg.totals.config_missing_nodes, 1);
+    assert_eq!(cfg.totals.unreviewed_only_nodes, 0);
+    assert_eq!(cfg.items.len(), 1);
+    assert_eq!(rev.items.len(), 0);
+}
+
+#[test]
+fn critical_1_and_2_permission_key_update_syncs_missing_json_and_backfill_respects_bsg_perm() {
+    let dir = temp_dir("perm-sync");
+    let mut db = MapDb::open_for_pack(&dir).unwrap();
+    db.upsert_node(&UpsertMapNode {
+        node_id: "dom.orders".into(),
+        parent_id: None,
+        level: 0,
+        domain_id: "dom.orders".into(),
+        title: "订单域".into(),
+        subtitle: None,
+        light_state: "warm".into(),
+        excluded: false,
+        origin: "extracted".into(),
+        review_status: "unreviewed".into(),
+        locked_fields: vec![],
+        missing: vec![],
+        fact_count: 1,
+        x: 0.0,
+        y: 0.0,
+        w: 1000.0,
+        h: 600.0,
+        last_released_version: None,
+    })
+    .unwrap();
+    db.upsert_node(&UpsertMapNode {
+        node_id: "order.refund".into(),
+        parent_id: Some("dom.orders".into()),
+        level: 2,
+        domain_id: "dom.orders".into(),
+        title: "退款".into(),
+        subtitle: None,
+        light_state: "warm".into(),
+        excluded: false,
+        origin: "extracted".into(),
+        review_status: "unreviewed".into(),
+        locked_fields: vec![],
+        missing: vec![
+            MissingCheckItem { code: CODE_MISSING_PERMISSIONS.into(), message: "缺权限".into(), field_path: None },
+            MissingCheckItem { code: CODE_UNREVIEWED_CHANGES.into(), message: "待确认".into(), field_path: None },
+        ],
+        fact_count: 1,
+        x: 80.0,
+        y: 80.0,
+        w: 264.0,
+        h: 116.0,
+        last_released_version: None,
+    })
+    .unwrap();
+    // Legacy node with existing bsg_nodes.permission_key and empty missing_json
+    db.upsert_node(&UpsertMapNode {
+        node_id: "order.has_perm_legacy".into(),
+        parent_id: Some("dom.orders".into()),
+        level: 2,
+        domain_id: "dom.orders".into(),
+        title: "已有权限旧节点".into(),
+        subtitle: None,
+        light_state: "warm".into(),
+        excluded: false,
+        origin: "extracted".into(),
+        review_status: "unreviewed".into(),
+        locked_fields: vec![],
+        missing: vec![],
+        fact_count: 1,
+        x: 380.0,
+        y: 80.0,
+        w: 264.0,
+        h: 116.0,
+        last_released_version: None,
+    })
+    .unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO sources(source_id,kind,name,locator,digest,status,fact_count,last_synced_at) VALUES ('s1','code_repo','repo','/tmp/r','d','ready',1,'2026-12-28T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO bsg_nodes(key,kind,title,title_source,parent_key,source_id,permission_key,evidence_json,confidence,updated_at) VALUES ('feat:/refund','feature','退款','route_title',NULL,'s1',NULL,'{\"mapNodeId\":\"order.refund\"}',0.9,'2026-12-28T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO bsg_nodes(key,kind,title,title_source,parent_key,source_id,permission_key,evidence_json,confidence,updated_at) VALUES ('feat:/legacy','feature','已有权限旧节点','route_title',NULL,'s1','order:view','{\"mapNodeId\":\"order.has_perm_legacy\"}',0.9,'2026-12-28T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+
+    // Critical #2: backfill should only assign UNREVIEWED_CHANGES to order.has_perm_legacy (not MISSING_PERMISSIONS)
+    let page_before = db.list_problems_page("unreviewed_only", None, None, None, 20).unwrap();
+    assert!(page_before.items.iter().any(|i| i.node_id == "order.has_perm_legacy"));
+    drop(db);
+
+    // Critical #1: updating permission_key on order.refund removes MISSING_PERMISSIONS from map_nodes
+    crate::recognition::feature_detail::update_feature_permission_key_core(
+        &dir,
+        "order.refund",
+        "order:refund",
+    )
+    .unwrap();
+
+    let mut db2 = MapDb::open_for_pack(&dir).unwrap();
+    let cfg_after = db2.list_problems_page("config_missing", None, None, None, 20).unwrap();
+    assert_eq!(cfg_after.totals.config_missing_nodes, 0);
+    let rev_after = db2.list_problems_page("unreviewed_only", None, None, None, 20).unwrap();
+    assert_eq!(rev_after.totals.unreviewed_only_nodes, 2);
+
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -137,4 +137,68 @@ describe('Task 11: WorkbenchLayoutStore, Command Palette & IDE Shell (BDD #9, #1
     expect(screen.getByTestId('map-zoom-pct').textContent).toBe(zoomBefore);
     inp.remove();
   });
+
+  it('handles off-viewport problem selection (Imp #4), does not mark Step 4 done on drawer open (Imp #6), and re-clamps on window resize < 1280px (Imp #7)', async () => {
+    localStorage.clear();
+    Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true });
+    const offViewportNode = {
+      nodeId: 'order.far_away',
+      parentId: 'dom.orders',
+      level: 2 as const,
+      domainId: 'dom.orders',
+      title: '远端节点',
+      lightState: 'warm' as const,
+      excluded: false,
+      origin: 'extracted' as const,
+      reviewStatus: 'unreviewed' as const,
+      lockedFields: [],
+      missing: [
+        { code: 'MISSING_PERMISSIONS' as const, passed: false, label: '缺权限标识', detail: '缺权限', jumpSection: 'permissions' as const },
+      ],
+      missingCount: 1,
+      factCount: 1,
+      litChildCount: 0,
+      totalChildCount: 0,
+      x: 40000,
+      y: 40000,
+      w: 264,
+      h: 116,
+      updatedAt: '2026-12-28T00:00:00Z',
+    };
+    const bridge = createInMemoryStudioEngineBridge({
+      projects: [{ summary: DEMO_PROJECT, pack: DEMO_PACK, nodes: [offViewportNode], edges: [] }],
+    });
+
+    render(
+      <FullscreenMapStage
+        project={DEMO_PROJECT}
+        pack={DEMO_PACK}
+        globalDocs={[]}
+        localOverrides={{}}
+        engineBridge={bridge}
+        onPackChange={vi.fn()}
+        onLocalOverridesChange={vi.fn()}
+        onBackToProjects={vi.fn()}
+        onOpenGlobalKb={vi.fn()}
+        onPromoteToGlobalKb={vi.fn()}
+      />,
+    );
+
+    // Off-viewport node appears in ProblemsPanel even though it's outside initial viewport bounds
+    await waitFor(() => expect(screen.getByTestId('problem-row-order.far_away')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('problem-row-order.far_away'));
+    await waitFor(() => expect(screen.getByTestId('node-inspector-drawer')).toBeInTheDocument());
+    expect(screen.getByTestId('inspector-title-input')).toHaveValue('远端节点');
+
+    // Important #6: Opening Step 4 Simulator drawer MUST NOT mark step 4 as done before a passing run
+    fireEvent.click(screen.getByTestId('step-bar-step-4'));
+    expect(screen.getByTestId('step-bar-step-4')).not.toHaveAttribute('data-step-state', 'done');
+    fireEvent.click(screen.getByTestId('close-global-simulator-btn'));
+
+    // Important #7: Dynamic resize below 1280px collapses outline to protect center + inspector
+    expect(screen.getByTestId('outline-tree-panel')).toBeInTheDocument();
+    Object.defineProperty(window, 'innerWidth', { value: 900, configurable: true });
+    fireEvent(window, new Event('resize'));
+    await waitFor(() => expect(screen.queryByTestId('outline-tree-panel')).toBeNull());
+  });
 });

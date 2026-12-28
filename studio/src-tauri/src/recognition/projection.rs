@@ -217,27 +217,14 @@ pub fn project_bsg_to_map(
         }
 
         let feat_ops = owned_by_feat.get(n.key.as_str()).map(|v| v.as_slice()).unwrap_or(&[]);
-        let light_state = if level == 2 {
+        let raw_light_state = if level == 2 {
             summarize_feature_light_state(feat_ops)
         } else {
             "warm".to_string()
         };
-        let subtitle = if level == 2 {
-            n.evidence_json
-                .get("routePath")
-                .and_then(|v| v.as_str())
-                .map(String::from)
-        } else if level == 0 {
-            Some("业务能力域".to_string())
-        } else {
-            None
-        };
-
-        let missing = if level == 2 {
-            let has_perm = n
-                .evidence_json
-                .get("permissionKey")
-                .and_then(|v| v.as_str())
+        let missing = if level == 2 && raw_light_state != "dark" {
+            let has_perm = eff_perm
+                .as_deref()
                 .map(|s| !s.trim().is_empty())
                 .unwrap_or(false);
             let mut items = Vec::new();
@@ -256,6 +243,21 @@ pub fn project_bsg_to_map(
             items
         } else {
             vec![]
+        };
+        let light_state = if level == 2 && !missing.is_empty() {
+            "warm".to_string()
+        } else {
+            raw_light_state
+        };
+        let subtitle = if level == 2 {
+            n.evidence_json
+                .get("routePath")
+                .and_then(|v| v.as_str())
+                .map(String::from)
+        } else if level == 0 {
+            Some("业务能力域".to_string())
+        } else {
+            None
         };
 
         db.upsert_node(&UpsertMapNode {

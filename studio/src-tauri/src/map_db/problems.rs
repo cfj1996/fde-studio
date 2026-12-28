@@ -28,6 +28,7 @@ pub struct ProblemsTotals {
     pub unreviewed_only_nodes: usize,
     pub pending_proposals: usize,
     pub unmapped_facts: usize,
+    pub unreleased_lit_count: usize,
     pub by_code: HashMap<String, usize>,
 }
 
@@ -81,6 +82,13 @@ impl MapDb {
             return Ok(0);
         }
 
+        let with_perm_missing = serde_json::to_string(&vec![MissingCheckItem {
+            code: CODE_UNREVIEWED_CHANGES.to_string(),
+            message: "Node requires manual review confirmation".to_string(),
+            field_path: Some("review_status".to_string()),
+        }])
+        .unwrap_or_else(|_| "[]".to_string());
+
         let default_missing = serde_json::to_string(&vec![
             MissingCheckItem {
                 code: CODE_MISSING_PERMISSIONS.to_string(),
@@ -95,21 +103,39 @@ impl MapDb {
         ])
         .unwrap_or_else(|_| "[]".to_string());
 
-        let updated = self
+        let u1 = self
+            .conn
+            .execute(
+                r#"
+                UPDATE map_nodes
+                SET missing_json = ?1, missing_count = 1
+                WHERE level = 2 AND excluded = 0 AND review_status = 'unreviewed'
+                  AND light_state = 'warm' AND missing_count = 0
+                  AND EXISTS (
+                    SELECT 1 FROM bsg_nodes b
+                    WHERE b.permission_key IS NOT NULL AND TRIM(b.permission_key) != ''
+                      AND json_extract(b.evidence_json, '$.mapNodeId') = map_nodes.node_id
+                  )
+                "#,
+                params![with_perm_missing],
+            )
+            .unwrap_or(0);
+
+        let u2 = self
             .conn
             .execute(
                 "UPDATE map_nodes SET missing_json = ?1, missing_count = 2 WHERE level = 2 AND excluded = 0 AND review_status = 'unreviewed' AND light_state = 'warm' AND missing_count = 0",
                 params![default_missing],
             )
             .map_err(|e| format!("backfill legacy unreviewed nodes: {e}"))?;
-        Ok(updated)
+        Ok(u1 + u2)
     }
 
     fn compute_problem_totals(&self) -> Result<ProblemsTotals, String> {
         let cfg: i64 = self
             .conn
             .query_row(
-                "SELECT COUNT(*) FROM map_nodes INDEXED BY idx_nodes_problems_cfg WHERE level = 2 AND excluded = 0 AND missing_count > 0 AND (missing_count > 1 OR review_status != 'unreviewed')",
+                "SELECT COUNT(*) FROM map_nodes INDEXED BY idx_nodes_problems_cfg WHERE level = 2 AND excluded = 0 AND missing_count > 0 AND NOT (missing_count = 1 AND instr(missing_json, '\"UNREVIEWED_CHANGES\"') > 0)",
                 [],
                 |r| r.get(0),
             )
@@ -117,11 +143,19 @@ impl MapDb {
         let rev: i64 = self
             .conn
             .query_row(
-                "SELECT COUNT(*) FROM map_nodes INDEXED BY idx_nodes_problems_rev WHERE level = 2 AND excluded = 0 AND missing_count = 1 AND review_status = 'unreviewed'",
+                "SELECT COUNT(*) FROM map_nodes INDEXED BY idx_nodes_problems_rev WHERE level = 2 AND excluded = 0 AND missing_count = 1 AND instr(missing_json, '\"UNREVIEWED_CHANGES\"') > 0",
                 [],
                 |r| r.get(0),
             )
             .map_err(|e| format!("count unreviewed_only: {e}"))?;
+        let unreleased_lit: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM map_nodes INDEXED BY idx_nodes_unreleased_lit WHERE level = 2 AND excluded = 0 AND light_state = 'lit' AND last_released_version IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
 
         let mut by_code = HashMap::new();
         if rev > 0 {
@@ -141,7 +175,7 @@ impl MapDb {
                       COALESCE(SUM(CASE WHEN instr(missing_json, '"UNREVIEWED_CHANGES"') > 0 THEN 1 ELSE 0 END), 0)
                     FROM map_nodes
                     WHERE level = 2 AND excluded = 0 AND missing_count > 0
-                      AND (missing_count > 1 OR review_status != 'unreviewed')
+                      AND NOT (missing_count = 1 AND instr(missing_json, '"UNREVIEWED_CHANGES"') > 0)
                     "#,
                     [],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
@@ -177,6 +211,7 @@ impl MapDb {
             unreviewed_only_nodes: rev as usize,
             pending_proposals: pending_proposals as usize,
             unmapped_facts: unmapped_facts as usize,
+            unreleased_lit_count: unreleased_lit as usize,
             by_code,
         })
     }
@@ -212,9 +247,9 @@ impl MapDb {
         let fetch_limit = eff_limit + 1;
 
         let tab_cond = if tab == "unreviewed_only" {
-            "missing_count = 1 AND review_status = 'unreviewed'"
+            "missing_count = 1 AND instr(missing_json, '\"UNREVIEWED_CHANGES\"') > 0"
         } else {
-            "(missing_count > 1 OR review_status != 'unreviewed')"
+            "NOT (missing_count = 1 AND instr(missing_json, '\"UNREVIEWED_CHANGES\"') > 0)"
         };
         let code_needle = code.map(|c| format!("\"{c}\""));
         let (cur_dom, cur_nid) = cursor
@@ -328,7 +363,7 @@ impl MapDb {
             for nid in node_ids {
                 let row: Option<(String, String)> = tx
                     .query_row(
-                        "SELECT light_state, missing_json FROM map_nodes WHERE node_id = ?1 AND level = 2 AND excluded = 0",
+                        "SELECT light_state, missing_json FROM map_nodes WHERE node_id = ?1 AND level = 2 AND excluded = 0 AND light_state != 'dark'",
                         params![nid],
                         |r| Ok((r.get(0)?, r.get(1)?)),
                     )

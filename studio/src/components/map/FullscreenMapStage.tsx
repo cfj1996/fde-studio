@@ -135,32 +135,38 @@ export const FullscreenMapStage: React.FC<FullscreenMapStageProps> = ({
   }, [ctrl.selectedNode]);
 
   const domains = useMemo(
-    () => ctrl.nodes.filter((n) => n.level === 0).map((n) => ({ id: n.domainId, title: n.title })),
-    [ctrl.nodes],
-  );
-
-  const unreleasedLitCount = useMemo(
-    () => ctrl.nodes.filter((n) => n.level === 2 && n.lightState === 'lit' && !n.lastReleasedVersion).length,
-    [ctrl.nodes],
+    () =>
+      wb.rootDomains.length > 0
+        ? wb.rootDomains
+        : ctrl.nodes.filter((n) => n.level === 0).map((n) => ({ id: n.domainId, title: n.title })),
+    [wb.rootDomains, ctrl.nodes],
   );
 
   const focusNodeOnCanvas = useCallback(
-    (nodeId: string) => {
+    async (nodeId: string) => {
       ctrl.setSelectedNodeId(nodeId);
       ctrl.setInlineSimResult(null);
-      const existing = ctrl.nodes.find((n) => n.nodeId === nodeId);
-      if (existing) {
+      let target = ctrl.nodes.find((n) => n.nodeId === nodeId) ?? null;
+      if (!target) {
+        try {
+          target = await engineBridge.mapGetNode(project.packDir, nodeId);
+          if (target) ctrl.setSelectedNodeFallback(target);
+        } catch {
+          target = null;
+        }
+      }
+      if (target) {
         const w = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1440;
         const h = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 900;
-        ctrl.setViewport(focusNodeInViewport(existing, w, h, existing.level === 0 ? 0.35 : 0.9));
+        ctrl.setViewport(focusNodeInViewport(target, w, h, target.level === 0 ? 0.35 : 0.9));
       }
     },
-    [ctrl],
+    [ctrl, engineBridge, project.packDir],
   );
 
   const handleJumpToSection = useCallback(
     (nodeId: string, section: JumpSection) => {
-      focusNodeOnCanvas(nodeId);
+      void focusNodeOnCanvas(nodeId);
       if (section === 'pipeline' || section === 'surface_guardrails') {
         ctrl.enterL3Editor(nodeId, section === 'pipeline' ? 2 : 3);
       } else {
@@ -203,9 +209,8 @@ export const FullscreenMapStage: React.FC<FullscreenMapStageProps> = ({
       ctrl.setHighlightedNodeIds([activeCapId, ...outgoing.map((e) => e.targetNodeId)]);
       ctrl.setHighlightedEdgeIds(outgoing.map((e) => e.edgeId));
     }
-    wb.setSimulatedPassedInSession(true);
     ctrl.setSimulatorOpen(true);
-  }, [ctrl, pack.capabilities, wb]);
+  }, [ctrl, pack.capabilities]);
 
   const totals = wb.problemPage?.totals;
 
@@ -230,7 +235,7 @@ export const FullscreenMapStage: React.FC<FullscreenMapStageProps> = ({
             totalNodes={ctrl.stats.totalCount}
             litCount={ctrl.stats.litCount}
             releasedCount={ctrl.stats.releasedCount}
-            unreleasedLitCount={unreleasedLitCount}
+            unreleasedLitCount={totals?.unreleasedLitCount ?? 0}
             configMissingNodes={totals?.configMissingNodes ?? 0}
             unreviewedOnlyNodes={totals?.unreviewedOnlyNodes ?? 0}
             pendingProposals={ctrl.stats.pendingProposals}

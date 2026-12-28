@@ -88,6 +88,9 @@ export function createWorkbenchFallback(ctx: InMemoryStoreContext) {
       const unmappedFacts = Array.from(ws.facts.values()).filter(
         (f) => f.mappedCount === 0 && !f.ignored,
       ).length;
+      const unreleasedLitCount = allNodes.filter(
+        (n) => n.level === 2 && !n.excluded && n.lightState === 'lit' && !n.lastReleasedVersion,
+      ).length;
 
       return {
         items,
@@ -97,9 +100,15 @@ export function createWorkbenchFallback(ctx: InMemoryStoreContext) {
           unreviewedOnlyNodes,
           pendingProposals,
           unmappedFacts,
+          unreleasedLitCount,
           byCode,
         },
       };
+    },
+
+    async mapGetNode(packDir: string, nodeId: string): Promise<MapNodeView | null> {
+      const ws = ctx.requireWorkspace(packDir);
+      return ws.nodes.get(nodeId) ?? null;
     },
 
     async mapBatchMarkReviewed(input: {
