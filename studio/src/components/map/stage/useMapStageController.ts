@@ -250,15 +250,10 @@ export function useMapStageController({
     });
   }, [selectedNode, pack, globalDocs]);
 
-  const microOverlayNodes = useMemo(() => {
-    const list: MapNodeView[] = [];
-    if (selectedNode) list.push(selectedNode);
-    if (hoveredNodeId && hoveredNodeId !== selectedNodeId) {
-      const hovered = nodes.find((n) => n.nodeId === hoveredNodeId);
-      if (hovered) list.push(hovered);
-    }
-    return list.slice(0, 3);
-  }, [nodes, selectedNode, hoveredNodeId, selectedNodeId]);
+  const microOverlayNodes = useMemo(
+    () => (selectedNode ? [selectedNode] : []),
+    [selectedNode],
+  );
 
   const releaseGates: ReleaseHardGate[] = useMemo(
     () => evaluateReleaseHardGates(nodes, pack, globalDocs),

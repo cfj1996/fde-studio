@@ -371,4 +371,106 @@ describe('US2: FullscreenMapStage (Empty Guide, Floating Capsules, ☰ Side Menu
     expect(screen.getByTestId('map-node-fresh.node')).toBeInTheDocument();
     expect(screen.queryByTestId('map-node-stale.node')).toBeNull();
   });
+
+  it('scales world layer proportionally at zoom 0.40 (BDD #13), keeps hover button-free (BDD #14), and keeps L0/L1 clickable at zoom 1.0', async () => {
+    const seededNodes: MapNodeView[] = [
+      {
+        nodeId: 'dom.orders',
+        parentId: null,
+        level: 0,
+        domainId: 'dom.orders',
+        title: '订单域',
+        lightState: 'warm',
+        excluded: false,
+        origin: 'extracted',
+        reviewStatus: 'reviewed',
+        lockedFields: [],
+        missing: [],
+        missingCount: 0,
+        factCount: 1,
+        litChildCount: 0,
+        totalChildCount: 1,
+        x: 0,
+        y: 0,
+        w: 900,
+        h: 460,
+        updatedAt: '2026-12-28T10:00:00Z',
+      },
+      {
+        nodeId: 'order.refund',
+        parentId: 'dom.orders',
+        level: 2,
+        domainId: 'dom.orders',
+        title: '订单退款',
+        subtitle: 'POST /api/orders/refund',
+        lightState: 'warm',
+        excluded: false,
+        origin: 'extracted',
+        reviewStatus: 'unreviewed',
+        lockedFields: [],
+        missing: [],
+        missingCount: 1,
+        factCount: 1,
+        litChildCount: 0,
+        totalChildCount: 0,
+        x: 120,
+        y: 120,
+        w: 264,
+        h: 116,
+        updatedAt: '2026-12-28T10:00:00Z',
+      },
+    ];
+    const bridge = createInMemoryStudioEngineBridge({
+      projects: [{ summary: EMPTY_PROJECT, pack: EMPTY_PACK, nodes: seededNodes, edges: [] }],
+    });
+
+    const { rerender } = render(
+      <FullscreenMapStage
+        project={EMPTY_PROJECT}
+        pack={EMPTY_PACK}
+        globalDocs={[]}
+        localOverrides={{}}
+        initialViewport={{ x: 20, y: 20, zoom: 0.4 }}
+        engineBridge={bridge}
+        onPackChange={vi.fn()}
+        onLocalOverridesChange={vi.fn()}
+        onBackToProjects={vi.fn()}
+        onOpenGlobalKb={vi.fn()}
+        onPromoteToGlobalKb={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('map-node-order.refund')).toBeInTheDocument());
+    const worldLayer = screen.getByTestId('map-world-layer');
+    expect(worldLayer.style.transform).toContain('scale(0.4)');
+    const card = screen.getByTestId('map-node-order.refund');
+    expect(card.getAttribute('data-display-mode')).toBe('compact');
+    expect(card.style.width).toBe('264px');
+
+    // Hovering MUST NOT spawn button overlay (BDD #14)
+    fireEvent.mouseEnter(card);
+    expect(screen.queryByTestId('map-node-micro-overlay')).toBeNull();
+
+    // Clicking selects the node and spawns the light selection toolbar
+    fireEvent.click(card);
+    expect(screen.getByTestId('map-node-micro-overlay')).toBeInTheDocument();
+
+    // L0 domain remains clickable at zoom >= 0.30
+    rerender(
+      <FullscreenMapStage
+        project={EMPTY_PROJECT}
+        pack={EMPTY_PACK}
+        globalDocs={[]}
+        localOverrides={{}}
+        initialViewport={{ x: 20, y: 20, zoom: 1.0 }}
+        engineBridge={bridge}
+        onPackChange={vi.fn()}
+        onLocalOverridesChange={vi.fn()}
+        onBackToProjects={vi.fn()}
+        onOpenGlobalKb={vi.fn()}
+        onPromoteToGlobalKb={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('map-node-dom.orders').style.pointerEvents).toBe('auto');
+  });
 });

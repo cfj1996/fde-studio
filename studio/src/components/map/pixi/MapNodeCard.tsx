@@ -1,6 +1,5 @@
 import React from 'react';
-import type { LodLevel, MapNodeView, ViewportState } from '../../../types/workbench';
-import { worldToScreen } from '../../../state/mapViewportEngine';
+import type { CardDisplayMode, MapNodeView } from '../../../types/workbench';
 import { STATE_COLORS } from './pixiDrawHelpers';
 
 const DOMAIN_TINTS = [
@@ -31,8 +30,7 @@ function inferRoleBadge(node: MapNodeView) {
 
 export interface MapNodeCardProps {
   node: MapNodeView;
-  viewport: ViewportState;
-  lodLevel: LodLevel;
+  displayMode: CardDisplayMode;
   isSelected: boolean;
   isHovered: boolean;
   isHighlighted: boolean;
@@ -43,8 +41,7 @@ export interface MapNodeCardProps {
 
 export const MapNodeCard: React.FC<MapNodeCardProps> = ({
   node,
-  viewport,
-  lodLevel,
+  displayMode,
   isSelected,
   isHovered,
   isHighlighted,
@@ -52,9 +49,6 @@ export const MapNodeCard: React.FC<MapNodeCardProps> = ({
   onDoubleClick,
   onHover,
 }) => {
-  const screenPos = worldToScreen({ x: node.x, y: node.y }, viewport);
-  const w = Math.max(node.level === 2 ? 140 : 180, node.w * viewport.zoom);
-  const h = Math.max(node.level === 2 ? 68 : 80, node.h * viewport.zoom);
   const palette = STATE_COLORS[node.lightState] ?? STATE_COLORS.warm;
 
   if (node.level === 0) {
@@ -67,6 +61,7 @@ export const MapNodeCard: React.FC<MapNodeCardProps> = ({
         data-testid={`map-node-${node.nodeId}`}
         data-light-state={node.lightState}
         data-highlighted={isHighlighted ? 'true' : 'false'}
+        data-hovered={isHovered ? 'true' : 'false'}
         onClick={(e) => {
           e.stopPropagation();
           onSelect(node);
@@ -77,17 +72,17 @@ export const MapNodeCard: React.FC<MapNodeCardProps> = ({
         }}
         style={{
           position: 'absolute',
-          left: screenPos.x,
-          top: screenPos.y,
-          width: w,
-          height: h,
+          left: node.x,
+          top: node.y,
+          width: node.w,
+          height: node.h,
           borderRadius: 18,
           background: tint.bg,
           border: `${isSelected ? 2 : 1.5}px solid ${isSelected ? '#2563eb' : tint.border}`,
           boxShadow: '0 4px 16px rgba(15, 23, 42, 0.04)',
           zIndex: 1,
           overflow: 'hidden',
-          pointerEvents: lodLevel === 0 ? 'auto' : 'none',
+          pointerEvents: 'auto',
         }}
       >
         <div
@@ -98,7 +93,6 @@ export const MapNodeCard: React.FC<MapNodeCardProps> = ({
             padding: '10px 14px',
             background: tint.headerBg,
             borderBottom: `1px solid ${tint.border}`,
-            pointerEvents: 'auto',
             cursor: 'pointer',
           }}
         >
@@ -127,7 +121,7 @@ export const MapNodeCard: React.FC<MapNodeCardProps> = ({
               whiteSpace: 'nowrap',
             }}
           >
-            已点亮 {node.litChildCount} / {node.totalChildCount}
+            {node.litChildCount} / {node.totalChildCount}
           </span>
         </div>
       </div>
@@ -143,6 +137,7 @@ export const MapNodeCard: React.FC<MapNodeCardProps> = ({
         data-testid={`map-node-${node.nodeId}`}
         data-light-state={node.lightState}
         data-highlighted={isHighlighted ? 'true' : 'false'}
+        data-hovered={isHovered ? 'true' : 'false'}
         onClick={(e) => {
           e.stopPropagation();
           onSelect(node);
@@ -153,16 +148,16 @@ export const MapNodeCard: React.FC<MapNodeCardProps> = ({
         }}
         style={{
           position: 'absolute',
-          left: screenPos.x,
-          top: screenPos.y,
-          width: w,
-          height: h,
+          left: node.x,
+          top: node.y,
+          width: node.w,
+          height: node.h,
           borderRadius: 14,
           background: 'rgba(255, 255, 255, 0.72)',
           border: `${isSelected ? 2 : 1}px dashed ${isSelected ? '#2563eb' : '#94a3b8'}`,
           zIndex: 2,
           overflow: 'hidden',
-          pointerEvents: lodLevel === 1 ? 'auto' : 'none',
+          pointerEvents: 'auto',
         }}
       >
         <div
@@ -171,7 +166,6 @@ export const MapNodeCard: React.FC<MapNodeCardProps> = ({
             alignItems: 'center',
             justifyContent: 'space-between',
             padding: '8px 12px',
-            pointerEvents: 'auto',
             cursor: 'pointer',
           }}
         >
@@ -193,6 +187,66 @@ export const MapNodeCard: React.FC<MapNodeCardProps> = ({
     );
   }
 
+  if (displayMode === 'hidden_in_parent') return null;
+
+  const baseCardStyle: React.CSSProperties = {
+    position: 'absolute',
+    left: node.x,
+    top: node.y,
+    width: node.w,
+    height: node.h,
+    borderRadius: 12,
+    background: displayMode === 'chip' ? palette.accent : palette.cssBg,
+    borderTop: `1px solid ${
+      isHighlighted ? '#2563eb' : isSelected || isHovered ? '#3b82f6' : palette.cssBorder
+    }`,
+    borderRight: `1px solid ${
+      isHighlighted ? '#2563eb' : isSelected || isHovered ? '#3b82f6' : palette.cssBorder
+    }`,
+    borderBottom: `1px solid ${
+      isHighlighted ? '#2563eb' : isSelected || isHovered ? '#3b82f6' : palette.cssBorder
+    }`,
+    borderLeft: `4px solid ${palette.accent}`,
+    boxShadow: isHighlighted
+      ? '0 0 0 3px rgba(37, 99, 235, 0.22), 0 8px 20px rgba(37, 99, 235, 0.16)'
+      : isSelected
+        ? '0 0 0 2px rgba(59, 130, 246, 0.25), 0 6px 16px rgba(15, 23, 42, 0.1)'
+        : isHovered
+          ? '0 6px 16px rgba(15, 23, 42, 0.09)'
+          : '0 2px 8px rgba(15, 23, 42, 0.05)',
+    cursor: 'pointer',
+    overflow: 'hidden',
+    zIndex: isSelected || isHovered ? 8 : 5,
+    pointerEvents: 'auto',
+    opacity: node.lightState === 'dark' ? 0.72 : 1,
+  };
+
+  if (displayMode === 'chip') {
+    return (
+      <div
+        role="button"
+        tabIndex={0}
+        title={node.title}
+        data-map-node-id={node.nodeId}
+        data-testid={`map-node-${node.nodeId}`}
+        data-light-state={node.lightState}
+        data-display-mode="chip"
+        data-hovered={isHovered ? 'true' : 'false'}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect(node);
+        }}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          onDoubleClick(node);
+        }}
+        onMouseEnter={() => onHover(node)}
+        onMouseLeave={() => onHover(null)}
+        style={baseCardStyle}
+      />
+    );
+  }
+
   const roleBadge = inferRoleBadge(node);
   return (
     <div
@@ -201,7 +255,9 @@ export const MapNodeCard: React.FC<MapNodeCardProps> = ({
       data-map-node-id={node.nodeId}
       data-testid={`map-node-${node.nodeId}`}
       data-light-state={node.lightState}
+      data-display-mode={displayMode}
       data-highlighted={isHighlighted ? 'true' : 'false'}
+      data-hovered={isHovered ? 'true' : 'false'}
       onClick={(e) => {
         e.stopPropagation();
         onSelect(node);
@@ -216,40 +272,12 @@ export const MapNodeCard: React.FC<MapNodeCardProps> = ({
         if (e.key === 'Enter') onSelect(node);
       }}
       style={{
-        position: 'absolute',
-        left: screenPos.x,
-        top: screenPos.y,
-        width: w,
-        height: h,
-        borderRadius: 12,
-        background: palette.cssBg,
-        borderTop: `1px solid ${
-          isHighlighted ? '#2563eb' : isSelected || isHovered ? '#3b82f6' : palette.cssBorder
-        }`,
-        borderRight: `1px solid ${
-          isHighlighted ? '#2563eb' : isSelected || isHovered ? '#3b82f6' : palette.cssBorder
-        }`,
-        borderBottom: `1px solid ${
-          isHighlighted ? '#2563eb' : isSelected || isHovered ? '#3b82f6' : palette.cssBorder
-        }`,
-        borderLeft: `4px solid ${palette.accent}`,
-        boxShadow: isHighlighted
-          ? '0 0 0 3px rgba(37, 99, 235, 0.22), 0 8px 20px rgba(37, 99, 235, 0.16)'
-          : isSelected
-            ? '0 0 0 2px rgba(59, 130, 246, 0.25), 0 6px 16px rgba(15, 23, 42, 0.1)'
-            : isHovered
-              ? '0 6px 16px rgba(15, 23, 42, 0.09)'
-              : '0 2px 8px rgba(15, 23, 42, 0.05)',
-        padding: '10px 12px',
+        ...baseCardStyle,
+        padding: displayMode === 'compact' ? '8px 10px' : '10px 12px',
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'space-between',
         gap: 4,
-        cursor: 'pointer',
-        overflow: 'hidden',
-        zIndex: isSelected || isHovered ? 8 : 5,
-        pointerEvents: 'auto',
-        opacity: node.lightState === 'dark' ? 0.72 : 1,
       }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
@@ -284,49 +312,58 @@ export const MapNodeCard: React.FC<MapNodeCardProps> = ({
         </span>
       </div>
 
-      <div
-        style={{
-          fontSize: 11.5,
-          color: '#475569',
-          lineHeight: 1.35,
-          overflow: 'hidden',
-          display: '-webkit-box',
-          WebkitLineClamp: 2,
-          WebkitBoxOrient: 'vertical',
-        }}
-      >
-        {node.subtitle || '点击查看底层接口与源码调用链'}
-      </div>
-
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-        <span
-          style={{
-            fontSize: 10.5,
-            fontWeight: 600,
-            padding: '1px 6px',
-            borderRadius: 6,
-            background: roleBadge.bg,
-            color: roleBadge.color,
-          }}
-        >
-          {node.operationCount !== undefined
-            ? `⚡ ${node.litOperationCount ?? 0}/${node.operationCount} 接口${node.confirmedContractCount ? ` · ✓${node.confirmedContractCount}` : ''}${node.knowledgeCount ? ` · 📄${node.knowledgeCount}` : ''}`
-            : `${roleBadge.label} · ${node.factCount || 0} 资料`}
-        </span>
-        {node.permissionKey ? (
-          <span className="mono" style={{ fontSize: 10, color: '#475569' }} title={node.permissionKey}>
-            🔑 {node.permissionKey.slice(0, 16)}
+      {displayMode === 'compact' ? (
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span style={{ fontSize: 11, color: '#64748b' }}>
+            {node.missingCount > 0 ? `⚠ ${node.missingCount} 项待处理` : palette.label}
           </span>
-        ) : node.sourceRemovedWarning ? (
-          <span style={{ fontSize: 10, fontWeight: 600, color: '#dc2626' }}>⚠ 源资料消失</span>
-        ) : node.missingCount > 0 && node.lightState === 'warm' ? (
-          <span style={{ fontSize: 10.5, fontWeight: 600, color: '#b45309' }}>
-            待补 {node.missingCount} 项
-          </span>
-        ) : (
-          <span style={{ fontSize: 10.5, color: '#64748b' }}>双击精编</span>
-        )}
-      </div>
+        </div>
+      ) : (
+        <>
+          <div
+            style={{
+              fontSize: 11.5,
+              color: '#475569',
+              lineHeight: 1.35,
+              overflow: 'hidden',
+              display: '-webkit-box',
+              WebkitLineClamp: 2,
+              WebkitBoxOrient: 'vertical',
+            }}
+          >
+            {node.subtitle || '点击查看底层接口与源码调用链'}
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+            <span
+              style={{
+                fontSize: 10.5,
+                fontWeight: 600,
+                padding: '1px 6px',
+                borderRadius: 6,
+                background: roleBadge.bg,
+                color: roleBadge.color,
+              }}
+            >
+              {node.operationCount !== undefined
+                ? `⚡ ${node.litOperationCount ?? 0}/${node.operationCount} 接口${node.confirmedContractCount ? ` · ✓${node.confirmedContractCount}` : ''}${node.knowledgeCount ? ` · 📄${node.knowledgeCount}` : ''}`
+                : `${roleBadge.label} · ${node.factCount || 0} 资料`}
+            </span>
+            {node.permissionKey ? (
+              <span className="mono" style={{ fontSize: 10, color: '#475569' }} title={node.permissionKey}>
+                🔑 {node.permissionKey.slice(0, 16)}
+              </span>
+            ) : node.sourceRemovedWarning ? (
+              <span style={{ fontSize: 10, fontWeight: 600, color: '#dc2626' }}>⚠ 源资料消失</span>
+            ) : node.missingCount > 0 && node.lightState === 'warm' ? (
+              <span style={{ fontSize: 10.5, fontWeight: 600, color: '#b45309' }}>
+                待补 {node.missingCount} 项
+              </span>
+            ) : (
+              <span style={{ fontSize: 10.5, color: '#64748b' }}>双击详细配置</span>
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 };

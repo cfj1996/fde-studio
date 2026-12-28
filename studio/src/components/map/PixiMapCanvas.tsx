@@ -7,6 +7,7 @@ import type {
 } from '../../types/workbench';
 import {
   hitTestNode,
+  resolveCardDisplayMode,
   resolveLodLevel,
   screenToWorld,
   zoomAtScreenPoint,
@@ -51,9 +52,31 @@ export const PixiMapCanvas: React.FC<PixiMapCanvasProps> = ({
   const pixiAppRef = useRef<{ destroy: () => void; stage: unknown } | null>(null);
   const textCacheRef = useRef(createViewportTextCache());
   const [rendererMode, setRendererMode] = useState<'pixi_webgl2' | 'headless_svg'>('headless_svg');
-  const dragRef = useRef({ dragging: false, startX: 0, startY: 0, origX: 0, origY: 0 });
+  const dragRef = useRef({ dragging: false, pointerId: -1, startX: 0, startY: 0, origX: 0, origY: 0 });
+  const spacePanRef = useRef(false);
+  const [draggingUi, setDraggingUi] = useState(false);
   const lodLevel: LodLevel = resolveLodLevel(viewport.zoom);
   const useDomCards = nodes.length <= 320;
+
+  useEffect(() => {
+    const isEditable = (el: EventTarget | null) =>
+      el instanceof HTMLElement &&
+      (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && !e.isComposing && !isEditable(e.target)) {
+        spacePanRef.current = true;
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') spacePanRef.current = false;
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, []);
 
   useEffect(() => {
     if (!canUseWebGL() || !hostRef.current) {
@@ -147,6 +170,14 @@ export const PixiMapCanvas: React.FC<PixiMapCanvasProps> = ({
 
   const handleWheel: React.WheelEventHandler<HTMLDivElement> = (e) => {
     e.preventDefault();
+    if (!e.ctrlKey && !e.metaKey && Math.abs(e.deltaX) > 0) {
+      onViewportChange({
+        ...viewport,
+        x: viewport.x - e.deltaX,
+        y: viewport.y - e.deltaY,
+      });
+      return;
+    }
     const rect = hostRef.current?.getBoundingClientRect();
     const screenPt = { x: e.clientX - (rect?.left ?? 0), y: e.clientY - (rect?.top ?? 0) };
     const factor = e.deltaY < 0 ? 1.12 : 0.89;
@@ -154,14 +185,32 @@ export const PixiMapCanvas: React.FC<PixiMapCanvasProps> = ({
   };
 
   const handlePointerDown: React.PointerEventHandler<HTMLDivElement> = (e) => {
-    if ((e.target as HTMLElement).closest('[data-map-node-id]')) return;
+    if (!spacePanRef.current && (e.target as HTMLElement).closest('[data-map-node-id]')) return;
     dragRef.current = {
       dragging: true,
+      pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
       origX: viewport.x,
       origY: viewport.y,
     };
+    setDraggingUi(true);
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+
+  const stopDragging = (el: HTMLDivElement) => {
+    if (!dragRef.current.dragging) return;
+    const pid = dragRef.current.pointerId;
+    dragRef.current.dragging = false;
+    dragRef.current.pointerId = -1;
+    setDraggingUi(false);
+    if (pid >= 0) {
+      try {
+        el.releasePointerCapture?.(pid);
+      } catch {
+        // ignore if already released
+      }
+    }
   };
 
   const handlePointerMove: React.PointerEventHandler<HTMLDivElement> = (e) => {
@@ -205,9 +254,8 @@ export const PixiMapCanvas: React.FC<PixiMapCanvasProps> = ({
       onWheel={handleWheel}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
-      onPointerUp={() => {
-        dragRef.current.dragging = false;
-      }}
+      onPointerUp={(e) => stopDragging(e.currentTarget)}
+      onPointerCancel={(e) => stopDragging(e.currentTarget)}
       onClick={(e) => {
         if ((e.target as HTMLElement).closest('[data-map-node-id]')) return;
         onSelectNode(null);
@@ -225,23 +273,34 @@ export const PixiMapCanvas: React.FC<PixiMapCanvasProps> = ({
         backgroundSize: '24px 24px',
         overflow: 'hidden',
         userSelect: 'none',
-        cursor: dragRef.current.dragging ? 'grabbing' : 'grab',
+        cursor: draggingUi ? 'grabbing' : 'grab',
       }}
     >
-      {sortedNodes.map((node) => (
-        <MapNodeCard
-          key={node.nodeId}
-          node={node}
-          viewport={viewport}
-          lodLevel={lodLevel}
-          isSelected={selectedSet.has(node.nodeId)}
-          isHovered={hoveredNodeId === node.nodeId}
-          isHighlighted={hlNodeSet.has(node.nodeId)}
-          onSelect={onSelectNode}
-          onDoubleClick={onDoubleClickNode}
-          onHover={onHoverNode}
-        />
-      ))}
+      <div
+        data-testid="map-world-layer"
+        style={{
+          position: 'absolute',
+          left: 0,
+          top: 0,
+          transformOrigin: '0 0',
+          transform: `translate3d(${viewport.x}px, ${viewport.y}px, 0) scale(${viewport.zoom})`,
+          willChange: 'transform',
+        }}
+      >
+        {sortedNodes.map((node) => (
+          <MapNodeCard
+            key={node.nodeId}
+            node={node}
+            displayMode={resolveCardDisplayMode(viewport.zoom, node.w)}
+            isSelected={selectedSet.has(node.nodeId)}
+            isHovered={hoveredNodeId === node.nodeId}
+            isHighlighted={hlNodeSet.has(node.nodeId)}
+            onSelect={onSelectNode}
+            onDoubleClick={onDoubleClickNode}
+            onHover={onHoverNode}
+          />
+        ))}
+      </div>
 
       <svg
         width="100%"
@@ -263,7 +322,9 @@ export const PixiMapCanvas: React.FC<PixiMapCanvasProps> = ({
           if (!src || !dst) return null;
           const geom = computeBezierEdgeGeometry(src, dst, viewport);
           const isHl =
-            hlEdgeSet.has(edge.edgeId) || (hlNodeSet.has(src.nodeId) && hlNodeSet.has(dst.nodeId));
+            hlEdgeSet.has(edge.edgeId) ||
+            (hlNodeSet.has(src.nodeId) && hlNodeSet.has(dst.nodeId)) ||
+            (hoveredNodeId !== null && (src.nodeId === hoveredNodeId || dst.nodeId === hoveredNodeId));
           const edgeTitle = edge.label || (typeof edge.meta?.title === 'string' ? edge.meta.title : '');
           return (
             <g key={edge.edgeId}>
