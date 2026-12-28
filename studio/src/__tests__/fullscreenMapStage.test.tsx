@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createInMemoryStudioEngineBridge } from '../ipc/studioEngineBridge';
 import { FullscreenMapStage } from '../components/map/FullscreenMapStage';
@@ -256,5 +256,119 @@ describe('US2: FullscreenMapStage (Empty Guide, Floating Capsules, ☰ Side Menu
     render(<Wrapper />);
     await new Promise((r) => setTimeout(r, 80));
     expect(mapQuerySpy.mock.calls.length).toBeLessThanOrEqual(2);
+  });
+
+  it('debounces viewport queries during rapid drag (BDD #12) and drops stale async responses (Review Focus #1)', async () => {
+    const baseBridge = createInMemoryStudioEngineBridge({
+      projects: [{ summary: EMPTY_PROJECT, pack: EMPTY_PACK, nodes: [], edges: [] }],
+    });
+    const mapQuerySpy = vi.spyOn(baseBridge, 'mapQueryViewport');
+
+    render(
+      <FullscreenMapStage
+        project={EMPTY_PROJECT}
+        pack={EMPTY_PACK}
+        globalDocs={[]}
+        localOverrides={{}}
+        engineBridge={baseBridge}
+        onPackChange={vi.fn()}
+        onLocalOverridesChange={vi.fn()}
+        onBackToProjects={vi.fn()}
+        onOpenGlobalKb={vi.fn()}
+        onPromoteToGlobalKb={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(mapQuerySpy).toHaveBeenCalledTimes(1));
+    mapQuerySpy.mockClear();
+
+    const canvas = screen.getByTestId('pixi-map-canvas');
+    fireEvent.pointerDown(canvas, { clientX: 100, clientY: 100, pointerId: 1 });
+    for (let i = 1; i <= 60; i += 1) {
+      fireEvent.pointerMove(canvas, { clientX: 100 + i * 2, clientY: 100 + i, pointerId: 1 });
+    }
+    fireEvent.pointerUp(canvas, { clientX: 220, clientY: 160, pointerId: 1 });
+
+    // During drag & immediately after pointerUp, no viewport query should have fired yet
+    expect(mapQuerySpy.mock.calls.length).toBe(0);
+    // After 150ms debounce settles, at most 1 query runs
+    await new Promise((r) => setTimeout(r, 220));
+    expect(mapQuerySpy.mock.calls.length).toBe(1);
+  });
+
+  it('discards out-of-order stale mapQueryViewport responses (Review Focus #1)', async () => {
+    const baseBridge = createInMemoryStudioEngineBridge({
+      projects: [{ summary: EMPTY_PROJECT, pack: EMPTY_PACK, nodes: [], edges: [] }],
+    });
+    let resolveFirst!: (v: Awaited<ReturnType<typeof baseBridge.mapQueryViewport>>) => void;
+    let callIdx = 0;
+    const staleNode: MapNodeView = {
+      nodeId: 'stale.node',
+      parentId: null,
+      level: 2,
+      domainId: 'dom.stale',
+      title: '过期节点',
+      lightState: 'warm',
+      excluded: false,
+      origin: 'manual',
+      reviewStatus: 'unreviewed',
+      lockedFields: [],
+      missing: [],
+      missingCount: 0,
+      factCount: 0,
+      litChildCount: 0,
+      totalChildCount: 0,
+      x: 50,
+      y: 50,
+      w: 264,
+      h: 116,
+      updatedAt: '2026-12-28T00:00:00Z',
+    };
+    const freshNode: MapNodeView = { ...staleNode, nodeId: 'fresh.node', title: '最新节点' };
+
+    vi.spyOn(baseBridge, 'mapQueryViewport').mockImplementation(() => {
+      callIdx += 1;
+      if (callIdx === 1) {
+        return new Promise((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      return Promise.resolve({
+        lodLevel: 2,
+        nodes: [freshNode],
+        edges: [],
+        stats: { totalCount: 1, litCount: 0, releasedCount: 0, pendingProposals: 0 },
+      });
+    });
+
+    render(
+      <FullscreenMapStage
+        project={EMPTY_PROJECT}
+        pack={EMPTY_PACK}
+        globalDocs={[]}
+        localOverrides={{}}
+        engineBridge={baseBridge}
+        onPackChange={vi.fn()}
+        onLocalOverridesChange={vi.fn()}
+        onBackToProjects={vi.fn()}
+        onOpenGlobalKb={vi.fn()}
+        onPromoteToGlobalKb={vi.fn()}
+      />,
+    );
+
+    // Trigger a second immediate query via state filter toggle before the first resolves
+    fireEvent.click(screen.getByTestId('state-filter-dark'));
+    await waitFor(() => expect(screen.getByTestId('map-node-fresh.node')).toBeInTheDocument());
+
+    // Now resolve the older first request — it MUST NOT overwrite fresh.node
+    resolveFirst({
+      lodLevel: 2,
+      nodes: [staleNode],
+      edges: [],
+      stats: { totalCount: 1, litCount: 0, releasedCount: 0, pendingProposals: 0 },
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.getByTestId('map-node-fresh.node')).toBeInTheDocument();
+    expect(screen.queryByTestId('map-node-stale.node')).toBeNull();
   });
 });

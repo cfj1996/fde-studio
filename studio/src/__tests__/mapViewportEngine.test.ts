@@ -9,6 +9,7 @@ import {
   cullNodesToViewport,
   focusNodeInViewport,
   hitTestNode,
+  resolveCardDisplayMode,
   resolveLodLevel,
   screenToWorld,
   tileKeyForViewport,
@@ -66,13 +67,19 @@ describe('mapViewportEngine (LOD, coordinate transforms, LRU caches, hit/box sel
     expect(anchoredAfter.y).toBeCloseTo(worldPt.y, 6);
   });
 
-  it('routes semantic LOD thresholds accurately for L0 (<0.25), L1 (0.25..0.55), and L2 (>=0.55)', () => {
-    expect(resolveLodLevel(0.1)).toBe(0);
-    expect(resolveLodLevel(0.24)).toBe(0);
-    expect(resolveLodLevel(0.25)).toBe(1);
-    expect(resolveLodLevel(0.54)).toBe(1);
-    expect(resolveLodLevel(0.55)).toBe(2);
+  it('routes semantic LOD thresholds accurately for L0 (<0.09), L1 (0.09..0.30), and L2 (>=0.30)', () => {
+    expect(resolveLodLevel(0.08)).toBe(0);
+    expect(resolveLodLevel(0.09)).toBe(1);
+    expect(resolveLodLevel(0.29)).toBe(1);
+    expect(resolveLodLevel(0.30)).toBe(2);
     expect(resolveLodLevel(1.2)).toBe(2);
+  });
+
+  it('resolves card display mode from screen pixel width (Spec §5.6)', () => {
+    expect(resolveCardDisplayMode(0.08, 264)).toBe('hidden_in_parent');
+    expect(resolveCardDisplayMode(0.20, 264)).toBe('chip');
+    expect(resolveCardDisplayMode(0.40, 264)).toBe('compact');
+    expect(resolveCardDisplayMode(0.85, 264)).toBe('full');
   });
 
   it('evicts oldest viewport tiles and enforces < 15MB VRAM ceiling on Chinese text texture LRU cache', () => {

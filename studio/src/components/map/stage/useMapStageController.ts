@@ -53,6 +53,10 @@ export function useMapStageController({
   onProjectStatsUpdated,
 }: UseMapStageControllerParams) {
   const [viewport, setViewport] = useState<ViewportState>(initialViewport);
+  const viewportRef = useRef<ViewportState>(viewport);
+  viewportRef.current = viewport;
+  const viewportReqSeqRef = useRef(0);
+  const didMountViewportRef = useRef(false);
   const savedViewportBeforeL3 = useRef<ViewportState | null>(null);
   const onProjectStatsUpdatedRef = useRef(onProjectStatsUpdated);
   onProjectStatsUpdatedRef.current = onProjectStatsUpdated;
@@ -122,23 +126,29 @@ export function useMapStageController({
     fitCameraToNodes(nodes);
   }, [fitCameraToNodes, nodes]);
 
-  const refreshViewport = useCallback(async () => {
-    const screenW = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1440;
-    const screenH = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 900;
-    const bounds = computeVisibleWorldBounds(viewport, screenW, screenH, 240);
-    const res = await engineBridge.mapQueryViewport({
-      packDir: project.packDir,
-      bounds,
-      zoom: viewport.zoom,
-      stateFilter,
-      maxNodes: 1500,
-    });
-    setNodes(res.nodes);
-    setEdges(res.edges);
-    setStats(res.stats);
-    onProjectStatsUpdatedRef.current?.(res.stats);
-    return res;
-  }, [engineBridge, project.packDir, viewport, stateFilter]);
+  const refreshViewport = useCallback(
+    async (explicitViewport?: ViewportState) => {
+      const vp = explicitViewport ?? viewportRef.current;
+      const seq = ++viewportReqSeqRef.current;
+      const screenW = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1440;
+      const screenH = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 900;
+      const bounds = computeVisibleWorldBounds(vp, screenW, screenH, 240);
+      const res = await engineBridge.mapQueryViewport({
+        packDir: project.packDir,
+        bounds,
+        zoom: vp.zoom,
+        stateFilter,
+        maxNodes: 1500,
+      });
+      if (seq !== viewportReqSeqRef.current) return res;
+      setNodes(res.nodes);
+      setEdges(res.edges);
+      setStats(res.stats);
+      onProjectStatsUpdatedRef.current?.(res.stats);
+      return res;
+    },
+    [engineBridge, project.packDir, stateFilter],
+  );
 
   const refreshSources = useCallback(async () => {
     if (engineBridge.listSources) {
@@ -174,6 +184,17 @@ export function useMapStageController({
   useEffect(() => {
     void refreshViewport();
   }, [refreshViewport]);
+
+  useEffect(() => {
+    if (!didMountViewportRef.current) {
+      didMountViewportRef.current = true;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void refreshViewport(viewport);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [viewport, refreshViewport]);
 
   useEffect(() => {
     void refreshSources();

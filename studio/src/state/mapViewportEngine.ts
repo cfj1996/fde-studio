@@ -5,14 +5,15 @@
  */
 
 import type {
+  CardDisplayMode,
   LodLevel,
   MapNodeView,
   ViewportBounds,
   ViewportState,
 } from '../types/workbench';
 
-export const LOD_L0_MAX_ZOOM = 0.25;
-export const LOD_L1_MAX_ZOOM = 0.55;
+export const LOD_L0_MAX_ZOOM = 0.09;
+export const LOD_L1_MAX_ZOOM = 0.30;
 export const MIN_ZOOM = 0.08;
 export const MAX_ZOOM = 2.5;
 export const MAX_CHINESE_TEXTURE_CACHE_BYTES = 15 * 1024 * 1024; // 15 MB hard ceiling
@@ -31,6 +32,14 @@ export function resolveLodLevel(zoom: number): LodLevel {
   if (zoom < LOD_L0_MAX_ZOOM) return 0;
   if (zoom < LOD_L1_MAX_ZOOM) return 1;
   return 2;
+}
+
+export function resolveCardDisplayMode(zoom: number, baseWidth = 264): CardDisplayMode {
+  const screenWidth = baseWidth * clampZoom(zoom);
+  if (screenWidth < 24) return 'hidden_in_parent';
+  if (screenWidth < 80) return 'chip';
+  if (screenWidth < 160) return 'compact';
+  return 'full';
 }
 
 export function worldToScreen(point: Point2D, viewport: ViewportState): Point2D {

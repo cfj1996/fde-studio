@@ -7,6 +7,7 @@ export type LightState = 'dark' | 'warm' | 'lit' | 'released';
 export type MapNodeOrigin = 'extracted' | 'ai_draft' | 'manual';
 export type ReviewStatus = 'unreviewed' | 'reviewed';
 export type LodLevel = 0 | 1 | 2;
+export type CardDisplayMode = 'hidden_in_parent' | 'chip' | 'compact' | 'full';
 
 export type LightingCheckCode =
   | 'INVALID_ID_OR_DOMAIN'
