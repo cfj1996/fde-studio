@@ -304,6 +304,7 @@ pub fn get_node_call_chain_core(
         .iter()
         .map(|s| CallChainNode {
             symbol_id: s.symbol_id.clone(),
+            source_id: Some(s.source_id.clone()),
             kind: s.kind.clone(),
             name: s.name.clone(),
             qualified_name: s.qualified_name.clone(),
@@ -334,6 +335,7 @@ pub fn get_node_call_chain_core(
             .ok();
         chain.push(CallChainNode {
             symbol_id: sym.symbol_id.clone(),
+            source_id: Some(sym.source_id.clone()),
             kind: sym.kind.clone(),
             name: sym.name.clone(),
             qualified_name: sym.qualified_name.clone(),

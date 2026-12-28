@@ -1,6 +1,7 @@
 pub mod archive_preview;
 pub mod code_graph;
 pub mod diff_engine;
+pub mod editor_open;
 pub mod git_ops;
 pub mod guard;
 pub mod hub_client;
@@ -410,7 +411,8 @@ pub fn run() {
             llm::map_plan_with_ai,
             llm::map_apply_plan_preview,
             llm::code_graph_get_call_chain,
-            llm::map_create_manual_node
+            llm::map_create_manual_node,
+            editor_open::open_in_editor
         ])
         .run(tauri::generate_context!())
         .expect("error while running FDE Studio Tauri application");

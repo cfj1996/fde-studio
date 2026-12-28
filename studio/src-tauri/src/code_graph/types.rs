@@ -85,6 +85,8 @@ pub struct LowConfidenceEdgeView {
 #[serde(rename_all = "camelCase")]
 pub struct CallChainNode {
     pub symbol_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
     pub kind: String,
     pub name: String,
     pub qualified_name: String,
