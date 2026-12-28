@@ -83,9 +83,9 @@ impl MapDb {
         domain_id: Option<&str>,
         max_nodes: Option<usize>,
     ) -> Result<MapViewportResponse, String> {
-        let lod_level: u8 = if zoom < 0.25 {
+        let lod_level: u8 = if zoom < 0.09 {
             0
-        } else if zoom < 0.55 {
+        } else if zoom < 0.30 {
             1
         } else {
             2

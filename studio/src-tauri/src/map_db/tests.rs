@@ -360,7 +360,7 @@ fn bench_50k_nodes() {
                 max_x: 200_000.0,
                 max_y: 200_000.0,
             },
-            0.15,
+            0.08,
             None,
             None,
             Some(1500),
@@ -684,4 +684,157 @@ fn recognition_schema_migration_is_idempotent_and_defaults_source_role_to_auto()
 
     let _db2 = MapDb::open_for_pack(&dir).unwrap();
     let _ = fs::remove_dir_all(&dir);
+}
+
+fn seed_small_hierarchy_db() -> MapDb {
+    let db = MapDb::open_in_memory().unwrap();
+    db.upsert_node(&UpsertMapNode {
+        node_id: "dom.orders".into(),
+        parent_id: None,
+        level: 0,
+        domain_id: "dom.orders".into(),
+        title: "订单域".into(),
+        subtitle: None,
+        light_state: "warm".into(),
+        excluded: false,
+        origin: "extracted".into(),
+        review_status: "unreviewed".into(),
+        locked_fields: vec![],
+        missing: vec![],
+        fact_count: 1,
+        x: 0.0,
+        y: 0.0,
+        w: 1000.0,
+        h: 600.0,
+        last_released_version: None,
+    })
+    .unwrap();
+    db.upsert_node(&UpsertMapNode {
+        node_id: "mod.orders.refund".into(),
+        parent_id: Some("dom.orders".into()),
+        level: 1,
+        domain_id: "dom.orders".into(),
+        title: "售后模块".into(),
+        subtitle: None,
+        light_state: "warm".into(),
+        excluded: false,
+        origin: "extracted".into(),
+        review_status: "unreviewed".into(),
+        locked_fields: vec![],
+        missing: vec![],
+        fact_count: 1,
+        x: 40.0,
+        y: 60.0,
+        w: 400.0,
+        h: 240.0,
+        last_released_version: None,
+    })
+    .unwrap();
+    db.upsert_node(&UpsertMapNode {
+        node_id: "order.refund".into(),
+        parent_id: Some("mod.orders.refund".into()),
+        level: 2,
+        domain_id: "dom.orders".into(),
+        title: "订单退款".into(),
+        subtitle: Some("POST /api/orders/refund".into()),
+        light_state: "warm".into(),
+        excluded: false,
+        origin: "extracted".into(),
+        review_status: "unreviewed".into(),
+        locked_fields: vec![],
+        missing: vec![],
+        fact_count: 1,
+        x: 60.0,
+        y: 100.0,
+        w: 264.0,
+        h: 116.0,
+        last_released_version: None,
+    })
+    .unwrap();
+    db
+}
+
+#[test]
+fn query_viewport_uses_l0_below_009_l1_below_030_and_l2_at_035() {
+    let db = seed_small_hierarchy_db();
+    let bounds = ViewportBounds {
+        min_x: -1000.0,
+        min_y: -1000.0,
+        max_x: 5000.0,
+        max_y: 5000.0,
+    };
+    let r0 = db.query_viewport(bounds, 0.08, None, None, None).unwrap();
+    assert_eq!(r0.lod_level, 0);
+    assert!(r0.nodes.iter().all(|n| n.level == 0));
+
+    let r1 = db.query_viewport(bounds, 0.20, None, None, None).unwrap();
+    assert_eq!(r1.lod_level, 1);
+    assert!(r1.nodes.iter().all(|n| n.level <= 1));
+
+    let r2 = db.query_viewport(bounds, 0.35, None, None, None).unwrap();
+    assert_eq!(r2.lod_level, 2);
+    assert!(r2.nodes.iter().any(|n| n.level == 2));
+}
+
+#[test]
+fn query_viewport_at_zoom_035_stays_under_15ms_for_50k_nodes() {
+    let mut db = MapDb::open_in_memory().unwrap();
+    {
+        let tx = db.conn_mut().transaction().unwrap();
+        let mut ins_node = tx
+            .prepare(
+                "INSERT INTO map_nodes(node_id, parent_id, level, domain_id, title, subtitle, light_state, excluded, origin, review_status, locked_fields, missing_json, missing_count, fact_count, lit_child_count, total_child_count, x, y, w, h, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, NULL, 'warm', 0, 'extracted', 'unreviewed', '[]', '[]', 0, 1, 0, 0, ?6, ?7, ?8, ?9, '2026-12-28T00:00:00Z')",
+            )
+            .unwrap();
+        let mut ins_rtree = tx
+            .prepare("INSERT INTO map_nodes_rtree(id, min_x, max_x, min_y, max_y) VALUES (?1, ?2, ?3, ?4, ?5)")
+            .unwrap();
+        for d in 0..20usize {
+            let dom_id = format!("dom.d{d:02}");
+            let ox = (d % 5) as f64 * 25_000.0;
+            let oy = (d / 5) as f64 * 20_000.0;
+            ins_node
+                .execute(params![dom_id, Option::<String>::None, 0i64, dom_id, format!("域{d}"), ox, oy, 20_000.0, 16_000.0])
+                .unwrap();
+            for m in 0..10usize {
+                let mod_id = format!("mod.d{d:02}.m{m:02}");
+                let mx = (m % 5) as f64 * 3_800.0 + 40.0;
+                let my = (m / 5) as f64 * 7_500.0 + 80.0;
+                ins_node
+                    .execute(params![mod_id, dom_id, 1i64, dom_id, format!("模块{m}"), mx, my, 3_600.0, 7_000.0])
+                    .unwrap();
+                for c in 0..250usize {
+                    let idx = (d * 10 + m) * 250 + c;
+                    let lx = mx + (c % 10) as f64 * 320.0 + 20.0;
+                    let ly = my + (c / 10) as f64 * 160.0 + 20.0;
+                    ins_node
+                        .execute(params![format!("cap.{idx:05}"), mod_id, 2i64, dom_id, format!("功能{idx}"), lx, ly, 264.0, 116.0])
+                        .unwrap();
+                    let rowid = tx.last_insert_rowid();
+                    ins_rtree
+                        .execute(params![rowid, ox + lx, ox + lx + 264.0, oy + ly, oy + ly + 116.0])
+                        .unwrap();
+                }
+            }
+        }
+        drop(ins_node);
+        drop(ins_rtree);
+        tx.commit().unwrap();
+    }
+
+    let t0 = Instant::now();
+    let res = db
+        .query_viewport(
+            ViewportBounds { min_x: 0.0, min_y: 0.0, max_x: 2400.0, max_y: 1600.0 },
+            0.35,
+            None,
+            None,
+            Some(1500),
+        )
+        .unwrap();
+    let elapsed_ms = t0.elapsed().as_millis();
+    assert_eq!(res.lod_level, 2);
+    assert!(res.nodes.iter().any(|n| n.level == 2));
+    assert!(elapsed_ms < 15, "zoom=0.35 50k viewport query took {elapsed_ms}ms (limit < 15ms)");
 }

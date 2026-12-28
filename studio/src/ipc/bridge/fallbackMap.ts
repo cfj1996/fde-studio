@@ -19,7 +19,7 @@ export function createMapFallback(ctx: InMemoryStoreContext) {
   return {
     async mapQueryViewport(input: ViewportQueryInput): Promise<ViewportQueryResult> {
       const ws = ctx.requireWorkspace(input.packDir);
-      const lodLevel: LodLevel = input.zoom < 0.25 ? 0 : input.zoom < 0.55 ? 1 : 2;
+      const lodLevel: LodLevel = input.zoom < 0.09 ? 0 : input.zoom < 0.30 ? 1 : 2;
       const allowedStates = input.stateFilter ? new Set(input.stateFilter) : null;
       const maxNodes = input.maxNodes ?? 1500;
 
