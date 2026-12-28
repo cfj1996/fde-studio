@@ -4,6 +4,7 @@ import type { CallChainNode, NodeCallChainResponse } from '../../types/workbench
 export interface NodeCallChainSectionProps {
   nodeId: string;
   onLoadCallChain: (nodeId: string) => Promise<NodeCallChainResponse>;
+  onOpenInEditor?: (req: { sourceId?: string; filePath: string; line?: number }) => void;
 }
 
 const CONFIDENCE_LABEL: Record<string, { text: string; cls: string }> = {

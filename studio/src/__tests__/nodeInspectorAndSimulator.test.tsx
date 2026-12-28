@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createInMemoryStudioEngineBridge } from '../ipc/studioEngineBridge';
 import { FullscreenMapStage } from '../components/map/FullscreenMapStage';
+import { InspectorPanel } from '../components/map/workbench/InspectorPanel';
 import type { BusinessPack } from '../types/packContract';
 import type { MapNodeView, ProjectCardSummary } from '../types/workbench';
 
@@ -192,5 +193,68 @@ describe('US4: NodeInspectorDrawer, 4-State Lighting, L3 Viewport Restore & Glob
     // Double-click also enters L3 editor cleanly
     fireEvent.doubleClick(screen.getByTestId('map-node-order.refund'));
     expect(screen.getByTestId('l3-fullscreen-editor')).toBeInTheDocument();
+  });
+
+  it('renders docked InspectorPanel with sticky top actions and scrolls/focuses target section anchor', async () => {
+    const { nodes } = createUs4Fixture();
+    const { rerender } = render(
+      <InspectorPanel
+        node={nodes[0]}
+        evaluation={null}
+        focusSection="basic"
+        focusRequestId={1}
+        onClose={vi.fn()}
+        onUpdateNode={vi.fn()}
+        onMarkReviewedAndLight={vi.fn()}
+        onToggleExcluded={vi.fn()}
+        onJumpToFix={vi.fn()}
+        onEnterL3={vi.fn()}
+        onRunInlineSimulate={vi.fn()}
+        onLoadFeatureDetail={async () => ({
+          nodeId: 'order.refund',
+          title: '发起退款',
+          permissionKey: 'order:refund',
+          lockedFields: [],
+          operations: [],
+          knowledge: [],
+        })}
+        onUpdatePermissionKey={async () => ({ permissionKey: 'order:refund', lockedFields: [] })}
+      />,
+    );
+
+    expect(screen.getByTestId('inspector-sticky-actions')).toBeInTheDocument();
+    expect(screen.getByTestId('inspector-light-btn').textContent).toContain('确认可用');
+    expect(screen.getByTestId('inspector-section-basic')).toHaveAttribute('data-focused', 'true');
+
+    await waitFor(() =>
+      expect(screen.getByTestId('inspector-section-permissions')).toBeInTheDocument(),
+    );
+
+    rerender(
+      <InspectorPanel
+        node={nodes[0]}
+        evaluation={null}
+        focusSection="permissions"
+        focusRequestId={2}
+        onClose={vi.fn()}
+        onUpdateNode={vi.fn()}
+        onMarkReviewedAndLight={vi.fn()}
+        onToggleExcluded={vi.fn()}
+        onJumpToFix={vi.fn()}
+        onEnterL3={vi.fn()}
+        onRunInlineSimulate={vi.fn()}
+        onLoadFeatureDetail={async () => ({
+          nodeId: 'order.refund',
+          title: '发起退款',
+          permissionKey: 'order:refund',
+          lockedFields: [],
+          operations: [],
+          knowledge: [],
+        })}
+        onUpdatePermissionKey={async () => ({ permissionKey: 'order:refund', lockedFields: [] })}
+      />,
+    );
+
+    expect(screen.getByTestId('inspector-section-permissions')).toHaveAttribute('data-focused', 'true');
   });
 });
