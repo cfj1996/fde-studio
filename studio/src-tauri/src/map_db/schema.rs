@@ -111,6 +111,11 @@ impl MapDb {
                 CREATE INDEX IF NOT EXISTS idx_nodes_domain_state ON map_nodes(domain_id, light_state);
                 CREATE INDEX IF NOT EXISTS idx_nodes_level_state ON map_nodes(level, light_state);
                 CREATE INDEX IF NOT EXISTS idx_nodes_level_excl_state ON map_nodes(level, excluded, light_state);
+                CREATE INDEX IF NOT EXISTS idx_nodes_problems ON map_nodes(domain_id, node_id) WHERE missing_count > 0;
+                CREATE INDEX IF NOT EXISTS idx_nodes_problems_cover ON map_nodes(domain_id, node_id, missing_count, review_status) WHERE level = 2 AND excluded = 0 AND missing_count > 0;
+                CREATE INDEX IF NOT EXISTS idx_nodes_problems_cfg ON map_nodes(missing_count) WHERE level = 2 AND excluded = 0 AND missing_count > 0 AND (missing_count > 1 OR review_status != 'unreviewed');
+                CREATE INDEX IF NOT EXISTS idx_nodes_problems_rev ON map_nodes(missing_count) WHERE level = 2 AND excluded = 0 AND missing_count = 1 AND review_status = 'unreviewed';
+                CREATE INDEX IF NOT EXISTS idx_nodes_legacy_unreviewed ON map_nodes(level) WHERE level = 2 AND excluded = 0 AND review_status = 'unreviewed' AND light_state = 'warm' AND missing_count = 0;
 
                 CREATE VIRTUAL TABLE IF NOT EXISTS map_nodes_rtree USING rtree(
                     id, min_x, max_x, min_y, max_y

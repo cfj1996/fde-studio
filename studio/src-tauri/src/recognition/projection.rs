@@ -233,6 +233,31 @@ pub fn project_bsg_to_map(
             None
         };
 
+        let missing = if level == 2 {
+            let has_perm = n
+                .evidence_json
+                .get("permissionKey")
+                .and_then(|v| v.as_str())
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            let mut items = Vec::new();
+            if !has_perm {
+                items.push(crate::map_db::MissingCheckItem {
+                    code: crate::map_db::CODE_MISSING_PERMISSIONS.to_string(),
+                    message: "Capability requires at least one permission key".to_string(),
+                    field_path: Some("required_permissions".to_string()),
+                });
+            }
+            items.push(crate::map_db::MissingCheckItem {
+                code: crate::map_db::CODE_UNREVIEWED_CHANGES.to_string(),
+                message: "Node requires manual review confirmation".to_string(),
+                field_path: Some("review_status".to_string()),
+            });
+            items
+        } else {
+            vec![]
+        };
+
         db.upsert_node(&UpsertMapNode {
             node_id,
             parent_id,
@@ -245,7 +270,7 @@ pub fn project_bsg_to_map(
             origin: "extracted".to_string(),
             review_status: "unreviewed".to_string(),
             locked_fields: eff_locked,
-            missing: vec![],
+            missing,
             fact_count: feat_ops.len(),
             x: 40.0,
             y: 80.0,

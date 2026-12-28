@@ -838,3 +838,193 @@ fn query_viewport_at_zoom_035_stays_under_15ms_for_50k_nodes() {
     assert!(res.nodes.iter().any(|n| n.level == 2));
     assert!(elapsed_ms < 15, "zoom=0.35 50k viewport query took {elapsed_ms}ms (limit < 15ms)");
 }
+
+#[test]
+fn list_problems_splits_config_missing_and_unreviewed_only_with_cursor_pagination() {
+    let mut db = seed_small_hierarchy_db();
+    // Replace seeded order.refund and add 5 L2 nodes: 3 config_missing, 2 unreviewed_only
+    db.conn().execute("DELETE FROM map_nodes WHERE level = 2", []).unwrap();
+    for i in 1..=3 {
+        db.upsert_node(&UpsertMapNode {
+            node_id: format!("order.cfg_{i}"),
+            parent_id: Some("mod.orders.refund".into()),
+            level: 2,
+            domain_id: "dom.orders".into(),
+            title: format!("缺配置节点{i}"),
+            subtitle: None,
+            light_state: "warm".into(),
+            excluded: false,
+            origin: "extracted".into(),
+            review_status: "unreviewed".into(),
+            locked_fields: vec![],
+            missing: vec![
+                MissingCheckItem { code: CODE_MISSING_PERMISSIONS.into(), message: "缺权限".into(), field_path: Some("required_permissions".into()) },
+                MissingCheckItem { code: CODE_UNREVIEWED_CHANGES.into(), message: "待确认".into(), field_path: Some("review_status".into()) },
+            ],
+            fact_count: 1,
+            x: 60.0 * i as f64,
+            y: 100.0,
+            w: 264.0,
+            h: 116.0,
+            last_released_version: None,
+        })
+        .unwrap();
+    }
+    for i in 1..=2 {
+        db.upsert_node(&UpsertMapNode {
+            node_id: format!("order.rev_{i}"),
+            parent_id: Some("mod.orders.refund".into()),
+            level: 2,
+            domain_id: "dom.orders".into(),
+            title: format!("待确认节点{i}"),
+            subtitle: None,
+            light_state: "warm".into(),
+            excluded: false,
+            origin: "extracted".into(),
+            review_status: "unreviewed".into(),
+            locked_fields: vec![],
+            missing: vec![MissingCheckItem {
+                code: CODE_UNREVIEWED_CHANGES.into(),
+                message: "待确认".into(),
+                field_path: Some("review_status".into()),
+            }],
+            fact_count: 1,
+            x: 300.0 + 60.0 * i as f64,
+            y: 100.0,
+            w: 264.0,
+            h: 116.0,
+            last_released_version: None,
+        })
+        .unwrap();
+    }
+    db.conn()
+        .execute(
+            "INSERT INTO sources(source_id,kind,name,locator,digest,status,fact_count,last_synced_at) VALUES ('s1','openapi','api','a.yaml','d','ready',12,'2026-12-28T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    for f in 0..12 {
+        db.conn()
+            .execute(
+                "INSERT INTO source_facts(fact_id,source_id,fact_type,title,digest,payload_json,mapped_count,ignored) VALUES (?1,'s1','endpoint','GET /x','d','{}',0,0)",
+                params![format!("f{f}")],
+            )
+            .unwrap();
+    }
+    db.conn()
+        .execute(
+            "INSERT INTO change_proposals(proposal_id,source_id,domain_id,kind,target_type,target_id,summary,proposed_json,status,created_at) VALUES ('p1','s1','dom.orders','added','map_node','order.cfg_1','新增','{}','pending','2026-12-28T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+
+    let page1 = db
+        .list_problems_page("config_missing", None, None, None, 2)
+        .unwrap();
+    assert_eq!(page1.totals.config_missing_nodes, 3);
+    assert_eq!(page1.totals.unreviewed_only_nodes, 2);
+    assert_eq!(page1.totals.pending_proposals, 1);
+    assert_eq!(page1.totals.unmapped_facts, 12);
+    assert_eq!(page1.items.len(), 2);
+    assert_eq!(page1.items[0].breadcrumb, vec!["订单域".to_string(), "售后模块".to_string()]);
+    assert_eq!(page1.items[0].issues.len(), 2);
+    assert!(page1.next_cursor.is_some());
+
+    let page2 = db
+        .list_problems_page("config_missing", None, None, page1.next_cursor.as_deref(), 2)
+        .unwrap();
+    assert_eq!(page2.items.len(), 1);
+    assert!(page2.next_cursor.is_none());
+
+    let rev_page = db
+        .list_problems_page("unreviewed_only", None, None, None, 10)
+        .unwrap();
+    assert_eq!(rev_page.items.len(), 2);
+
+    let batch = db
+        .batch_mark_reviewed(&["order.rev_1".into(), "order.rev_2".into()])
+        .unwrap();
+    assert_eq!(batch.updated_count, 2);
+    let rev_after = db
+        .list_problems_page("unreviewed_only", None, None, None, 10)
+        .unwrap();
+    assert_eq!(rev_after.totals.unreviewed_only_nodes, 0);
+}
+
+#[test]
+fn lazy_backfill_evaluates_legacy_unreviewed_empty_missing_nodes_without_touching_reviewed() {
+    let mut db = seed_small_hierarchy_db();
+    // Seeded order.refund is warm + unreviewed + missing=[] (legacy recognition projection)
+    db.upsert_node(&UpsertMapNode {
+        node_id: "order.ok".into(),
+        parent_id: Some("mod.orders.refund".into()),
+        level: 2,
+        domain_id: "dom.orders".into(),
+        title: "已确认节点".into(),
+        subtitle: None,
+        light_state: "lit".into(),
+        excluded: false,
+        origin: "extracted".into(),
+        review_status: "reviewed".into(),
+        locked_fields: vec![],
+        missing: vec![],
+        fact_count: 1,
+        x: 400.0,
+        y: 100.0,
+        w: 264.0,
+        h: 116.0,
+        last_released_version: None,
+    })
+    .unwrap();
+
+    let page = db.list_problems_page("config_missing", None, None, None, 50).unwrap();
+    assert_eq!(page.totals.config_missing_nodes, 1);
+    assert_eq!(page.items[0].node_id, "order.refund");
+
+    let ok_state: String = db
+        .conn()
+        .query_row("SELECT light_state FROM map_nodes WHERE node_id = 'order.ok'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(ok_state, "lit");
+}
+
+#[test]
+fn list_problems_50k_worst_case_under_20ms() {
+    let mut db = MapDb::open_in_memory().unwrap();
+    let missing_json = serde_json::to_string(&vec![
+        MissingCheckItem { code: CODE_MISSING_PERMISSIONS.into(), message: "缺权限".into(), field_path: None },
+        MissingCheckItem { code: CODE_UNREVIEWED_CHANGES.into(), message: "待确认".into(), field_path: None },
+    ])
+    .unwrap();
+    {
+        let tx = db.conn_mut().transaction().unwrap();
+        let mut ins = tx
+            .prepare(
+                "INSERT INTO map_nodes(node_id, parent_id, level, domain_id, title, light_state, excluded, origin, review_status, locked_fields, missing_json, missing_count, fact_count, lit_child_count, total_child_count, x, y, w, h, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'warm', 0, 'extracted', 'unreviewed', '[]', ?6, ?7, 1, 0, 0, 0, 0, 264, 116, '2026-12-28T00:00:00Z')",
+            )
+            .unwrap();
+        for d in 0..20usize {
+            let dom_id = format!("dom.d{d:02}");
+            ins.execute(params![dom_id, Option::<String>::None, 0i64, dom_id, format!("域{d}"), "[]", 0i64]).unwrap();
+            for m in 0..10usize {
+                let mod_id = format!("mod.d{d:02}.m{m:02}");
+                ins.execute(params![mod_id, dom_id, 1i64, dom_id, format!("模块{m}"), "[]", 0i64]).unwrap();
+                for c in 0..250usize {
+                    let idx = (d * 10 + m) * 250 + c;
+                    ins.execute(params![format!("cap.{idx:05}"), mod_id, 2i64, dom_id, format!("功能{idx}"), missing_json, 2i64]).unwrap();
+                }
+            }
+        }
+        drop(ins);
+        tx.commit().unwrap();
+    }
+
+    let t0 = Instant::now();
+    let res = db.list_problems_page("config_missing", None, None, None, 200).unwrap();
+    let elapsed_ms = t0.elapsed().as_millis();
+    assert_eq!(res.items.len(), 200);
+    assert!(res.next_cursor.is_some());
+    assert_eq!(res.totals.config_missing_nodes, 50_000);
+    assert!(elapsed_ms < 20, "50k worst-case list_problems took {elapsed_ms}ms (limit < 20ms)");
+}
