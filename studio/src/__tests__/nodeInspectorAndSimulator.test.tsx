@@ -151,16 +151,16 @@ describe('US4: NodeInspectorDrawer, 4-State Lighting, L3 Viewport Restore & Glob
     );
     expect(screen.getByTestId('inspector-light-btn')).toBeDisabled();
 
-    // 2. Click jump-to-fix -> enters full-screen L3 CapabilityNodeEditor; clicking back restores exact viewport zoom (115%)
+    // 2. Click jump-to-fix -> enters split-screen L3 CapabilityNodeEditor; clicking back restores exact viewport zoom (115%)
     await user.click(screen.getByTestId('jump-fix-WRITE_SAFETY_INCOMPLETE'));
-    expect(screen.getByTestId('l3-fullscreen-editor')).toBeInTheDocument();
+    expect(screen.getByTestId('l3-split-editor')).toBeInTheDocument();
     expect(screen.getByTestId('capability-node-editor')).toBeInTheDocument();
 
     await user.click(screen.getByTestId('l2-back-to-graph-btn'));
     expect(screen.getByTestId('fullscreen-map-stage')).toBeInTheDocument();
     expect(screen.getByTestId('map-zoom-pct')).toHaveTextContent('115%');
 
-    // 3. Fix write safety -> light button becomes enabled; run in-place simulate; click mark reviewed/lit
+    // 3. Fix write safety -> light button becomes enabled; run in-place simulate; click confirm ready
     await user.click(screen.getByTestId('test-fix-write-safety-btn'));
     await user.click(screen.getByTestId('map-node-order.refund'));
     expect(screen.getByTestId('lighting-check-WRITE_SAFETY_INCOMPLETE')).toHaveAttribute(
@@ -176,23 +176,23 @@ describe('US4: NodeInspectorDrawer, 4-State Lighting, L3 Viewport Restore & Glob
     await waitFor(() => {
       expect(screen.getByTestId('map-node-order.refund')).toHaveAttribute('data-light-state', 'lit');
     });
-    expect(screen.getByTestId('map-lighting-counter')).toHaveTextContent('已点亮 1 / 1');
+    expect(screen.getByTestId('map-lighting-counter')).toHaveTextContent('已确认 1 / 1');
 
-    // 4. Global Simulate drawer opens and highlights active node on underlying map
-    await user.click(screen.getByTestId('map-simulate-trigger'));
+    // 4. Global Simulate drawer opens via Step 4 and highlights active node on underlying map
+    await user.click(screen.getByTestId('step-bar-step-4'));
     expect(screen.getByTestId('global-simulator-drawer')).toBeInTheDocument();
     expect(screen.getByTestId('map-node-order.refund')).toHaveAttribute('data-highlighted', 'true');
     await user.click(screen.getByTestId('close-global-simulator-btn'));
 
-    // 5. Mark dark (未纳入) transitions node to dark
+    // 5. Mark dark (已忽略) transitions node to dark
     await user.click(screen.getByTestId('inspector-toggle-dark-btn'));
     await waitFor(() => {
       expect(screen.getByTestId('map-node-order.refund')).toHaveAttribute('data-light-state', 'dark');
     });
 
-    // Double-click also enters L3 editor cleanly
+    // Double-click also enters split-screen L3 editor cleanly
     fireEvent.doubleClick(screen.getByTestId('map-node-order.refund'));
-    expect(screen.getByTestId('l3-fullscreen-editor')).toBeInTheDocument();
+    expect(screen.getByTestId('l3-split-editor')).toBeInTheDocument();
   });
 
   it('renders docked InspectorPanel with sticky top actions and scrolls/focuses target section anchor', async () => {

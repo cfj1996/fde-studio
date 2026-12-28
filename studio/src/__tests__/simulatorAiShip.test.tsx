@@ -824,24 +824,25 @@ describe('Task 12: Full App Integration (Dual-Entry -> Fullscreen Map -> L3 Edit
       expect(screen.getByTestId('fullscreen-map-stage')).toBeInTheDocument();
     });
 
-    // Open Global Simulator drawer
-    await user.click(screen.getByTestId('map-simulate-trigger'));
+    // Open Global Simulator drawer via Step 4
+    await user.click(screen.getByTestId('step-bar-step-4'));
     expect(screen.getByTestId('global-simulator-drawer')).toBeInTheDocument();
     expect(screen.getByTestId('multi-tier-simulator')).toBeInTheDocument();
     await user.click(screen.getByTestId('close-global-simulator-btn'));
 
-    // Open Local Overrides modal via ☰ floating side menu
-    await user.click(screen.getByTestId('map-menu-trigger'));
-    await user.click(screen.getByTestId('side-menu-local-overrides'));
+    // Open Local Overrides modal via ⚙ Project Settings
+    await user.click(screen.getByTestId('step-bar-settings-btn'));
+    await user.click(screen.getByTestId('settings-open-overrides'));
     expect(screen.getByTestId('local-override-modal')).toBeInTheDocument();
     await user.click(screen.getByTestId('close-local-overrides-btn'));
 
-    // Open AI Copilot drawer
-    await user.click(screen.getByTestId('map-ai-trigger'));
+    // Open AI Copilot drawer via ⌘K Command Palette
+    await user.click(screen.getByTestId('map-search-trigger'));
+    await user.click(screen.getByTestId('palette-cmd-ai'));
     expect(screen.getByTestId('ai-draft-drawer')).toBeInTheDocument();
 
-    // Open Subset Release modal
-    await user.click(screen.getByTestId('map-release-trigger'));
+    // Open Subset Release modal via Step 5
+    await user.click(screen.getByTestId('step-bar-step-5'));
     expect(screen.getByTestId('subset-release-modal')).toBeInTheDocument();
   });
 });

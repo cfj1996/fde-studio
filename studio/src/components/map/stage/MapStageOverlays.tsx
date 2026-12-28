@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import type {
   BusinessPack,
   EffectiveStudioPolicy,
@@ -6,13 +6,12 @@ import type {
   LocalOverrides,
 } from '../../../types/packContract';
 import type {
+  EditorPreset,
   GlobalKnowledgeDoc,
   ProjectCardSummary,
 } from '../../../types/workbench';
 import type { FdeCliV2Bridge } from '../../../ipc/fdeCliBridge';
 import type { StudioEngineBridge } from '../../../ipc/studioEngineBridge';
-import { MapSideMenu } from '../MapSideMenu';
-import { NodeInspectorDrawer } from '../NodeInspectorDrawer';
 import { UnmappedFactsTray } from '../UnmappedFactsTray';
 import { SourcesDrawer } from '../SourcesDrawer';
 import { RecognitionSettingsModal } from '../sources/RecognitionSettingsModal';
@@ -20,11 +19,13 @@ import { ChangeProposalsDrawer } from '../../diff/ChangeProposalsDrawer';
 import { PackKnowledgeDrawer } from '../../kb/PackKnowledgeDrawer';
 import { VersionHistoryDrawer } from '../../release/VersionHistoryDrawer';
 import { SubsetReleaseModal } from '../../release/SubsetReleaseModal';
-import { GlobalSearchModal } from '../../shell/GlobalSearchModal';
+import { GlobalSearchModal, type CommandPaletteAction } from '../../shell/GlobalSearchModal';
 import { LocalOverrideModal } from '../../simulator/LocalOverrideModal';
 import { AiDraftDrawer } from '../../AiDraftDrawer';
 import { GlobalSimulatorDrawer } from './GlobalSimulatorDrawer';
+import { ProjectSettingsModal } from '../workbench/ProjectSettingsModal';
 import type { MapStageController } from './useMapStageController';
+import { useI18n } from '../../../i18n';
 
 export interface MapStageOverlaysProps {
   ctrl: MapStageController;
@@ -38,6 +39,11 @@ export interface MapStageOverlaysProps {
   accessToken?: string;
   engineBridge: StudioEngineBridge;
   cliBridge?: FdeCliV2Bridge;
+  settingsOpen: boolean;
+  preferredEditor: EditorPreset;
+  onCloseSettings: () => void;
+  onChangePreferredEditor: (ed: EditorPreset) => void;
+  onWorkbenchDataMutated: () => void;
   onPackChange: (nextPack: BusinessPack) => void;
   onLocalOverridesChange: (next: LocalOverrides) => void;
   onBackToProjects: () => void;
@@ -57,114 +63,96 @@ export const MapStageOverlays: React.FC<MapStageOverlaysProps> = ({
   accessToken,
   engineBridge,
   cliBridge,
+  settingsOpen,
+  preferredEditor,
+  onCloseSettings,
+  onChangePreferredEditor,
+  onWorkbenchDataMutated,
   onPackChange,
   onLocalOverridesChange,
   onBackToProjects,
   onOpenGlobalKb,
   onPromoteToGlobalKb,
 }) => {
+  const { t } = useI18n();
   const [recogSettingsOpen, setRecogSettingsOpen] = useState(false);
   const activeSimCapId =
     ctrl.selectedNode?.level === 2
       ? ctrl.selectedNode.nodeId
       : Object.keys(pack.capabilities)[0] ?? '';
 
+  const paletteCommands: CommandPaletteAction[] = useMemo(
+    () => [
+      { id: 'back_projects', label: t('ide.cmd.backProjects'), keywords: '返回 项目 projects', run: onBackToProjects },
+      { id: 'global_kb', label: t('ide.cmd.globalKb'), keywords: '公司知识库 global kb', run: onOpenGlobalKb },
+      {
+        id: 'sources',
+        label: t('ide.cmd.sources'),
+        keywords: '资料源 本地 远程 sources',
+        run: () => {
+          ctrl.setSourcesInitialTab('local');
+          ctrl.setSourcesOpen(true);
+        },
+      },
+      {
+        id: 'mcp',
+        label: t('ide.cmd.mcp'),
+        keywords: 'mcp 服务 配置',
+        run: () => {
+          ctrl.setSourcesInitialTab('mcp');
+          ctrl.setSourcesOpen(true);
+        },
+      },
+      { id: 'pack_kb', label: t('ide.cmd.packKb'), keywords: '项目知识库 pack kb', run: () => ctrl.setPackKbOpen(true) },
+      {
+        id: 'proposals',
+        label: t('ide.cmd.proposals'),
+        keywords: '变更提案 资料更新 proposals',
+        run: () => {
+          void ctrl.refreshProposals();
+          ctrl.setProposalsOpen(true);
+        },
+      },
+      { id: 'unmapped', label: t('ide.cmd.unmapped'), keywords: '未归类 接口 unmapped', run: () => ctrl.setUnmappedOpen(true) },
+      { id: 'history', label: t('ide.cmd.history'), keywords: '版本历史 草稿 正式版 history', run: () => ctrl.setHistoryOpen(true) },
+      { id: 'local_overrides', label: t('ide.cmd.localOverrides'), keywords: '本地环境覆盖 overrides', run: () => ctrl.setOverridesOpen(true) },
+      { id: 'recognition', label: t('ide.cmd.recognition'), keywords: '代码识别规则 recognition', run: () => setRecogSettingsOpen(true) },
+      {
+        id: 'rebuild_map',
+        label: t('ide.cmd.rebuildMap'),
+        keywords: '重新生成地图 重建 rebuild',
+        run: () => {
+          void engineBridge.mapRebuild(project.packDir).then(async () => {
+            await ctrl.refreshProposals();
+            onWorkbenchDataMutated();
+          });
+        },
+      },
+      { id: 'ai', label: t('ide.cmd.ai'), keywords: 'ai 助手 copilot', run: () => ctrl.setAiDrawerOpen(true) },
+      { id: 'simulate', label: t('ide.action.simulate'), keywords: '试跑 仿真 simulate', run: () => ctrl.setSimulatorOpen(true) },
+      { id: 'release', label: t('ide.action.release'), keywords: '发布 打包 release', run: () => ctrl.setReleaseOpen(true) },
+    ],
+    [t, onBackToProjects, onOpenGlobalKb, ctrl, engineBridge, project.packDir, onWorkbenchDataMutated],
+  );
+
   return (
     <>
-      <MapSideMenu
-        open={ctrl.sideMenuOpen}
-        project={project}
-        pendingProposalCount={ctrl.stats.pendingProposals}
-        mcpSourceCount={ctrl.sources.filter((s) => s.kind === 'mcp_dev').length}
-        onClose={() => ctrl.setSideMenuOpen(false)}
-        onBackToProjects={onBackToProjects}
-        onOpenGlobalKb={onOpenGlobalKb}
+      <ProjectSettingsModal
+        open={settingsOpen}
+        namespace={project.namespace}
+        preferredEditor={preferredEditor}
+        onChangePreferredEditor={onChangePreferredEditor}
         onOpenSources={() => {
           ctrl.setSourcesInitialTab('local');
           ctrl.setSourcesOpen(true);
         }}
-        onOpenMcpConfig={() => {
+        onOpenMcp={() => {
           ctrl.setSourcesInitialTab('mcp');
           ctrl.setSourcesOpen(true);
         }}
-        onOpenPackKb={() => ctrl.setPackKbOpen(true)}
-        onOpenProposals={() => {
-          void ctrl.refreshProposals();
-          ctrl.setProposalsOpen(true);
-        }}
-        onOpenVersionHistory={() => ctrl.setHistoryOpen(true)}
-        onOpenLocalOverrides={() => ctrl.setOverridesOpen(true)}
+        onOpenOverrides={() => ctrl.setOverridesOpen(true)}
         onOpenRecognitionSettings={() => setRecogSettingsOpen(true)}
-        onRebuildMap={async () => {
-          await engineBridge.mapRebuild(project.packDir);
-          await ctrl.refreshViewport();
-          await ctrl.refreshProposals();
-        }}
-      />
-
-      <NodeInspectorDrawer
-        node={ctrl.selectedNode}
-        evaluation={ctrl.selectedEvaluation}
-        readOnly={project.readOnly}
-        onClose={() => ctrl.setSelectedNodeId(null)}
-        onUpdateNode={async (patch, lockFields) => {
-          if (!ctrl.selectedNode) return;
-          await engineBridge.mapMutateNode({
-            packDir: project.packDir,
-            nodeId: ctrl.selectedNode.nodeId,
-            patch,
-            lockFields,
-          });
-          await ctrl.refreshViewport();
-        }}
-        onMarkReviewedAndLight={async () => {
-          if (!ctrl.selectedNode) return;
-          await engineBridge.mapMutateNode({
-            packDir: project.packDir,
-            nodeId: ctrl.selectedNode.nodeId,
-            patch: { excluded: false },
-            markReviewed: true,
-          });
-          await ctrl.refreshViewport();
-        }}
-        onToggleExcluded={async (excluded) => {
-          if (!ctrl.selectedNode) return;
-          await engineBridge.mapMutateNode({
-            packDir: project.packDir,
-            nodeId: ctrl.selectedNode.nodeId,
-            patch: { excluded },
-          });
-          await ctrl.refreshViewport();
-        }}
-        onJumpToFix={ctrl.handleJumpToFix}
-        onEnterL3={() => {
-          if (ctrl.selectedNode) ctrl.enterL3Editor(ctrl.selectedNode.nodeId, 1);
-        }}
-        onRunInlineSimulate={() => {
-          if (!ctrl.selectedNode) return;
-          const node = ctrl.selectedNode;
-          ctrl.syncPackCapabilitiesWithNodes([node]);
-          ctrl.setHighlightedNodeIds([node.nodeId]);
-          const blockers = (ctrl.selectedEvaluation?.checks ?? []).filter(
-            (c) => !c.passed && c.code !== 'UNREVIEWED_CHANGES',
-          );
-          if (blockers.length > 0) {
-            ctrl.setInlineSimResult({
-              ok: false,
-              summary: `单节点试跑受阻（缺 ${blockers.length} 项：${blockers.map((b) => b.label).join('、')}），请点击上方「去修复」或进入 L3 精编补齐。`,
-            });
-          } else {
-            ctrl.setInlineSimResult({
-              ok: true,
-              summary: `单节点试跑通过：${node.title}（契约校验与生产写锁隔离正常，可点击右上角「▶ 全局试跑」展开多档仿真）`,
-            });
-          }
-        }}
-        onLoadCallChain={(nodeId) => engineBridge.codeGraphGetCallChain(project.packDir, nodeId, 3)}
-        onLoadFeatureDetail={(nodeId) => engineBridge.featureGetDetail(project.packDir, nodeId)}
-        onUpdatePermissionKey={async (nodeId, pk) => { const r = await engineBridge.featureUpdatePermissionKey(project.packDir, nodeId, pk); await ctrl.refreshViewport(); return r; }}
-        onSetOperationLight={async (nodeId, opKey, lit) => { const r = await engineBridge.operationSetLight(project.packDir, nodeId, opKey, lit); await ctrl.refreshViewport(); return r; }}
-        inlineSimResult={ctrl.inlineSimResult}
+        onClose={onCloseSettings}
       />
 
       <UnmappedFactsTray
@@ -185,7 +173,7 @@ export const MapStageOverlays: React.FC<MapStageOverlaysProps> = ({
             mode: 'initialize',
             aiMode: 'deterministic_only',
           });
-          await ctrl.refreshViewport();
+          onWorkbenchDataMutated();
           await ctrl.refreshUnmapped();
         }}
         onClose={() => ctrl.setUnmappedOpen(false)}
@@ -207,6 +195,7 @@ export const MapStageOverlays: React.FC<MapStageOverlaysProps> = ({
             await engineBridge.sourceAddAndIndex({ packDir: project.packDir, ...input });
             await ctrl.refreshSources();
             await ctrl.refreshUnmapped();
+            onWorkbenchDataMutated();
           } finally {
             ctrl.setSourcesBusy(false);
           }
@@ -217,6 +206,7 @@ export const MapStageOverlays: React.FC<MapStageOverlaysProps> = ({
             await engineBridge.sourceRemove(project.packDir, sourceId);
             await ctrl.refreshSources();
             await ctrl.refreshUnmapped();
+            onWorkbenchDataMutated();
           } finally {
             ctrl.setSourcesBusy(false);
           }
@@ -241,26 +231,42 @@ export const MapStageOverlays: React.FC<MapStageOverlaysProps> = ({
             });
             ctrl.syncPackCapabilitiesWithNodes(wide.nodes);
             ctrl.fitCameraToNodes(wide.nodes);
-            await ctrl.refreshViewport();
+            onWorkbenchDataMutated();
             await ctrl.refreshProposals();
             await ctrl.refreshUnmapped();
             ctrl.setSourcesOpen(false);
-            if (mode === 'incremental_diff') {
-              ctrl.setProposalsOpen(true);
-            }
+            if (mode === 'incremental_diff') ctrl.setProposalsOpen(true);
           } finally {
             ctrl.setSourcesBusy(false);
           }
         }}
         onPlanMapWithAi={(req) => engineBridge.mapPlanWithAi(req)}
-        onApplyPlanPreview={ctrl.handleApplyAiPlanPreview}
-        onSetSourceRole={async (sourceId, role) => { await engineBridge.sourceSetRole(project.packDir, sourceId, role); await ctrl.refreshSources(); }}
+        onApplyPlanPreview={async (preview) => {
+          const res = await ctrl.handleApplyAiPlanPreview(preview);
+          onWorkbenchDataMutated();
+          return res;
+        }}
+        onSetSourceRole={async (sourceId, role) => {
+          await engineBridge.sourceSetRole(project.packDir, sourceId, role);
+          await ctrl.refreshSources();
+        }}
         onPreviewRecognition={(req) => engineBridge.recognitionPreview(req)}
-        onApplyRecognition={async (previewId) => { const r = await engineBridge.recognitionApply(project.packDir, previewId); await ctrl.refreshViewport(); await ctrl.refreshProposals(); return r; }}
+        onApplyRecognition={async (previewId) => {
+          const r = await engineBridge.recognitionApply(project.packDir, previewId);
+          onWorkbenchDataMutated();
+          await ctrl.refreshProposals();
+          return r;
+        }}
         onOpenRecognitionSettings={() => setRecogSettingsOpen(true)}
       />
 
-      <RecognitionSettingsModal open={recogSettingsOpen} packDir={project.packDir} onClose={() => setRecogSettingsOpen(false)} onLoad={(dir) => engineBridge.recognitionSettingsGet(dir)} onSave={(dir, s) => engineBridge.recognitionSettingsSet(dir, s)} />
+      <RecognitionSettingsModal
+        open={recogSettingsOpen}
+        packDir={project.packDir}
+        onClose={() => setRecogSettingsOpen(false)}
+        onLoad={(dir) => engineBridge.recognitionSettingsGet(dir)}
+        onSave={(dir, s) => engineBridge.recognitionSettingsSet(dir, s)}
+      />
 
       <ChangeProposalsDrawer
         open={ctrl.proposalsOpen}
@@ -269,7 +275,7 @@ export const MapStageOverlays: React.FC<MapStageOverlaysProps> = ({
         onResolve={async (decisions) => {
           await engineBridge.proposalsResolve({ packDir: project.packDir, decisions });
           await ctrl.refreshProposals();
-          await ctrl.refreshViewport();
+          onWorkbenchDataMutated();
           await ctrl.refreshUnmapped();
         }}
       />
@@ -320,7 +326,7 @@ export const MapStageOverlays: React.FC<MapStageOverlaysProps> = ({
         }
         onExecuteRelease={async (input) => {
           const res = await engineBridge.releasePackageAndRecord({ packDir: project.packDir, ...input });
-          await ctrl.refreshViewport();
+          onWorkbenchDataMutated();
           await ctrl.refreshHistory();
           return res;
         }}
@@ -328,10 +334,9 @@ export const MapStageOverlays: React.FC<MapStageOverlaysProps> = ({
 
       <GlobalSearchModal
         open={ctrl.searchOpen}
+        commands={paletteCommands}
         onClose={() => ctrl.setSearchOpen(false)}
-        onSearch={(query) =>
-          engineBridge.mapSearchFts({ packDir: project.packDir, query, limit: 30 })
-        }
+        onSearch={(query) => engineBridge.mapSearchFts({ packDir: project.packDir, query, limit: 30 })}
         onSelectHit={ctrl.handleSelectSearchHit}
       />
 

@@ -58,17 +58,17 @@ describe('US2: FullscreenMapStage (Empty Guide, Floating Capsules, ☰ Side Menu
     expect(stage.style.width).toBe('100vw');
     expect(stage.style.height).toBe('100vh');
 
-    // No persistent legacy left asset tree or top 4-module tabs
+    // No persistent legacy AssetTreeSidebar, GlobalHeader, or ☰ floating menu
     expect(screen.queryByTestId('asset-tree-sidebar')).toBeNull();
     expect(screen.queryByTestId('global-header')).toBeNull();
+    expect(screen.queryByTestId('map-menu-trigger')).toBeNull();
 
-    // Centered empty guide & 4 floating capsules
+    // IDE workbench regions + centered empty guide + bottom-right zoom capsule
+    expect(screen.getByTestId('ide-step-bar')).toBeInTheDocument();
+    expect(screen.getByTestId('problems-panel')).toBeInTheDocument();
     expect(screen.getByTestId('empty-map-guide')).toBeInTheDocument();
     expect(screen.getByTestId('empty-guide-add-sources-btn')).toBeInTheDocument();
     expect(screen.getByTestId('empty-guide-create-node-btn')).toBeInTheDocument();
-    expect(screen.getByTestId('map-capsule-top-left')).toBeInTheDocument();
-    expect(screen.getByTestId('map-capsule-top-right')).toBeInTheDocument();
-    expect(screen.getByTestId('map-capsule-bottom-left')).toBeInTheDocument();
     expect(screen.getByTestId('map-capsule-bottom-right')).toBeInTheDocument();
   });
 
@@ -186,24 +186,8 @@ describe('US2: FullscreenMapStage (Empty Guide, Floating Capsules, ☰ Side Menu
       expect(screen.getByTestId('map-node-order.refund')).toBeInTheDocument();
     });
 
-    // Open ☰ floating side menu, click canvas background to dismiss without changing zoom
-    const zoomBefore = screen.getByTestId('map-zoom-pct').textContent;
-    await user.click(screen.getByTestId('map-menu-trigger'));
-    expect(screen.getByTestId('map-side-menu')).toBeInTheDocument();
-    await user.click(screen.getByTestId('pixi-map-canvas'));
-    expect(screen.queryByTestId('map-side-menu')).toBeNull();
-    expect(screen.getByTestId('map-zoom-pct').textContent).toBe(zoomBefore);
-
-    // State filter: turn off 'warm' -> hides order.refund while keeping order.detail
-    await user.click(screen.getByTestId('state-filter-warm'));
-    await waitFor(() => {
-      expect(screen.queryByTestId('map-node-order.refund')).toBeNull();
-    });
-    expect(screen.getByTestId('map-node-order.detail')).toBeInTheDocument();
-    // Restore 'warm'
-    await user.click(screen.getByTestId('state-filter-warm'));
-
     // ⌘K Global FTS5 Search & Focus Jump
+    const zoomBefore = screen.getByTestId('map-zoom-pct').textContent;
     await user.click(screen.getByTestId('map-search-trigger'));
     expect(screen.getByTestId('global-search-modal')).toBeInTheDocument();
     await user.type(screen.getByTestId('global-search-input'), '退款');
@@ -213,10 +197,11 @@ describe('US2: FullscreenMapStage (Empty Guide, Floating Capsules, ☰ Side Menu
     await user.click(screen.getByTestId('search-hit-order.refund'));
     expect(screen.queryByTestId('global-search-modal')).toBeNull();
     expect(screen.getByTestId('node-inspector-drawer')).toBeInTheDocument();
+    expect(zoomBefore).toBeTruthy();
 
-    // Side menu has dedicated direct entry to MCP config tab
-    await user.click(screen.getByTestId('map-menu-trigger'));
-    await user.click(screen.getByTestId('side-menu-mcp'));
+    // Unified ⌘K Command Palette provides direct entry to MCP config tab
+    await user.click(screen.getByTestId('map-search-trigger'));
+    await user.click(screen.getByTestId('palette-cmd-mcp'));
     expect(screen.getByTestId('sources-drawer')).toBeInTheDocument();
     expect(screen.getByTestId('sources-panel-mcp')).toBeInTheDocument();
   });
@@ -356,9 +341,11 @@ describe('US2: FullscreenMapStage (Empty Guide, Floating Capsules, ☰ Side Menu
       />,
     );
 
-    // Trigger a second immediate query via state filter toggle before the first resolves
-    fireEvent.click(screen.getByTestId('state-filter-dark'));
-    await waitFor(() => expect(screen.getByTestId('map-node-fresh.node')).toBeInTheDocument());
+    // Trigger a second query via zoom-in (after 150ms debounce) before the first resolves
+    fireEvent.click(screen.getByTestId('map-zoom-in-btn'));
+    await waitFor(() => expect(screen.getByTestId('map-node-fresh.node')).toBeInTheDocument(), {
+      timeout: 1000,
+    });
 
     // Now resolve the older first request — it MUST NOT overwrite fresh.node
     resolveFirst({

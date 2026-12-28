@@ -216,17 +216,6 @@ export function useMapStageController({
     });
   }, [engineBridge]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setSearchOpen(true);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
-
   const selectedNode = useMemo(
     () => nodes.find((n) => n.nodeId === selectedNodeId) ?? null,
     [nodes, selectedNodeId],
