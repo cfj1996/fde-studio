@@ -1,3 +1,4 @@
+import React, { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -218,5 +219,42 @@ describe('US2: FullscreenMapStage (Empty Guide, Floating Capsules, ☰ Side Menu
     await user.click(screen.getByTestId('side-menu-mcp'));
     expect(screen.getByTestId('sources-drawer')).toBeInTheDocument();
     expect(screen.getByTestId('sources-panel-mcp')).toBeInTheDocument();
+  });
+
+  it('does not trigger infinite mapQueryViewport loop when parent passes inline onProjectStatsUpdated updating state', async () => {
+    const baseBridge = createInMemoryStudioEngineBridge({
+      projects: [{ summary: EMPTY_PROJECT, pack: EMPTY_PACK, nodes: [], edges: [] }],
+    });
+    const mapQuerySpy = vi.spyOn(baseBridge, 'mapQueryViewport');
+
+    const Wrapper: React.FC = () => {
+      const [proj, setProj] = useState<ProjectCardSummary>(EMPTY_PROJECT);
+      return (
+        <FullscreenMapStage
+          project={proj}
+          pack={EMPTY_PACK}
+          globalDocs={[]}
+          localOverrides={{}}
+          engineBridge={baseBridge}
+          onPackChange={vi.fn()}
+          onLocalOverridesChange={vi.fn()}
+          onBackToProjects={vi.fn()}
+          onOpenGlobalKb={vi.fn()}
+          onPromoteToGlobalKb={vi.fn()}
+          onProjectStatsUpdated={(stats) => {
+            setProj((prev) => ({
+              ...prev,
+              litCount: stats.litCount,
+              totalCount: stats.totalCount,
+              pendingProposalCount: stats.pendingProposals,
+            }));
+          }}
+        />
+      );
+    };
+
+    render(<Wrapper />);
+    await new Promise((r) => setTimeout(r, 80));
+    expect(mapQuerySpy.mock.calls.length).toBeLessThanOrEqual(2);
   });
 });

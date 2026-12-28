@@ -54,6 +54,8 @@ export function useMapStageController({
 }: UseMapStageControllerParams) {
   const [viewport, setViewport] = useState<ViewportState>(initialViewport);
   const savedViewportBeforeL3 = useRef<ViewportState | null>(null);
+  const onProjectStatsUpdatedRef = useRef(onProjectStatsUpdated);
+  onProjectStatsUpdatedRef.current = onProjectStatsUpdated;
 
   const [nodes, setNodes] = useState<MapNodeView[]>([]);
   const [edges, setEdges] = useState<MapEdgeView[]>([]);
@@ -134,9 +136,9 @@ export function useMapStageController({
     setNodes(res.nodes);
     setEdges(res.edges);
     setStats(res.stats);
-    onProjectStatsUpdated?.(res.stats);
+    onProjectStatsUpdatedRef.current?.(res.stats);
     return res;
-  }, [engineBridge, project.packDir, viewport, stateFilter, onProjectStatsUpdated]);
+  }, [engineBridge, project.packDir, viewport, stateFilter]);
 
   const refreshSources = useCallback(async () => {
     if (engineBridge.listSources) {

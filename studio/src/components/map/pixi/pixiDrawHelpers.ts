@@ -94,7 +94,9 @@ export interface PixiDrawSceneParams {
 export async function renderPixiScene(params: PixiDrawSceneParams): Promise<void> {
   const PIXI = await import('pixi.js');
   const stage = params.stage as InstanceType<typeof PIXI.Container>;
-  stage.removeChildren();
+  for (const child of stage.removeChildren()) {
+    child.destroy({ children: true });
+  }
 
   // When DOM renders crisp FigJam/Dify cards (<= 300 visible nodes), keep WebGL stage clean
   // so there is zero double-border ghosting; switch to WebGL batching automatically at >300 nodes.

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import type {
   BusinessPack,
   EffectiveStudioPolicy,
@@ -81,6 +81,11 @@ export const FullscreenMapStage: React.FC<FullscreenMapStageProps> = ({
     onProjectStatsUpdated,
   });
 
+  const selectedNodeIds = useMemo(
+    () => (ctrl.selectedNodeId ? [ctrl.selectedNodeId] : []),
+    [ctrl.selectedNodeId],
+  );
+
   if (ctrl.l3CapId) {
     return (
       <div
@@ -135,7 +140,7 @@ export const FullscreenMapStage: React.FC<FullscreenMapStageProps> = ({
         nodes={ctrl.nodes}
         edges={ctrl.edges}
         viewport={ctrl.viewport}
-        selectedNodeIds={ctrl.selectedNodeId ? [ctrl.selectedNodeId] : []}
+        selectedNodeIds={selectedNodeIds}
         hoveredNodeId={ctrl.hoveredNodeId}
         highlightedNodeIds={ctrl.highlightedNodeIds}
         highlightedEdgeIds={ctrl.highlightedEdgeIds}

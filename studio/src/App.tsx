@@ -127,16 +127,22 @@ export const App: React.FC<AppProps> = ({
         onPromoteToGlobalKb={kb.promoteToGlobalKb}
         onL3DirtyChange={(dirty) => ws.tenantStore.setL3DraftDirty(dirty)}
         onProjectStatsUpdated={(stats) => {
-          ws.setActiveProject((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  litCount: stats.litCount,
-                  totalCount: stats.totalCount,
-                  pendingProposalCount: stats.pendingProposals,
-                }
-              : prev,
-          );
+          ws.setActiveProject((prev) => {
+            if (
+              !prev ||
+              (prev.litCount === stats.litCount &&
+                prev.totalCount === stats.totalCount &&
+                prev.pendingProposalCount === stats.pendingProposals)
+            ) {
+              return prev;
+            }
+            return {
+              ...prev,
+              litCount: stats.litCount,
+              totalCount: stats.totalCount,
+              pendingProposalCount: stats.pendingProposals,
+            };
+          });
         }}
       />
     );
