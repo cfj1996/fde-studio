@@ -6,46 +6,33 @@ use std::fs;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
+use crate::lang_registry::{detect_file, load_project_profile, ExtractorKind, ProjectProfile};
 use crate::map_db::{now_rfc3339, MapDb};
+use crate::recognition::model::FileInventoryEntry;
 
-use super::lang_go::parse_go_file;
-use super::lang_java::parse_java_file;
-use super::lang_ts::parse_ts_file;
-use super::types::{
-    normalize_http_path, GraphIndexSummary, ParsedFileGraph, MAX_LOW_CONFIDENCE_FANOUT,
+use super::store_writes::{
+    delete_recognition_for_file_tx, parse_with_extractor, replace_call_sites_for_file_tx,
+    replace_file_imports_for_file_tx, upsert_file_inventory_tx,
 };
+use super::types::{normalize_http_path, GraphIndexSummary, MAX_LOW_CONFIDENCE_FANOUT};
 
-fn detect_ast_language(path: &Path) -> Option<&'static str> {
-    match path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .as_deref()
-    {
-        Some("java") => Some("java"),
-        Some("go") => Some("go"),
-        Some("ts") | Some("js") => Some("ts"),
-        Some("tsx") | Some("jsx") => Some("tsx"),
-        _ => None,
-    }
-}
-
-fn parse_by_language(lang: &str, source_id: &str, rel_path: &str, content: &str) -> ParsedFileGraph {
-    match lang {
-        "java" => parse_java_file(source_id, rel_path, content),
-        "go" => parse_go_file(source_id, rel_path, content),
-        "ts" => parse_ts_file(source_id, rel_path, content, false),
-        "tsx" => parse_ts_file(source_id, rel_path, content, true),
-        _ => ParsedFileGraph::default(),
-    }
-}
-
-/// Incrementally parses Java/Go/TS/JS files in `repo_dir` via Tree-sitter directly into
-/// `.fde/index.sqlite` (`code_files`, `code_symbols`, `code_edges`), skipping unchanged files.
+/// Incrementally parses repository files via `lang_registry` + Tree-sitter directly into
+/// `.fde/index.sqlite` (`code_files`, `code_symbols`, `code_edges`, `file_inventory`,
+/// `file_imports`, `call_sites`), skipping unchanged files.
 pub fn index_repo_into_code_graph(
     db: &mut MapDb,
     source_id: &str,
     repo_dir: &Path,
+) -> Result<GraphIndexSummary, String> {
+    let profile = load_project_profile(repo_dir, &Default::default(), &[], &[]);
+    index_repo_with_profile(db, source_id, repo_dir, &profile)
+}
+
+pub fn index_repo_with_profile(
+    db: &mut MapDb,
+    source_id: &str,
+    repo_dir: &Path,
+    profile: &ProjectProfile,
 ) -> Result<GraphIndexSummary, String> {
     if !repo_dir.exists() {
         return Err(format!("repo_dir does not exist: {}", repo_dir.display()));
@@ -97,14 +84,16 @@ pub fn index_repo_into_code_graph(
             continue;
         }
         let path = entry.path();
-        let Some(lang) = detect_ast_language(path) else {
-            continue;
-        };
         let rel = path
             .strip_prefix(repo_dir)
             .unwrap_or(path)
             .to_string_lossy()
             .replace('\\', "/");
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
         seen_paths.insert(rel.clone());
         summary.files_scanned += 1;
 
@@ -113,9 +102,6 @@ pub fn index_repo_into_code_graph(
             Err(_) => continue,
         };
         let size = meta.len();
-        if size > 2 * 1024 * 1024 {
-            continue; // skip generated >2MB single files
-        }
         let mtime_nanos = meta
             .modified()
             .ok()
@@ -130,11 +116,33 @@ pub fn index_repo_into_code_graph(
             }
         }
 
-        let content = match fs::read_to_string(path) {
-            Ok(c) => c,
-            Err(_) => continue,
+        let raw_bytes = if size > (2 * 1024 * 1024) as u64 {
+            vec![0u8; 2 * 1024 * 1024 + 1]
+        } else {
+            match fs::read(path) {
+                Ok(b) => b,
+                Err(_) => continue,
+            }
         };
-        let sha = hex::encode(Sha256::digest(content.as_bytes()));
+        let decision = detect_file(&rel, &raw_bytes, profile);
+        let inv_entry = FileInventoryEntry {
+            source_id: source_id.to_string(),
+            file_path: rel.clone(),
+            ext,
+            language: decision.language.as_str().to_string(),
+            extractor: decision.extractor.as_str().to_string(),
+            status: decision.status.clone(),
+            reason: decision.reason.clone(),
+            decided_by: decision.decided_by.clone(),
+        };
+        upsert_file_inventory_tx(&tx, &inv_entry)?;
+
+        if decision.status == "excluded" || decision.extractor == ExtractorKind::None {
+            continue;
+        }
+
+        let content = String::from_utf8_lossy(&raw_bytes);
+        let sha = hex::encode(Sha256::digest(&raw_bytes));
         if let Some((_, _, prev_sha)) = existing_files.get(&rel) {
             if *prev_sha == sha {
                 let _ = tx.execute(
@@ -152,7 +160,11 @@ pub fn index_repo_into_code_graph(
         tx.execute("DELETE FROM code_edges WHERE file_path = ?1 AND source_id = ?2", params![rel, source_id])
             .map_err(|e| format!("delete old edges: {e}"))?;
 
-        let parsed = parse_by_language(lang, source_id, &rel, &content);
+        let (parsed, file_imports, call_sites) =
+            parse_with_extractor(decision.extractor, source_id, &rel, &content);
+        replace_file_imports_for_file_tx(&tx, source_id, &rel, &file_imports)?;
+        replace_call_sites_for_file_tx(&tx, source_id, &rel, &call_sites)?;
+        let lang = decision.language.as_str();
         for sym in &parsed.symbols {
             tx.execute(
                 r#"
@@ -221,6 +233,7 @@ pub fn index_repo_into_code_graph(
             let _ = tx.execute("DELETE FROM code_files WHERE file_path = ?1 AND source_id = ?2", params![old_path, source_id]);
             let _ = tx.execute("DELETE FROM code_symbols WHERE file_path = ?1 AND source_id = ?2", params![old_path, source_id]);
             let _ = tx.execute("DELETE FROM code_edges WHERE file_path = ?1 AND source_id = ?2", params![old_path, source_id]);
+            delete_recognition_for_file_tx(&tx, source_id, old_path);
         }
     }
 
@@ -438,6 +451,7 @@ pub fn post_ingest_code_graph_hook(pack_dir: &Path, source_id: &str, kind: &str,
         let p = Path::new(raw_locator);
         let target = if p.is_absolute() { p.to_path_buf() } else { pack_dir.join(p) };
         if target.is_dir() {
+            crate::recognition::save_local_source_path(pack_dir, source_id, &target);
             let _ = index_repo_into_code_graph(&mut db, source_id, &target);
         }
     } else if matches!(kind, "openapi" | "mcp_dev") {

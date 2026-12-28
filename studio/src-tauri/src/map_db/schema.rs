@@ -235,6 +235,7 @@ impl MapDb {
                 "#,
             )
             .map_err(|e| format!("init map_db schema: {e}"))?;
+        super::schema_recognition::init_recognition_schema(&self.conn)?;
         Ok(())
     }
 }

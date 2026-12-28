@@ -1,11 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import type {
+  FeatureDetail,
   LightingCheckItem,
   LightingEvaluationResult,
   MapNodeView,
   NodeCallChainResponse,
+  OperationLightResult,
 } from '../../types/workbench';
 import { NodeCallChainSection } from './NodeCallChainSection';
+import { FeatureOperationsSection } from './inspector/FeatureOperationsSection';
+import { PermissionKeyField } from './inspector/PermissionKeyField';
+import { KnowledgeSection } from './inspector/KnowledgeSection';
 
 export interface NodeInspectorDrawerProps {
   node: MapNodeView | null;
@@ -19,6 +24,16 @@ export interface NodeInspectorDrawerProps {
   onEnterL3: () => void;
   onRunInlineSimulate: () => void;
   onLoadCallChain?: (nodeId: string) => Promise<NodeCallChainResponse>;
+  onLoadFeatureDetail?: (nodeId: string) => Promise<FeatureDetail>;
+  onUpdatePermissionKey?: (
+    nodeId: string,
+    permissionKey: string,
+  ) => Promise<{ permissionKey: string; lockedFields: string[] }>;
+  onSetOperationLight?: (
+    nodeId: string,
+    opKey: string,
+    lit: boolean,
+  ) => Promise<OperationLightResult>;
   inlineSimResult?: { ok: boolean; summary: string } | null;
 }
 
@@ -41,15 +56,37 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   onEnterL3,
   onRunInlineSimulate,
   onLoadCallChain,
+  onLoadFeatureDetail,
+  onUpdatePermissionKey,
+  onSetOperationLight,
   inlineSimResult = null,
 }) => {
   const [titleDraft, setTitleDraft] = useState('');
   const [subtitleDraft, setSubtitleDraft] = useState('');
+  const [featureDetail, setFeatureDetail] = useState<FeatureDetail | null>(null);
 
   useEffect(() => {
     setTitleDraft(node?.title ?? '');
     setSubtitleDraft(node?.subtitle ?? '');
   }, [node?.nodeId, node?.title, node?.subtitle]);
+
+  useEffect(() => {
+    if (!node || node.level !== 2 || !onLoadFeatureDetail) {
+      setFeatureDetail(null);
+      return;
+    }
+    let cancelled = false;
+    void onLoadFeatureDetail(node.nodeId)
+      .then((d) => {
+        if (!cancelled) setFeatureDetail(d);
+      })
+      .catch(() => {
+        if (!cancelled) setFeatureDetail(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [node?.nodeId, node?.level, onLoadFeatureDetail]);
 
   if (!node) return null;
 
@@ -211,6 +248,42 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
           </div>
         )}
       </section>
+
+      {node.level === 2 && featureDetail && onUpdatePermissionKey && (
+        <PermissionKeyField
+          permissionKey={featureDetail.permissionKey}
+          lockedFields={featureDetail.lockedFields}
+          readOnly={readOnly}
+          onSave={async (pk) => {
+            const res = await onUpdatePermissionKey(node.nodeId, pk);
+            setFeatureDetail((prev) =>
+              prev ? { ...prev, permissionKey: res.permissionKey, lockedFields: res.lockedFields } : prev,
+            );
+            return res;
+          }}
+        />
+      )}
+
+      {node.level === 2 && featureDetail && (
+        <FeatureOperationsSection
+          operations={featureDetail.operations}
+          readOnly={readOnly}
+          onSetOperationLight={
+            onSetOperationLight
+              ? async (opKey, lit) => {
+                  const res = await onSetOperationLight(node.nodeId, opKey, lit);
+                  if (onLoadFeatureDetail) {
+                    const fresh = await onLoadFeatureDetail(node.nodeId);
+                    setFeatureDetail(fresh);
+                  }
+                  return res;
+                }
+              : undefined
+          }
+        />
+      )}
+
+      {node.level === 2 && featureDetail && <KnowledgeSection items={featureDetail.knowledge} />}
 
       {node.level === 2 && onLoadCallChain && (
         <NodeCallChainSection nodeId={node.nodeId} onLoadCallChain={onLoadCallChain} />

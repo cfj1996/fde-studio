@@ -309,9 +309,15 @@ export const MapNodeCard: React.FC<MapNodeCardProps> = ({
             color: roleBadge.color,
           }}
         >
-          {roleBadge.label} · {node.factCount || 0} 资料
+          {node.operationCount !== undefined
+            ? `⚡ ${node.litOperationCount ?? 0}/${node.operationCount} 接口${node.confirmedContractCount ? ` · ✓${node.confirmedContractCount}` : ''}${node.knowledgeCount ? ` · 📄${node.knowledgeCount}` : ''}`
+            : `${roleBadge.label} · ${node.factCount || 0} 资料`}
         </span>
-        {node.sourceRemovedWarning ? (
+        {node.permissionKey ? (
+          <span className="mono" style={{ fontSize: 10, color: '#475569' }} title={node.permissionKey}>
+            🔑 {node.permissionKey.slice(0, 16)}
+          </span>
+        ) : node.sourceRemovedWarning ? (
           <span style={{ fontSize: 10, fontWeight: 600, color: '#dc2626' }}>⚠ 源资料消失</span>
         ) : node.missingCount > 0 && node.lightState === 'warm' ? (
           <span style={{ fontSize: 10.5, fontWeight: 600, color: '#b45309' }}>

@@ -54,6 +54,12 @@ export interface MapNodeView {
   h: number;
   lastReleasedVersion?: string | null;
   sourceRemovedWarning?: boolean;
+  operationCount?: number;
+  litOperationCount?: number;
+  confirmedContractCount?: number;
+  knowledgeCount?: number;
+  routePath?: string | null;
+  permissionKey?: string | null;
   updatedAt: string;
 }
 

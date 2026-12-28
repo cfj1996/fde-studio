@@ -5,10 +5,12 @@ pub mod git_ops;
 pub mod guard;
 pub mod hub_client;
 pub mod ingestion;
+pub mod lang_registry;
 pub mod layout_engine;
 pub mod llm;
 pub mod map_db;
 pub mod mcp_dev_client;
+pub mod recognition;
 pub mod subset_packager;
 pub mod widget_build;
 pub mod workspace_store;
@@ -386,6 +388,15 @@ pub fn run() {
             ingestion::source_probe_mcp,
             ingestion::source_remove,
             ingestion::source_list,
+            ingestion::source_set_role,
+            recognition::recognition_preview,
+            recognition::recognition_apply,
+            recognition::map_rebuild,
+            recognition::feature_get_detail,
+            recognition::feature_update_permission_key,
+            recognition::operation_set_light,
+            recognition::recognition_settings_get,
+            recognition::recognition_settings_set,
             diff_engine::map_generate_or_diff,
             diff_engine::proposals_list,
             diff_engine::proposals_resolve,

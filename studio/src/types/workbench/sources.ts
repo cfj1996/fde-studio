@@ -14,6 +14,8 @@ export type SourceKind =
 
 export type SourceStatus = 'ready' | 'indexing' | 'paused' | 'error';
 
+import type { EffectiveSourceRole, SourceRole } from './recognition';
+
 export interface SourceRecord {
   sourceId: string;
   kind: SourceKind;
@@ -26,6 +28,8 @@ export interface SourceRecord {
   factCount: number;
   lastSyncedAt: string;
   activeJobId?: string | null;
+  role?: SourceRole;
+  effectiveRole?: EffectiveSourceRole;
 }
 
 export type SourcesDrawerTab = 'local' | 'remote' | 'mcp' | 'ai_plan';

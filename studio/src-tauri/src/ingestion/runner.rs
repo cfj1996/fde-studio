@@ -216,6 +216,9 @@ pub fn run_source_ingestion_sync(
                     error_message: None,
                     fact_count: count,
                     last_synced_at: now_rfc3339(),
+                    role: "auto".to_string(),
+                    effective_role: crate::recognition::resolve_effective_source_role(kind, "auto")
+                        .to_string(),
                 },
                 job_id,
                 facts,
@@ -434,6 +437,9 @@ pub fn source_add_and_index_core(
             error_message: None,
             fact_count: 0,
             last_synced_at: now,
+            role: "auto".to_string(),
+            effective_role: crate::recognition::resolve_effective_source_role(kind, "auto")
+                .to_string(),
         },
         job_id,
     })

@@ -33,6 +33,8 @@ pub struct ReleaseClosurePreview {
     #[serde(rename = "includedGlobalKBRefs")]
     pub included_global_kb_refs: Vec<GlobalKBRef>,
     pub stripped_dangling_edges: Vec<StrippedDanglingEdge>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub expanded_from: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

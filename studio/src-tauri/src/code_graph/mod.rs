@@ -1,8 +1,10 @@
 pub mod lang_go;
 pub mod lang_java;
 pub mod lang_ts;
+pub mod lang_ts_imports;
 pub mod query;
 pub mod store;
+pub mod store_writes;
 pub mod types;
 
 #[cfg(test)]
@@ -13,7 +15,8 @@ pub use query::{
     update_edge_verification,
 };
 pub use store::{
-    align_code_routes_with_facts, index_repo_into_code_graph, post_ingest_code_graph_hook,
+    align_code_routes_with_facts, index_repo_into_code_graph, index_repo_with_profile,
+    post_ingest_code_graph_hook,
 };
 pub use types::{
     normalize_http_path, CallChainNode, CodeEdge, CodeGraphSubgraph, CodeSymbol,

@@ -3,8 +3,10 @@ import type {
   IngestionProgressEvent,
   SourceKind,
   SourceRecord,
+  SourceRole,
 } from '../../../types/workbench';
 import { KIND_BADGE_LABEL } from './sourceCommandUtils';
+import { McpRoleSelect } from './McpRoleSelect';
 
 export interface SourceRecordCardProps {
   source: SourceRecord;
@@ -13,6 +15,7 @@ export interface SourceRecordCardProps {
   allowRefresh?: boolean;
   onRefresh?: (input: { kind: SourceKind; name: string; locator: string }) => void;
   onRemove?: (sourceId: string) => void;
+  onSetRole?: (sourceId: string, role: SourceRole) => Promise<void> | void;
   onControlJob: (jobId: string, action: 'pause' | 'resume' | 'cancel') => void;
 }
 
@@ -23,6 +26,7 @@ export const SourceRecordCard: React.FC<SourceRecordCardProps> = ({
   allowRefresh = false,
   onRefresh,
   onRemove,
+  onSetRole,
   onControlJob,
 }) => {
   const pct =
@@ -83,6 +87,19 @@ export const SourceRecordCard: React.FC<SourceRecordCardProps> = ({
           : `抽取事实：${source.factCount} 条`}{' '}
         · 指纹：{source.digest.slice(0, 18)}
       </div>
+
+      {onSetRole && (
+        <div style={{ marginTop: 4 }}>
+          <McpRoleSelect
+            sourceId={source.sourceId}
+            kind={source.kind}
+            role={source.role}
+            effectiveRole={source.effectiveRole}
+            disabled={busy}
+            onChangeRole={onSetRole}
+          />
+        </div>
+      )}
 
       {source.errorMessage && (
         <div className="notice-danger top-gap" role="alert">

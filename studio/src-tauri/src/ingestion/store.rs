@@ -241,7 +241,7 @@ pub fn source_list_core(pack_dir: &Path) -> Result<SourceListResponse, String> {
         .conn()
         .prepare(
             r#"
-            SELECT source_id, kind, name, locator, digest, base_revision, status, error_message, fact_count, last_synced_at
+            SELECT source_id, kind, name, locator, digest, base_revision, status, error_message, fact_count, last_synced_at, COALESCE(role, 'auto')
             FROM sources
             ORDER BY last_synced_at DESC, source_id ASC
             "#,
@@ -249,9 +249,13 @@ pub fn source_list_core(pack_dir: &Path) -> Result<SourceListResponse, String> {
         .map_err(|e| format!("prepare source_list: {e}"))?;
     let rows = stmt
         .query_map([], |r| {
+            let kind: String = r.get(1)?;
+            let role: String = r.get(10)?;
+            let effective_role =
+                crate::recognition::resolve_effective_source_role(&kind, &role).to_string();
             Ok(SourceRecord {
                 source_id: r.get(0)?,
-                kind: r.get(1)?,
+                kind,
                 name: r.get(2)?,
                 locator: r.get(3)?,
                 digest: r.get(4)?,
@@ -260,6 +264,8 @@ pub fn source_list_core(pack_dir: &Path) -> Result<SourceListResponse, String> {
                 error_message: r.get(7)?,
                 fact_count: r.get::<_, i64>(8)?.max(0) as usize,
                 last_synced_at: r.get(9)?,
+                role,
+                effective_role,
             })
         })
         .map_err(|e| format!("query source_list: {e}"))?;
@@ -269,6 +275,38 @@ pub fn source_list_core(pack_dir: &Path) -> Result<SourceListResponse, String> {
         sources.push(r.map_err(|e| format!("read source row: {e}"))?);
     }
     Ok(SourceListResponse { sources })
+}
+
+pub fn source_set_role_core(
+    pack_dir: &Path,
+    source_id: &str,
+    role: &str,
+) -> Result<SourceRecord, String> {
+    let norm = role.trim().to_ascii_lowercase();
+    if !matches!(
+        norm.as_str(),
+        "auto" | "structure" | "contract" | "knowledge" | "tooling"
+    ) {
+        return Err(format!(
+            "INVALID_SOURCE_ROLE: unsupported role '{role}' (expected auto|structure|contract|knowledge|tooling)"
+        ));
+    }
+    let db = MapDb::open_for_pack(pack_dir)?;
+    let changed = db
+        .conn()
+        .execute(
+            "UPDATE sources SET role = ?1 WHERE source_id = ?2",
+            params![norm, source_id],
+        )
+        .map_err(|e| format!("update source role: {e}"))?;
+    if changed == 0 {
+        return Err(format!("SOURCE_NOT_FOUND: source '{source_id}' does not exist"));
+    }
+    let list = source_list_core(pack_dir)?;
+    list.sources
+        .into_iter()
+        .find(|s| s.source_id == source_id)
+        .ok_or_else(|| format!("SOURCE_NOT_FOUND: source '{source_id}' not found after update"))
 }
 
 pub fn source_list_unmapped_facts_core(

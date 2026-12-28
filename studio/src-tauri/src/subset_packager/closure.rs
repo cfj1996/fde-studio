@@ -270,7 +270,58 @@ pub(crate) fn compute_closure(
         included_pack_docs: included_pack_docs.into_iter().collect(),
         included_global_kb_refs,
         stripped_dangling_edges,
+        expanded_from: BTreeMap::new(),
     }
+}
+
+fn slugify_op_key(op_key: &str) -> String {
+    let mut out = String::new();
+    let mut prev_us = false;
+    for ch in op_key.strip_prefix("op:").unwrap_or(op_key).chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_us = false;
+        } else if !prev_us && !out.is_empty() {
+            out.push('_');
+            prev_us = true;
+        }
+    }
+    let trimmed = out.trim_matches('_').to_string();
+    if trimmed.is_empty() { "op".to_string() } else { trimmed }
+}
+
+pub fn expand_feature_ids_to_lit_operations(
+    pack_dir: &Path,
+    capability_ids: &[String],
+) -> (Vec<String>, BTreeMap<String, Vec<String>>) {
+    let Ok(db) = crate::map_db::MapDb::open_for_pack(pack_dir) else {
+        return (capability_ids.to_vec(), BTreeMap::new());
+    };
+    let mut expanded_ids: Vec<String> = Vec::new();
+    let mut expanded_from: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for cid in capability_ids {
+        if let Ok(feat_key) = crate::recognition::resolve_feature_key_for_map_node(&db, cid) {
+            if let Ok(mut stmt) = db.conn().prepare(
+                "SELECT op_key FROM feature_operations WHERE feature_key = ?1 AND relation = 'owned' AND light_state IN ('lit','released') ORDER BY op_key",
+            ) {
+                let ops: Vec<String> = stmt
+                    .query_map(rusqlite::params![feat_key], |r| r.get::<_, String>(0))
+                    .ok()
+                    .map(|rows| rows.flatten().collect())
+                    .unwrap_or_default();
+                let mut mapped = Vec::new();
+                for op_key in ops {
+                    let cap_id = format!("{cid}.{}", slugify_op_key(&op_key));
+                    mapped.push(cap_id.clone());
+                    expanded_ids.push(cap_id);
+                }
+                expanded_from.insert(cid.clone(), mapped);
+                continue;
+            }
+        }
+        expanded_ids.push(cid.clone());
+    }
+    (expanded_ids, expanded_from)
 }
 
 pub fn release_preview_closure_core(
@@ -278,7 +329,10 @@ pub fn release_preview_closure_core(
     capability_ids: &[String],
 ) -> Result<ReleaseClosurePreview, String> {
     let assets = load_pack_assets(pack_dir)?;
-    Ok(compute_closure(&assets, capability_ids))
+    let (expanded_ids, expanded_from) = expand_feature_ids_to_lit_operations(pack_dir, capability_ids);
+    let mut preview = compute_closure(&assets, &expanded_ids);
+    preview.expanded_from = expanded_from;
+    Ok(preview)
 }
 
 pub(crate) fn strip_dangling_edges_from_capability(

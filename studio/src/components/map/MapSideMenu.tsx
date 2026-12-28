@@ -15,6 +15,8 @@ export interface MapSideMenuProps {
   onOpenProposals: () => void;
   onOpenVersionHistory: () => void;
   onOpenLocalOverrides: () => void;
+  onOpenRecognitionSettings?: () => void;
+  onRebuildMap?: () => Promise<void> | void;
 }
 
 export const MapSideMenu: React.FC<MapSideMenuProps> = ({
@@ -31,6 +33,8 @@ export const MapSideMenu: React.FC<MapSideMenuProps> = ({
   onOpenProposals,
   onOpenVersionHistory,
   onOpenLocalOverrides,
+  onOpenRecognitionSettings,
+  onRebuildMap,
 }) => {
   useEffect(() => {
     if (!open) return;
@@ -193,6 +197,34 @@ export const MapSideMenu: React.FC<MapSideMenuProps> = ({
       >
         ⚙️ 环境与本地覆盖 (.fde-local.json)
       </button>
+      {onOpenRecognitionSettings && (
+        <button
+          type="button"
+          className="btn-secondary"
+          data-testid="side-menu-recognition-settings"
+          style={{ textAlign: 'left' }}
+          onClick={() => {
+            onClose();
+            onOpenRecognitionSettings();
+          }}
+        >
+          🧭 识别规则配置 (.fde/recognition.json)
+        </button>
+      )}
+      {onRebuildMap && (
+        <button
+          type="button"
+          className="btn-secondary"
+          data-testid="side-menu-rebuild-map"
+          style={{ textAlign: 'left' }}
+          onClick={() => {
+            onClose();
+            void onRebuildMap();
+          }}
+        >
+          🔄 重建地图（按新骨架算法）
+        </button>
+      )}
     </aside>
   );
 };

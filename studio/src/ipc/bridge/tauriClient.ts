@@ -6,11 +6,17 @@
 import type {
   ApplyPlanResult,
   ChangeProposalView,
+  FeatureDetail,
   IngestionProgressEvent,
   MapMutateNodeResult,
   MapNodeView,
   MapPlanPreview,
+  MapRebuildResult,
   NodeCallChainResponse,
+  OperationLightResult,
+  RecognitionApplyResult,
+  RecognitionPreview,
+  RecognitionSettings,
   SourceFactView,
   SourceRecord,
   UnmappedFactsPage,
@@ -188,6 +194,59 @@ export function createTauriEngineBridge(
         () => fallbackAdapter.mapCreateManualNode(packDir, title, domainSlug),
       );
       return normalizeMapNodeView(raw as MapNodeView & { missing?: RawMissingItem[] });
+    },
+    recognitionPreview(request) {
+      return invokeOrFallback<RecognitionPreview>('recognition_preview', { request }, () =>
+        fallbackAdapter.recognitionPreview(request),
+      );
+    },
+    recognitionApply(packDir, previewId) {
+      return invokeOrFallback<RecognitionApplyResult>(
+        'recognition_apply',
+        { packDir, previewId },
+        () => fallbackAdapter.recognitionApply(packDir, previewId),
+      );
+    },
+    mapRebuild(packDir) {
+      return invokeOrFallback<MapRebuildResult>('map_rebuild', { packDir }, () =>
+        fallbackAdapter.mapRebuild(packDir),
+      );
+    },
+    featureGetDetail(packDir, nodeId) {
+      return invokeOrFallback<FeatureDetail>('feature_get_detail', { packDir, nodeId }, () =>
+        fallbackAdapter.featureGetDetail(packDir, nodeId),
+      );
+    },
+    featureUpdatePermissionKey(packDir, nodeId, permissionKey) {
+      return invokeOrFallback<{ permissionKey: string; lockedFields: string[] }>(
+        'feature_update_permission_key',
+        { packDir, nodeId, permissionKey },
+        () => fallbackAdapter.featureUpdatePermissionKey(packDir, nodeId, permissionKey),
+      );
+    },
+    operationSetLight(packDir, nodeId, opKey, lit) {
+      return invokeOrFallback<OperationLightResult>(
+        'operation_set_light',
+        { packDir, nodeId, opKey, lit },
+        () => fallbackAdapter.operationSetLight(packDir, nodeId, opKey, lit),
+      );
+    },
+    sourceSetRole(packDir, sourceId, role) {
+      return invokeOrFallback<SourceRecord>('source_set_role', { packDir, sourceId, role }, () =>
+        fallbackAdapter.sourceSetRole(packDir, sourceId, role),
+      );
+    },
+    recognitionSettingsGet(packDir) {
+      return invokeOrFallback<RecognitionSettings>('recognition_settings_get', { packDir }, () =>
+        fallbackAdapter.recognitionSettingsGet(packDir),
+      );
+    },
+    recognitionSettingsSet(packDir, settings) {
+      return invokeOrFallback<RecognitionSettings>(
+        'recognition_settings_set',
+        { packDir, settings },
+        () => fallbackAdapter.recognitionSettingsSet(packDir, settings),
+      );
     },
     async proposalsList(input) {
       const raw = await invokeOrFallback<{ items: ChangeProposalView[]; total: number }>(

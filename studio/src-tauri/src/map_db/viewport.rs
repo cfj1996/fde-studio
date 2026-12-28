@@ -49,8 +49,9 @@ impl MapDb {
             h: row.get(18)?,
             local_x,
             local_y,
-            last_released_version: row.get(20)?,
-            updated_at: row.get(21)?,
+            last_released_version: row.get(20)?, updated_at: row.get(21)?,
+            operation_count: None, lit_operation_count: None, confirmed_contract_count: None,
+            knowledge_count: None, route_path: None, permission_key: None,
         })
     }
 
@@ -383,13 +384,9 @@ impl MapDb {
             }
         }
 
+        self.enrich_feature_nodes(&mut nodes);
         let stats = self.compute_stats()?;
-        Ok(MapViewportResponse {
-            lod_level,
-            nodes,
-            edges,
-            stats,
-        })
+        Ok(MapViewportResponse { lod_level, nodes, edges, stats })
     }
 
     fn sanitize_fts_query(raw: &str) -> String {

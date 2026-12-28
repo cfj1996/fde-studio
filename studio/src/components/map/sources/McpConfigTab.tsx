@@ -6,6 +6,7 @@ import type {
   McpTransport,
   SourceKind,
   SourceRecord,
+  SourceRole,
 } from '../../../types/workbench';
 import {
   SLOW_RUNNER_BINS,
@@ -28,6 +29,7 @@ export interface McpConfigTabProps {
     options?: Record<string, unknown>;
   }) => Promise<void> | void;
   onRemoveSource?: (sourceId: string) => Promise<void> | void;
+  onSetSourceRole?: (sourceId: string, role: SourceRole) => Promise<void> | void;
   onProbeMcp?: (input: McpProbeInput) => Promise<McpProbeResult>;
   onControlJob: (jobId: string, action: 'pause' | 'resume' | 'cancel') => Promise<void> | void;
 }
@@ -38,6 +40,7 @@ export const McpConfigTab: React.FC<McpConfigTabProps> = ({
   busy = false,
   onAddSource,
   onRemoveSource,
+  onSetSourceRole,
   onProbeMcp,
   onControlJob,
 }) => {
@@ -367,6 +370,7 @@ export const McpConfigTab: React.FC<McpConfigTabProps> = ({
               job={src.activeJobId ? activeJobs[src.activeJobId] : undefined}
               busy={busy}
               onRemove={onRemoveSource ? (id) => void onRemoveSource(id) : undefined}
+              onSetRole={onSetSourceRole}
               onControlJob={(jobId, act) => void onControlJob(jobId, act)}
             />
           ))

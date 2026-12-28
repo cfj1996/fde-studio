@@ -7,8 +7,12 @@ import type {
   MapPlanRequest,
   McpProbeInput,
   McpProbeResult,
+  RecognitionApplyResult,
+  RecognitionPreview,
+  RecognitionPreviewRequest,
   SourceKind,
   SourceRecord,
+  SourceRole,
   SourcesDrawerTab,
 } from '../../types/workbench';
 import { isRemoteLocator } from './sources/sourceCommandUtils';
@@ -16,6 +20,7 @@ import { LocalSourcesTab } from './sources/LocalSourcesTab';
 import { RemoteSourcesTab } from './sources/RemoteSourcesTab';
 import { McpConfigTab } from './sources/McpConfigTab';
 import { AiMapGeneratorPanel } from './sources/AiMapGeneratorPanel';
+import { RecognitionPreviewPanel } from './sources/RecognitionPreviewPanel';
 
 export interface SourcesDrawerProps {
   open: boolean;
@@ -34,6 +39,7 @@ export interface SourcesDrawerProps {
     options?: Record<string, unknown>;
   }) => Promise<void> | void;
   onRemoveSource?: (sourceId: string) => Promise<void> | void;
+  onSetSourceRole?: (sourceId: string, role: SourceRole) => Promise<void> | void;
   onPickLocalPaths?: (mode: 'folder' | 'files') => Promise<string[]>;
   onInspectLocalPaths?: (paths: string[]) => Promise<LocalPathInspection[]>;
   onProbeMcp?: (input: McpProbeInput) => Promise<McpProbeResult>;
@@ -44,6 +50,9 @@ export interface SourcesDrawerProps {
   ) => Promise<void> | void;
   onPlanMapWithAi?: (request: MapPlanRequest) => Promise<MapPlanPreview>;
   onApplyPlanPreview?: (preview: MapPlanPreview) => Promise<ApplyPlanResult>;
+  onPreviewRecognition?: (request: RecognitionPreviewRequest) => Promise<RecognitionPreview>;
+  onApplyRecognition?: (previewId: string) => Promise<RecognitionApplyResult>;
+  onOpenRecognitionSettings?: () => void;
 }
 
 export const SourcesDrawer: React.FC<SourcesDrawerProps> = ({
@@ -58,6 +67,7 @@ export const SourcesDrawer: React.FC<SourcesDrawerProps> = ({
   onClose,
   onAddSource,
   onRemoveSource,
+  onSetSourceRole,
   onPickLocalPaths,
   onInspectLocalPaths,
   onProbeMcp,
@@ -65,6 +75,9 @@ export const SourcesDrawer: React.FC<SourcesDrawerProps> = ({
   onGenerateMap,
   onPlanMapWithAi,
   onApplyPlanPreview,
+  onPreviewRecognition,
+  onApplyRecognition,
+  onOpenRecognitionSettings,
 }) => {
   const [activeTab, setActiveTab] = useState<SourcesDrawerTab>(initialTab);
   const [aiMode, setAiMode] = useState<'deterministic_only' | 'ai_assisted'>('deterministic_only');
@@ -210,21 +223,35 @@ export const SourcesDrawer: React.FC<SourcesDrawerProps> = ({
               busy={busy}
               onAddSource={onAddSource}
               onRemoveSource={onRemoveSource}
+              onSetSourceRole={onSetSourceRole}
               onProbeMcp={onProbeMcp}
               onControlJob={onControlJob}
             />
           )}
 
-          {activeTab === 'ai_plan' && onPlanMapWithAi && onApplyPlanPreview && (
-            <AiMapGeneratorPanel
-              packDir={packDir}
-              sources={sources}
-              hubUrl={hubUrl}
-              accessToken={accessToken}
-              busy={busy}
-              onPlanMapWithAi={onPlanMapWithAi}
-              onApplyPlanPreview={onApplyPlanPreview}
-            />
+          {activeTab === 'ai_plan' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {onPreviewRecognition && onApplyRecognition && (
+                <RecognitionPreviewPanel
+                  packDir={packDir}
+                  busy={busy}
+                  onPreview={onPreviewRecognition}
+                  onApply={onApplyRecognition}
+                  onOpenSettings={onOpenRecognitionSettings}
+                />
+              )}
+              {onPlanMapWithAi && onApplyPlanPreview && (
+                <AiMapGeneratorPanel
+                  packDir={packDir}
+                  sources={sources}
+                  hubUrl={hubUrl}
+                  accessToken={accessToken}
+                  busy={busy}
+                  onPlanMapWithAi={onPlanMapWithAi}
+                  onApplyPlanPreview={onApplyPlanPreview}
+                />
+              )}
+            </div>
           )}
         </div>
 

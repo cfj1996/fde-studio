@@ -3,11 +3,13 @@ use std::path::{Path, PathBuf};
 use super::mcp::probe_mcp_core;
 use super::remote::inspect_local_paths_core;
 use super::runner::{source_add_and_index_core, source_control_job_core};
-use super::store::{source_list_core, source_list_unmapped_facts_core, source_remove_core};
+use super::store::{
+    source_list_core, source_list_unmapped_facts_core, source_remove_core, source_set_role_core,
+};
 use super::types::{
     McpProbeRequest, McpProbeResult, SourceAddAndIndexResponse, SourceControlJobResponse,
     SourceInspectLocalPathsResponse, SourceListResponse, SourceListUnmappedFactsResponse,
-    SourcePickLocalPathsResponse, SourceRemoveResponse,
+    SourcePickLocalPathsResponse, SourceRecord, SourceRemoveResponse,
 };
 
 #[tauri::command]
@@ -102,4 +104,13 @@ pub fn source_remove(pack_dir: String, source_id: String) -> Result<SourceRemove
 #[tauri::command]
 pub fn source_list(pack_dir: String) -> Result<SourceListResponse, String> {
     source_list_core(Path::new(&pack_dir))
+}
+
+#[tauri::command]
+pub fn source_set_role(
+    pack_dir: String,
+    source_id: String,
+    role: String,
+) -> Result<SourceRecord, String> {
+    source_set_role_core(Path::new(&pack_dir), &source_id, &role)
 }

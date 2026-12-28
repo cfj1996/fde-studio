@@ -7,6 +7,8 @@ pub mod mcp;
 pub mod mcp_stdio;
 pub mod openapi;
 pub mod remote;
+pub mod repo_fact_extract;
+pub mod repo_scan_cache;
 pub mod runner;
 pub mod scrub;
 pub mod store;

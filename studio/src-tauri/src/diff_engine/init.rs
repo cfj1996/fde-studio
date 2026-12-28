@@ -213,8 +213,65 @@ pub(crate) fn run_initialize_mode(
     origin: &str,
 ) -> Result<MapGenerateOrDiffResponse, String> {
     let db = MapDb::open_for_pack(pack_dir)?;
+    // If the project has any structure code_repo source, delegate to the 005 BSG recognition pipeline (T070)
+    let has_structure_code_repo: bool = db
+        .conn()
+        .prepare("SELECT source_id, kind, COALESCE(role,'auto') FROM sources WHERE kind = 'code_repo'")
+        .ok()
+        .and_then(|mut s| {
+            s.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .ok()
+            .map(|rows| {
+                rows.flatten().any(|(sid, kind, role)| {
+                    let in_scope = source_ids
+                        .map(|ids| ids.is_empty() || ids.iter().any(|x| x == &sid))
+                        .unwrap_or(true);
+                    in_scope
+                        && crate::recognition::resolve_effective_source_role(&kind, &role)
+                            == "structure"
+                })
+            })
+        })
+        .unwrap_or(false);
+    if has_structure_code_repo {
+        drop(db);
+        let req = crate::recognition::RecognitionPreviewRequest {
+            pack_dir: pack_dir.to_string_lossy().to_string(),
+            source_ids: source_ids.map(|s| s.to_vec()),
+            ai_refine: None,
+        };
+        if let Ok(preview) = crate::recognition::preview_recognition_core(&req) {
+            if !preview.domains.is_empty() {
+                let applied = crate::recognition::apply_recognition_core(pack_dir, &preview.preview_id)?;
+                return Ok(MapGenerateOrDiffResponse {
+                    created_nodes: applied.created_nodes + applied.updated_nodes,
+                    proposal_summary: ProposalSummary::default(),
+                });
+            }
+        }
+        let db = MapDb::open_for_pack(pack_dir)?;
+        let facts = load_facts_filtered(&db, source_ids)?;
+        drop(db);
+        return run_initialize_fallback(pack_dir, facts, ns, origin);
+    }
+
     let facts = load_facts_filtered(&db, source_ids)?;
     drop(db);
+    run_initialize_fallback(pack_dir, facts, ns, origin)
+}
+
+fn run_initialize_fallback(
+    pack_dir: &Path,
+    facts: Vec<LoadedFactRow>,
+    ns: &str,
+    origin: &str,
+) -> Result<MapGenerateOrDiffResponse, String> {
 
     let mut buckets: BTreeMap<String, Vec<LoadedFactRow>> = BTreeMap::new();
     for f in facts {

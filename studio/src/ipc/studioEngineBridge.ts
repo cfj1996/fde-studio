@@ -8,6 +8,7 @@ import type {
   ApplyPlanResult,
   ChangeProposalView,
   CreateProjectInput,
+  FeatureDetail,
   GenerateOrDiffResult,
   ImportArchiveInput,
   ImportArchiveResult,
@@ -18,19 +19,26 @@ import type {
   MapNodeView,
   MapPlanPreview,
   MapPlanRequest,
+  MapRebuildResult,
   MapSearchResult,
   McpProbeInput,
   McpProbeResult,
   NodeCallChainResponse,
   OpenProjectResult,
+  OperationLightResult,
   ProjectCardSummary,
   ProposalResolutionAction,
+  RecognitionApplyResult,
+  RecognitionPreview,
+  RecognitionPreviewRequest,
+  RecognitionSettings,
   ReleaseClosurePreview,
   ReleaseHistoryResult,
   ReleasePackageInput,
   ReleasePackageResult,
   SourceKind,
   SourceRecord,
+  SourceRole,
   UnmappedFactsPage,
   ViewportQueryInput,
   ViewportQueryResult,
@@ -45,6 +53,7 @@ import { createIngestionFallback } from './bridge/fallbackIngestion';
 import { createDiffFallback } from './bridge/fallbackDiff';
 import { createReleaseFallback } from './bridge/fallbackRelease';
 import { createAiPlanFallback } from './bridge/fallbackAiPlan';
+import { createRecognitionFallback } from './bridge/fallbackRecognition';
 import { createTauriEngineBridge, type TauriInvokeFn } from './bridge/tauriClient';
 
 export {
@@ -121,6 +130,28 @@ export interface StudioEngineBridge {
     title: string,
     domainSlug?: string,
   ): Promise<MapNodeView>;
+
+  recognitionPreview(request: RecognitionPreviewRequest): Promise<RecognitionPreview>;
+  recognitionApply(packDir: string, previewId: string): Promise<RecognitionApplyResult>;
+  mapRebuild(packDir: string): Promise<MapRebuildResult>;
+  featureGetDetail(packDir: string, nodeId: string): Promise<FeatureDetail>;
+  featureUpdatePermissionKey(
+    packDir: string,
+    nodeId: string,
+    permissionKey: string,
+  ): Promise<{ permissionKey: string; lockedFields: string[] }>;
+  operationSetLight(
+    packDir: string,
+    nodeId: string,
+    opKey: string,
+    lit: boolean,
+  ): Promise<OperationLightResult>;
+  sourceSetRole(packDir: string, sourceId: string, role: SourceRole): Promise<SourceRecord>;
+  recognitionSettingsGet(packDir: string): Promise<RecognitionSettings>;
+  recognitionSettingsSet(
+    packDir: string,
+    settings: RecognitionSettings,
+  ): Promise<RecognitionSettings>;
   proposalsList(input: {
     packDir: string;
     domainId?: string;
@@ -164,6 +195,7 @@ export function createInMemoryStudioEngineBridge(seed?: InMemoryBridgeSeed): Stu
     ...createDiffFallback(ctx),
     ...createReleaseFallback(ctx),
     ...createAiPlanFallback(ctx),
+    ...createRecognitionFallback(ctx),
   };
 }
 

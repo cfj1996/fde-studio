@@ -87,6 +87,18 @@ pub struct MapNodeView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_released_version: Option<String>,
     pub updated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lit_operation_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmed_contract_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knowledge_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

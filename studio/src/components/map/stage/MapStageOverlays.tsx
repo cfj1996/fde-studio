@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import type {
   BusinessPack,
   EffectiveStudioPolicy,
@@ -15,6 +15,7 @@ import { MapSideMenu } from '../MapSideMenu';
 import { NodeInspectorDrawer } from '../NodeInspectorDrawer';
 import { UnmappedFactsTray } from '../UnmappedFactsTray';
 import { SourcesDrawer } from '../SourcesDrawer';
+import { RecognitionSettingsModal } from '../sources/RecognitionSettingsModal';
 import { ChangeProposalsDrawer } from '../../diff/ChangeProposalsDrawer';
 import { PackKnowledgeDrawer } from '../../kb/PackKnowledgeDrawer';
 import { VersionHistoryDrawer } from '../../release/VersionHistoryDrawer';
@@ -62,6 +63,7 @@ export const MapStageOverlays: React.FC<MapStageOverlaysProps> = ({
   onOpenGlobalKb,
   onPromoteToGlobalKb,
 }) => {
+  const [recogSettingsOpen, setRecogSettingsOpen] = useState(false);
   const activeSimCapId =
     ctrl.selectedNode?.level === 2
       ? ctrl.selectedNode.nodeId
@@ -92,6 +94,12 @@ export const MapStageOverlays: React.FC<MapStageOverlaysProps> = ({
         }}
         onOpenVersionHistory={() => ctrl.setHistoryOpen(true)}
         onOpenLocalOverrides={() => ctrl.setOverridesOpen(true)}
+        onOpenRecognitionSettings={() => setRecogSettingsOpen(true)}
+        onRebuildMap={async () => {
+          await engineBridge.mapRebuild(project.packDir);
+          await ctrl.refreshViewport();
+          await ctrl.refreshProposals();
+        }}
       />
 
       <NodeInspectorDrawer
@@ -152,9 +160,10 @@ export const MapStageOverlays: React.FC<MapStageOverlaysProps> = ({
             });
           }
         }}
-        onLoadCallChain={(nodeId) =>
-          engineBridge.codeGraphGetCallChain(project.packDir, nodeId, 3)
-        }
+        onLoadCallChain={(nodeId) => engineBridge.codeGraphGetCallChain(project.packDir, nodeId, 3)}
+        onLoadFeatureDetail={(nodeId) => engineBridge.featureGetDetail(project.packDir, nodeId)}
+        onUpdatePermissionKey={async (nodeId, pk) => { const r = await engineBridge.featureUpdatePermissionKey(project.packDir, nodeId, pk); await ctrl.refreshViewport(); return r; }}
+        onSetOperationLight={async (nodeId, opKey, lit) => { const r = await engineBridge.operationSetLight(project.packDir, nodeId, opKey, lit); await ctrl.refreshViewport(); return r; }}
         inlineSimResult={ctrl.inlineSimResult}
       />
 
@@ -245,7 +254,13 @@ export const MapStageOverlays: React.FC<MapStageOverlaysProps> = ({
         }}
         onPlanMapWithAi={(req) => engineBridge.mapPlanWithAi(req)}
         onApplyPlanPreview={ctrl.handleApplyAiPlanPreview}
+        onSetSourceRole={async (sourceId, role) => { await engineBridge.sourceSetRole(project.packDir, sourceId, role); await ctrl.refreshSources(); }}
+        onPreviewRecognition={(req) => engineBridge.recognitionPreview(req)}
+        onApplyRecognition={async (previewId) => { const r = await engineBridge.recognitionApply(project.packDir, previewId); await ctrl.refreshViewport(); await ctrl.refreshProposals(); return r; }}
+        onOpenRecognitionSettings={() => setRecogSettingsOpen(true)}
       />
+
+      <RecognitionSettingsModal open={recogSettingsOpen} packDir={project.packDir} onClose={() => setRecogSettingsOpen(false)} onLoad={(dir) => engineBridge.recognitionSettingsGet(dir)} onSave={(dir, s) => engineBridge.recognitionSettingsSet(dir, s)} />
 
       <ChangeProposalsDrawer
         open={ctrl.proposalsOpen}

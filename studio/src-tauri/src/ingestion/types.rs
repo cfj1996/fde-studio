@@ -21,6 +21,14 @@ pub struct SourceRecord {
     pub error_message: Option<String>,
     pub fact_count: usize,
     pub last_synced_at: String,
+    #[serde(default = "default_auto_role")]
+    pub role: String,
+    #[serde(default = "default_auto_role")]
+    pub effective_role: String,
+}
+
+fn default_auto_role() -> String {
+    "auto".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

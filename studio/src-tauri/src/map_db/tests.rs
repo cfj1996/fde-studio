@@ -644,3 +644,44 @@ global_kb_refs:
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn recognition_schema_migration_is_idempotent_and_defaults_source_role_to_auto() {
+    let dir = temp_dir("recog-schema");
+    let db = MapDb::open_for_pack(&dir).unwrap();
+    for tbl in [
+        "file_inventory",
+        "file_imports",
+        "call_sites",
+        "bsg_nodes",
+        "bsg_edges",
+        "feature_operations",
+        "node_knowledge_links",
+        "recognition_reports",
+    ] {
+        let exists: i64 = db
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                [tbl],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(exists, 1, "missing table {tbl}");
+    }
+    db.conn()
+        .execute(
+            "INSERT INTO sources(source_id,kind,name,locator,digest,status,fact_count,last_synced_at) VALUES ('s1','code_repo','r','/r','d','ready',0,'2026-12-28T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    let role: String = db
+        .conn()
+        .query_row("SELECT role FROM sources WHERE source_id='s1'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(role, "auto");
+    drop(db);
+
+    let _db2 = MapDb::open_for_pack(&dir).unwrap();
+    let _ = fs::remove_dir_all(&dir);
+}

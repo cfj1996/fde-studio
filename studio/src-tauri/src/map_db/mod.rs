@@ -3,8 +3,10 @@ pub mod lighting;
 pub mod mutate;
 pub mod nodes;
 pub mod schema;
+pub mod schema_recognition;
 pub mod types;
 pub mod viewport;
+pub mod viewport_enrich;
 
 #[cfg(test)]
 mod tests;
