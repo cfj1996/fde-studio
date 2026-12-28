@@ -22,11 +22,15 @@ pub async fn recognition_preview(
 }
 
 #[tauri::command]
-pub fn recognition_apply(
+pub async fn recognition_apply(
     pack_dir: String,
     preview_id: String,
 ) -> Result<RecognitionApplyResult, String> {
-    apply_recognition_core(&PathBuf::from(&pack_dir), &preview_id)
+    tauri::async_runtime::spawn_blocking(move || {
+        apply_recognition_core(&PathBuf::from(&pack_dir), &preview_id)
+    })
+    .await
+    .map_err(|e| format!("recognition_apply task join error: {e}"))?
 }
 
 #[tauri::command]

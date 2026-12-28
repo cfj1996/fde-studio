@@ -36,7 +36,7 @@ export const MapCenterStage: React.FC<MapCenterStageProps> = ({
   const isEmptyProject = ctrl.nodes.length === 0 && ctrl.stats.totalCount === 0;
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+    <div style={{ position: 'relative', flex: 1, width: '100%', height: '100%', minHeight: 0 }}>
       <PixiMapCanvas
         nodes={ctrl.nodes}
         edges={ctrl.edges}
@@ -60,14 +60,12 @@ export const MapCenterStage: React.FC<MapCenterStageProps> = ({
           }
         }}
         onHoverNode={(node) => ctrl.setHoveredNodeId(node?.nodeId ?? null)}
-        onDropFact={async () => {
-          await engineBridge.mapGenerateOrDiff({
-            packDir: project.packDir,
-            mode: 'initialize',
-            aiMode: 'deterministic_only',
-          });
+        onDropFact={async (factId) => {
+          const created = await engineBridge.mapAddFactToMap(project.packDir, factId);
+          ctrl.setSelectedNodeId(created.nodeId);
           await onBumpWorkbenchData();
           await ctrl.refreshUnmapped();
+          onShowToast(`已添加「${created.title}」到地图`);
         }}
       />
 

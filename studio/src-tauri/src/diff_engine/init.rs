@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::layout_engine::run_domain_layout_core;
 use crate::map_db::{
-    evaluate_node_lighting, load_lighting_context_from_pack, MapDb, UpsertMapNode,
+    evaluate_node_lighting, load_lighting_context_from_pack, MapDb, MapNodeView, UpsertMapNode,
 };
 
 use super::types::{
@@ -52,6 +52,11 @@ pub fn commit_validated_drafts(
     let mut created = 0usize;
     let mut ensured_domains: HashSet<String> = HashSet::new();
     let mut ensured_modules: HashSet<String> = HashSet::new();
+
+    let tx = db
+        .conn()
+        .unchecked_transaction()
+        .map_err(|e| format!("begin commit drafts tx: {e}"))?;
 
     for draft in drafts {
         if !ensured_domains.contains(&draft.domain_id) {
@@ -202,8 +207,99 @@ pub fn commit_validated_drafts(
     }
 
     db.recompute_parent_aggregates(None)?;
+    tx.commit().map_err(|e| format!("commit drafts tx: {e}"))?;
     save_baselines(pack_dir, &baselines)?;
     Ok(created)
+}
+
+/// Fast-path single-fact add: maps ONE `source_fact` into its inferred domain/module/L2 card
+/// without re-running full-repository BSG recognition, then lays out only that domain.
+pub fn map_add_fact_to_map_core(pack_dir: &Path, fact_id: &str) -> Result<MapNodeView, String> {
+    let trimmed = fact_id.trim();
+    if trimmed.is_empty() {
+        return Err("fact_id must not be empty".to_string());
+    }
+    let db = MapDb::open_for_pack(pack_dir)?;
+    let row: Option<(String, String, String, String, Option<String>, String, String)> = db
+        .conn()
+        .query_row(
+            "SELECT fact_id, source_id, fact_type, title, anchor, digest, payload_json FROM source_facts WHERE fact_id = ?1",
+            params![trimmed],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
+        )
+        .ok();
+    let Some((fid, _src_id, _fact_type, title, _anchor, _digest, payload_str)) = row else {
+        return Err(format!("Fact '{trimmed}' not found in source_facts"));
+    };
+    let payload: serde_json::Value =
+        serde_json::from_str(&payload_str).unwrap_or(serde_json::Value::Null);
+
+    let ctx = load_lighting_context_from_pack(pack_dir);
+    let ns = if ctx.namespace.trim().is_empty() {
+        "pack".to_string()
+    } else {
+        ctx.namespace
+    };
+    let (dom_id, action_slug) = infer_domain_and_slug(&fid, &title, &payload);
+    let dom_slug = dom_id.trim_start_matches("dom.");
+    let mod_id = format!("mod.{dom_slug}.core");
+    let mut node_id = format!("{ns}.{dom_slug}.{action_slug}");
+    if db.get_node_view(&node_id)?.is_some() {
+        let h = hex::encode(Sha256::digest(fid.as_bytes()));
+        node_id = format!("{ns}.{dom_slug}.{action_slug}_{}", &h[..6]);
+    }
+    drop(db);
+
+    let is_mut = payload
+        .get("kind")
+        .and_then(|v| v.as_str())
+        .map(|k| k == "mutation")
+        .unwrap_or(false);
+    let role = if is_mut { "save" } else { "query" };
+    let raw_tag = payload
+        .get("tags")
+        .and_then(|v| v.as_array())
+        .and_then(|a| a.first())
+        .and_then(|v| v.as_str());
+    let dom_title = crate::llm::zh_naming::humanize_domain_title(&dom_id, raw_tag);
+    let mod_title = crate::llm::zh_naming::humanize_module_title(&mod_id, &dom_title, role);
+    let (zh_title, zh_sub) = crate::llm::zh_naming::humanize_capability_copy(
+        &title,
+        payload.get("method").and_then(|v| v.as_str()),
+        payload.get("path").and_then(|v| v.as_str()),
+        payload.get("summary").and_then(|v| v.as_str()),
+        None,
+        role,
+    );
+
+    let draft = CandidateMapNodeDraft {
+        node_id: node_id.clone(),
+        domain_id: dom_id.clone(),
+        domain_title: Some(dom_title),
+        module_id: mod_id,
+        module_title: Some(mod_title),
+        title: zh_title,
+        subtitle: Some(zh_sub),
+        fact_ids: vec![fid],
+        role: role.to_string(),
+    };
+
+    commit_validated_drafts(pack_dir, &[draft], "extracted")?;
+    let _ = run_domain_layout_core(pack_dir, Some(&dom_id));
+
+    let db = MapDb::open_for_pack(pack_dir)?;
+    db.get_node_view(&node_id)?
+        .ok_or_else(|| format!("Failed to load created node '{node_id}'"))
 }
 
 pub(crate) fn run_initialize_mode(

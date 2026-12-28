@@ -403,6 +403,7 @@ pub fn run() {
             recognition::recognition_settings_get,
             recognition::recognition_settings_set,
             diff_engine::map_generate_or_diff,
+            diff_engine::map_add_fact_to_map,
             diff_engine::proposals_list,
             diff_engine::proposals_resolve,
             subset_packager::release_preview_closure,

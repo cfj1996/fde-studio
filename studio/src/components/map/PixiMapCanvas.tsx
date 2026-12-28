@@ -49,7 +49,7 @@ export const PixiMapCanvas: React.FC<PixiMapCanvasProps> = ({
   onDropFact,
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const pixiAppRef = useRef<{ destroy: () => void; stage: unknown } | null>(null);
+  const pixiAppRef = useRef<{ destroy: () => void; stage: unknown; canvas?: HTMLCanvasElement } | null>(null);
   const textCacheRef = useRef(createViewportTextCache());
   const [rendererMode, setRendererMode] = useState<'pixi_webgl2' | 'headless_svg'>('headless_svg');
   const dragRef = useRef({ dragging: false, moved: false, pointerId: -1, startX: 0, startY: 0, origX: 0, origY: 0 });
@@ -108,11 +108,12 @@ export const PixiMapCanvas: React.FC<PixiMapCanvasProps> = ({
           app.destroy();
           return;
         }
-        hostRef.current.appendChild(app.canvas);
+        hostRef.current.prepend(app.canvas);
         app.canvas.style.position = 'absolute';
         app.canvas.style.inset = '0';
         app.canvas.style.width = '100%';
         app.canvas.style.height = '100%';
+        app.canvas.style.zIndex = '0';
         app.canvas.style.pointerEvents = 'none';
         localApp = app as unknown as { destroy: () => void; stage: unknown; canvas?: HTMLCanvasElement };
         pixiAppRef.current = localApp;
@@ -139,6 +140,9 @@ export const PixiMapCanvas: React.FC<PixiMapCanvasProps> = ({
 
   useEffect(() => {
     if (rendererMode !== 'pixi_webgl2' || !pixiAppRef.current) return;
+    if (pixiAppRef.current.canvas) {
+      pixiAppRef.current.canvas.style.display = useDomCards ? 'none' : 'block';
+    }
     let cancelled = false;
     void renderPixiScene({
       stage: pixiAppRef.current.stage,
@@ -302,6 +306,7 @@ export const PixiMapCanvas: React.FC<PixiMapCanvasProps> = ({
           position: 'absolute',
           left: 0,
           top: 0,
+          zIndex: 2,
           transformOrigin: '0 0',
           transform: `translate3d(${viewport.x}px, ${viewport.y}px, 0) scale(${viewport.zoom})`,
           willChange: 'transform',

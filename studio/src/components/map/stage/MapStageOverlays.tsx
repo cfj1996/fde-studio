@@ -167,12 +167,9 @@ export const MapStageOverlays: React.FC<MapStageOverlaysProps> = ({
           ctrl.setUnmappedQuery(q);
         }}
         onPageChange={ctrl.setUnmappedPage}
-        onAddFactToMap={async () => {
-          await engineBridge.mapGenerateOrDiff({
-            packDir: project.packDir,
-            mode: 'initialize',
-            aiMode: 'deterministic_only',
-          });
+        onAddFactToMap={async (fact) => {
+          const created = await engineBridge.mapAddFactToMap(project.packDir, fact.factId);
+          ctrl.setSelectedNodeId(created.nodeId);
           onWorkbenchDataMutated();
           await ctrl.refreshUnmapped();
         }}

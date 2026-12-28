@@ -315,9 +315,13 @@ pub fn run_domain_layout_core(
 
 /// Tauri command: runs divide-and-conquer domain layout (`contracts/tauri-ipc.md §2`).
 #[tauri::command]
-pub fn map_run_domain_layout(
+pub async fn map_run_domain_layout(
     pack_dir: String,
     domain_id: Option<String>,
 ) -> Result<MapLayoutResult, String> {
-    run_domain_layout_core(Path::new(&pack_dir), domain_id.as_deref())
+    tauri::async_runtime::spawn_blocking(move || {
+        run_domain_layout_core(Path::new(&pack_dir), domain_id.as_deref())
+    })
+    .await
+    .map_err(|e| format!("map_run_domain_layout task join error: {e}"))?
 }

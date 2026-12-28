@@ -412,6 +412,56 @@ describe('US3: Redesigned 3-Mode SourcesDrawer (Local Drag-Drop/Picker, Remote U
     expect(onPageChange).toHaveBeenCalledWith(2);
   });
 
+  it('disables add button and shows loading label while adding a fact to prevent duplicate clicks', async () => {
+    const user = userEvent.setup();
+    let resolveAdd!: () => void;
+    const onAddFactToMap = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveAdd = resolve;
+        }),
+    );
+
+    const facts: SourceFactView[] = [
+      {
+        factId: 'openapi:mall:GET:/orders/slow',
+        sourceId: 'src_1',
+        factType: 'endpoint',
+        title: '慢接口测试',
+        anchor: 'GET /api/v1/orders/slow',
+        digest: 'sha256:slow',
+        payload: {},
+        mappedCount: 0,
+        ignored: false,
+      },
+    ];
+
+    render(
+      <UnmappedFactsTray
+        open
+        items={facts}
+        total={1}
+        page={1}
+        pageSize={10}
+        searchQuery=""
+        onSearchChange={vi.fn()}
+        onPageChange={vi.fn()}
+        onAddFactToMap={onAddFactToMap}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const btn = screen.getByTestId('add-fact-to-map-openapi:mall:GET:/orders/slow');
+    await user.click(btn);
+    expect(btn).toBeDisabled();
+    expect(btn).toHaveTextContent('添加中');
+    await user.click(btn);
+    expect(onAddFactToMap).toHaveBeenCalledTimes(1);
+
+    resolveAdd();
+    await waitFor(() => expect(btn).not.toBeDisabled());
+  });
+
   it('displays side-by-side 3-Way Diff for manually locked conflicts and warns without auto-deleting removed sources', async () => {
     const user = userEvent.setup();
     const onResolve = vi.fn();

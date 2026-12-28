@@ -10,7 +10,7 @@ export interface UnmappedFactsTrayProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onPageChange: (nextPage: number) => void;
-  onAddFactToMap: (fact: SourceFactView) => void;
+  onAddFactToMap: (fact: SourceFactView) => void | Promise<void>;
   onClose: () => void;
 }
 
@@ -27,8 +27,23 @@ export const UnmappedFactsTray: React.FC<UnmappedFactsTrayProps> = ({
   onClose,
 }) => {
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [addingFactId, setAddingFactId] = useState<string | null>(null);
+  const [addError, setAddError] = useState<string | null>(null);
 
   if (!open) return null;
+
+  const handleAddClick = async (fact: SourceFactView) => {
+    if (addingFactId) return;
+    setAddError(null);
+    setAddingFactId(fact.factId);
+    try {
+      await onAddFactToMap(fact);
+    } catch (err) {
+      setAddError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAddingFactId(null);
+    }
+  };
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
@@ -71,6 +86,12 @@ export const UnmappedFactsTray: React.FC<UnmappedFactsTrayProps> = ({
         value={searchQuery}
         onChange={(e) => onSearchChange(e.target.value)}
       />
+
+      {addError && (
+        <div className="notice-danger small" role="alert">
+          {addError}
+        </div>
+      )}
 
       <div
         style={{
@@ -116,9 +137,10 @@ export const UnmappedFactsTray: React.FC<UnmappedFactsTrayProps> = ({
                 type="button"
                 className="btn-sm"
                 data-testid={`add-fact-to-map-${fact.factId}`}
-                onClick={() => onAddFactToMap(fact)}
+                disabled={addingFactId !== null}
+                onClick={() => void handleAddClick(fact)}
               >
-                + 添加到地图
+                {addingFactId === fact.factId ? '添加中…' : '+ 添加到地图'}
               </button>
             </div>
           ))

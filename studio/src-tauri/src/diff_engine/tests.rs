@@ -187,3 +187,91 @@ paths:
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn add_single_fact_to_map_creates_only_that_node_marks_mapped_and_rejects_missing_fact() {
+    let dir = temp_dir("single-fact");
+    fs::write(
+        dir.join("pack.yaml"),
+        "manifest:\n  id: mall\n  namespace: mall\n  version: 0.0.0-draft\ncapabilities: {}\n",
+    )
+    .unwrap();
+
+    let spec_file = dir.join("single-api.yaml");
+    fs::write(
+        &spec_file,
+        r#"
+openapi: 3.0.3
+info: { title: Mall, version: 1.0.0 }
+paths:
+  /orders/export:
+    get:
+      operationId: exportOrders
+      summary: 导出订单
+      tags: [orders]
+  /orders/audit:
+    post:
+      operationId: auditOrder
+      summary: 审核订单
+      tags: [orders]
+"#,
+    )
+    .unwrap();
+
+    run_source_ingestion_sync(
+        &dir,
+        "openapi",
+        "Mall API",
+        spec_file.to_str().unwrap(),
+        &serde_json::json!({ "sourceId": "src_single" }),
+        None,
+    )
+    .unwrap();
+
+    let db = MapDb::open_for_pack(&dir).unwrap();
+    let export_fact_id: String = db
+        .conn()
+        .query_row(
+            "SELECT fact_id FROM source_facts WHERE title LIKE '%export%' OR anchor LIKE '%export%' LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    drop(db);
+
+    // Non-existent fact must fail fast
+    let missing_err = map_add_fact_to_map_core(&dir, "nonexistent:fact:id").unwrap_err();
+    assert!(missing_err.contains("not found") || missing_err.contains("Anti-hallucination"));
+
+    // Adding a single fact creates exactly 1 L2 node and leaves the other fact unmapped
+    let created = map_add_fact_to_map_core(&dir, &export_fact_id).unwrap();
+    assert_eq!(created.level, 2);
+    assert_eq!(created.domain_id, "dom.orders");
+
+    let db = MapDb::open_for_pack(&dir).unwrap();
+    let l2_count: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM map_nodes WHERE level = 2", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(l2_count, 1, "only the clicked fact should become an L2 node");
+    let mapped_count: i64 = db
+        .conn()
+        .query_row(
+            "SELECT mapped_count FROM source_facts WHERE fact_id = ?1",
+            rusqlite::params![export_fact_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(mapped_count, 1, "added fact must be marked mapped_count = 1");
+    let remaining_unmapped: i64 = db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM source_facts WHERE mapped_count = 0 AND ignored = 0",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining_unmapped, 1, "unrelated fact must remain unmapped");
+
+    let _ = fs::remove_dir_all(&dir);
+}

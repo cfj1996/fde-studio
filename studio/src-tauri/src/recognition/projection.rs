@@ -150,6 +150,11 @@ pub fn project_bsg_to_map(
     let mut proposals_created = 0usize;
     let now = now_rfc3339();
 
+    let tx = db
+        .conn()
+        .unchecked_transaction()
+        .map_err(|e| format!("begin projection tx: {e}"))?;
+
     // Persist `node_id` back into `bsg_nodes.evidence_json` + sync `permission_key`
     for n in nodes.iter().filter(|n| matches!(n.kind.as_str(), "domain" | "module" | "feature")) {
         let node_id = key_to_node_id.get(&n.key).cloned().unwrap();
@@ -283,6 +288,7 @@ pub fn project_bsg_to_map(
     }
 
     db.recompute_parent_aggregates(None)?;
+    tx.commit().map_err(|e| format!("commit projection tx: {e}"))?;
     drop(db);
 
     let _ = run_domain_layout_core(pack_dir, None);

@@ -6,6 +6,7 @@
 import type {
   ChangeProposalView,
   GenerateOrDiffResult,
+  MapNodeView,
   ProposalResolutionAction,
 } from '../../types/workbench';
 import { recomputeStats, type InMemoryStoreContext } from './fallbackState';
@@ -193,6 +194,108 @@ export function createDiffFallback(ctx: InMemoryStoreContext) {
       });
       const start = Math.max(0, (input.page - 1) * input.pageSize);
       return { items: filtered.slice(start, start + input.pageSize), total: filtered.length };
+    },
+
+    async mapAddFactToMap(packDir: string, factId: string): Promise<MapNodeView> {
+      const ws = ctx.requireWorkspace(packDir);
+      const fact = ws.facts.get(factId);
+      if (!fact) throw new Error(`Fact '${factId}' not found in source_facts`);
+      const now = new Date().toISOString();
+      const domainId = `dom.${ws.summary.namespace}`;
+      const moduleId = `mod.${ws.summary.namespace}.core`;
+      if (!ws.nodes.has(domainId)) {
+        ws.nodes.set(domainId, {
+          nodeId: domainId,
+          parentId: null,
+          level: 0,
+          domainId,
+          title: `${ws.summary.name} 业务域`,
+          subtitle: '业务能力域',
+          lightState: 'warm',
+          excluded: false,
+          origin: 'extracted',
+          reviewStatus: 'unreviewed',
+          lockedFields: [],
+          missing: [],
+          missingCount: 0,
+          factCount: 0,
+          litChildCount: 0,
+          totalChildCount: 0,
+          x: 40,
+          y: 40,
+          w: 960,
+          h: 480,
+          updatedAt: now,
+        });
+      }
+      if (!ws.nodes.has(moduleId)) {
+        ws.nodes.set(moduleId, {
+          nodeId: moduleId,
+          parentId: domainId,
+          level: 1,
+          domainId,
+          title: '核心模块',
+          subtitle: '',
+          lightState: 'warm',
+          excluded: false,
+          origin: 'extracted',
+          reviewStatus: 'unreviewed',
+          lockedFields: [],
+          missing: [],
+          missingCount: 0,
+          factCount: 0,
+          litChildCount: 0,
+          totalChildCount: 0,
+          x: 80,
+          y: 80,
+          w: 880,
+          h: 380,
+          updatedAt: now,
+        });
+      }
+      const capId = `${ws.summary.namespace}.fact_${ws.nodes.size + 1}`;
+      const node: MapNodeView = {
+        nodeId: capId,
+        parentId: moduleId,
+        level: 2,
+        domainId,
+        title: fact.title,
+        subtitle: fact.anchor ?? '',
+        lightState: 'warm',
+        excluded: false,
+        origin: 'extracted',
+        reviewStatus: 'unreviewed',
+        lockedFields: [],
+        missing: [
+          {
+            code: 'MISSING_PERMISSIONS',
+            passed: false,
+            label: '权限声明完备',
+            detail: '缺少 required_permissions.keys',
+            jumpSection: 'permissions',
+          },
+          {
+            code: 'UNREVIEWED_CHANGES',
+            passed: false,
+            label: '人工复核签字确认',
+            detail: '新增节点需人工复核',
+            jumpSection: 'review',
+          },
+        ],
+        missingCount: 2,
+        factCount: 1,
+        litChildCount: 0,
+        totalChildCount: 0,
+        x: 120,
+        y: 120,
+        w: 264,
+        h: 116,
+        updatedAt: now,
+      };
+      ws.nodes.set(capId, node);
+      fact.mappedCount = Math.max(1, fact.mappedCount + 1);
+      recomputeStats(ws);
+      return node;
     },
 
     async proposalsResolve(input: {

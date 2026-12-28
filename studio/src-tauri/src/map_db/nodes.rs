@@ -171,19 +171,38 @@ impl MapDb {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| format!("collect domain L2 nodes: {e}"))?;
 
-        let mut ins = self
-            .conn
-            .prepare(
-                "INSERT OR REPLACE INTO map_nodes_rtree(id, min_x, max_x, min_y, max_y) VALUES (?1, ?2, ?3, ?4, ?5)",
-            )
-            .map_err(|e| format!("prepare rtree replace: {e}"))?;
-        for (rowid, lx, ly, w, h) in &rows {
-            let min_x = ox + lx;
-            let min_y = oy + ly;
-            ins.execute(params![rowid, min_x, min_x + w.max(1.0), min_y, min_y + h.max(1.0)])
-                .map_err(|e| format!("update rtree row {rowid}: {e}"))?;
+        self.conn
+            .execute_batch("SAVEPOINT sync_rtree_dom")
+            .map_err(|e| format!("begin rtree savepoint: {e}"))?;
+        let res = (|| -> Result<usize, String> {
+            let mut ins = self
+                .conn
+                .prepare(
+                    "INSERT OR REPLACE INTO map_nodes_rtree(id, min_x, max_x, min_y, max_y) VALUES (?1, ?2, ?3, ?4, ?5)",
+                )
+                .map_err(|e| format!("prepare rtree replace: {e}"))?;
+            for (rowid, lx, ly, w, h) in &rows {
+                let min_x = ox + lx;
+                let min_y = oy + ly;
+                ins.execute(params![rowid, min_x, min_x + w.max(1.0), min_y, min_y + h.max(1.0)])
+                    .map_err(|e| format!("update rtree row {rowid}: {e}"))?;
+            }
+            Ok(rows.len())
+        })();
+        match res {
+            Ok(count) => {
+                self.conn
+                    .execute_batch("RELEASE SAVEPOINT sync_rtree_dom")
+                    .map_err(|e| format!("release rtree savepoint: {e}"))?;
+                Ok(count)
+            }
+            Err(err) => {
+                let _ = self
+                    .conn
+                    .execute_batch("ROLLBACK TO SAVEPOINT sync_rtree_dom; RELEASE SAVEPOINT sync_rtree_dom");
+                Err(err)
+            }
         }
-        Ok(rows.len())
     }
 
     pub fn upsert_fts_entry(

@@ -213,6 +213,38 @@ fn source_roles_operation_lighting_permission_key_expansion_and_rebuild_work_end
         last_released_version: None,
     })
     .unwrap();
+    db.upsert_node(&UpsertMapNode {
+        node_id: "pack.legacy.ghost_card".into(),
+        parent_id: None,
+        level: 2,
+        domain_id: "dom.legacy_ghost".into(),
+        title: "历史遗留卡片".into(),
+        subtitle: None,
+        light_state: "warm".into(),
+        excluded: false,
+        origin: "extracted".into(),
+        review_status: "unreviewed".into(),
+        locked_fields: vec![],
+        missing: vec![],
+        fact_count: 1,
+        x: 10.0,
+        y: 10.0,
+        w: 240.0,
+        h: 100.0,
+        last_released_version: None,
+    })
+    .unwrap();
+    db.conn()
+        .execute(
+            r#"
+            INSERT INTO change_proposals(
+                proposal_id, source_id, domain_id, kind, target_type, target_id,
+                summary, manual_locked, status, created_at
+            ) VALUES ('prop_add_legacy_1', 'src_legacy', 'dom.legacy_ghost', 'added', 'source_fact', 'fact_1', 'legacy fact', 0, 'pending', '2026-01-01T00:00:00Z')
+            "#,
+            [],
+        )
+        .unwrap();
     drop(db);
 
     let rebuilt = rebuild_map_core(&pack_dir).expect("rebuild map");
@@ -222,6 +254,37 @@ fn source_roles_operation_lighting_permission_key_expansion_and_rebuild_work_end
         db.get_node_view("pack.manual.custom_card").unwrap().is_some(),
         "manual node must survive rebuild"
     );
+    assert!(
+        db.get_node_view("pack.legacy.ghost_card").unwrap().is_none(),
+        "unlocked legacy extracted node must be removed on rebuild"
+    );
+    let ghost_fts: i64 = db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM search_fts WHERE entity_type = 'map_node' AND entity_id = 'pack.legacy.ghost_card'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(ghost_fts, 0, "deleted legacy node must be purged from search_fts");
+    let orphan_rtree: i64 = db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM map_nodes_rtree WHERE id NOT IN (SELECT rowid_num FROM map_nodes WHERE level = 2)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(orphan_rtree, 0, "rtree must have no orphan entries after rebuild");
+    let stale_proposals: i64 = db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM change_proposals WHERE proposal_id = 'prop_add_legacy_1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(stale_proposals, 0, "stale pending source_fact proposal must be purged on rebuild");
     drop(db);
     let detail_after = get_feature_detail_core(&pack_dir, &coupon_node_id).unwrap();
     assert_eq!(

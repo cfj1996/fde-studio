@@ -192,12 +192,16 @@ export const WorkbenchMapLayout: React.FC<WorkbenchMapLayoutProps> = ({
           </>
         )}
 
-        <div style={{ flex: 1, minWidth: 320, display: 'flex', position: 'relative', overflow: 'hidden' }}>
+        <div style={{ flex: 1, minWidth: 320, height: '100%', display: 'flex', position: 'relative', overflow: 'hidden' }}>
           {(!splitRightPane || !isNarrow) && (
             <div
+              data-testid="workbench-center-canvas-slot"
               style={{
                 flex: splitRightPane ? `0 0 ${Math.round(splitRatio * 100)}%` : 1,
                 minWidth: 0,
+                height: '100%',
+                display: 'flex',
+                flexDirection: 'column',
                 position: 'relative',
                 overflow: 'hidden',
               }}

@@ -196,6 +196,14 @@ export function createTauriEngineBridge(
         fallbackAdapter.mapGenerateOrDiff(input),
       );
     },
+    async mapAddFactToMap(packDir, factId) {
+      const raw = await invokeOrFallback<MapNodeView>(
+        'map_add_fact_to_map',
+        { packDir, factId },
+        () => fallbackAdapter.mapAddFactToMap(packDir, factId),
+      );
+      return normalizeMapNodeView(raw as MapNodeView & { missing?: RawMissingItem[] });
+    },
     mapPlanWithAi(request) {
       return invokeOrFallback<MapPlanPreview>('map_plan_with_ai', { request }, () =>
         fallbackAdapter.mapPlanWithAi(request),

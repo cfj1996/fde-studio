@@ -305,6 +305,22 @@ pub fn rebuild_map_core(pack_dir: &Path) -> Result<MapRebuildResult, String> {
             [],
         )
         .map_err(|e| format!("clear auto map_nodes on rebuild: {e}"))?;
+    let _ = db.conn().execute(
+        "DELETE FROM map_nodes_rtree WHERE id NOT IN (SELECT rowid_num FROM map_nodes WHERE level = 2)",
+        [],
+    );
+    let _ = db.conn().execute(
+        "DELETE FROM search_fts WHERE entity_type = 'map_node' AND entity_id NOT IN (SELECT node_id FROM map_nodes)",
+        [],
+    );
+    let _ = db.conn().execute(
+        "DELETE FROM node_fact_links WHERE node_id NOT IN (SELECT node_id FROM map_nodes)",
+        [],
+    );
+    let _ = db.conn().execute(
+        "DELETE FROM change_proposals WHERE status = 'pending' AND (target_type = 'source_fact' OR (target_type = 'map_node' AND target_id NOT IN (SELECT node_id FROM map_nodes)))",
+        [],
+    );
     drop(db);
 
     let (nodes, ops) = {

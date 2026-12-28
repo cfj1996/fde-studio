@@ -184,11 +184,15 @@ describe('Task 11: WorkbenchLayoutStore, Command Palette & IDE Shell (BDD #9, #1
       />,
     );
 
+    // Center canvas slot must carry explicit 100% height and world layer must sit above WebGL z=0
+    expect(screen.getByTestId('workbench-center-canvas-slot')).toHaveStyle({ height: '100%' });
+    expect(screen.getByTestId('map-world-layer')).toHaveStyle({ zIndex: '2' });
+
     // Off-viewport node appears in ProblemsPanel even though it's outside initial viewport bounds
     await waitFor(() => expect(screen.getByTestId('problem-row-order.far_away')).toBeInTheDocument());
     fireEvent.click(screen.getByTestId('problem-row-order.far_away'));
     await waitFor(() => expect(screen.getByTestId('node-inspector-drawer')).toBeInTheDocument());
-    expect(screen.getByTestId('inspector-title-input')).toHaveValue('远端节点');
+    await waitFor(() => expect(screen.getByTestId('inspector-title-input')).toHaveValue('远端节点'));
 
     // Important #6: Opening Step 4 Simulator drawer MUST NOT mark step 4 as done before a passing run
     fireEvent.click(screen.getByTestId('step-bar-step-4'));

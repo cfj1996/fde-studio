@@ -298,7 +298,7 @@ export const SourcesDrawer: React.FC<SourcesDrawerProps> = ({
               disabled={busy || sources.length === 0}
               onClick={() => void onGenerateMap('initialize', aiMode)}
             >
-              生成初始地图
+              {busy ? '生成中…' : '生成初始地图'}
             </button>
             <button
               type="button"
@@ -307,7 +307,7 @@ export const SourcesDrawer: React.FC<SourcesDrawerProps> = ({
               disabled={busy || sources.length === 0}
               onClick={() => void onGenerateMap('incremental_diff', aiMode)}
             >
-              ⚡ 增量比对并生成变更提案
+              {busy ? '比对中…' : '⚡ 增量比对并生成变更提案'}
             </button>
           </div>
         </footer>

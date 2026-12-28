@@ -136,6 +136,7 @@ export interface StudioEngineBridge {
     mode: 'initialize' | 'incremental_diff';
     aiMode: 'deterministic_only' | 'ai_assisted';
   }): Promise<GenerateOrDiffResult>;
+  mapAddFactToMap(packDir: string, factId: string): Promise<MapNodeView>;
   mapPlanWithAi(request: MapPlanRequest): Promise<MapPlanPreview>;
   mapApplyPlanPreview(packDir: string, preview: MapPlanPreview): Promise<ApplyPlanResult>;
   codeGraphGetCallChain(
