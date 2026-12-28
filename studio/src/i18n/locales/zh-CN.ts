@@ -1,4 +1,5 @@
 import type { LocaleMessages } from './en-US';
+import { ideWorkbenchZhCN } from './ideWorkbench.zh-CN';
 
 export const zhCN: LocaleMessages = {
   // Common
@@ -652,4 +653,5 @@ export const zhCN: LocaleMessages = {
   'git.reviewLinkLabel': '管理控制台审核链接：',
   'git.kbConflictNote': '提示：检测到 {count} 处规则库冲突，已标记供管理控制台审核（默认保留线上版本）。',
   'git.offlineExportedTitle': '离线归档包已导出：',
+  ...ideWorkbenchZhCN,
 };

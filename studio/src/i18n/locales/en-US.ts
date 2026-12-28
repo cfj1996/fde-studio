@@ -1,3 +1,5 @@
+import { ideWorkbenchEnUS } from './ideWorkbench.en-US';
+
 export const enUS = {
   // Common
   'common.add': '+ Add',
@@ -674,6 +676,7 @@ export const enUS = {
   'git.kbConflictNote':
     'Note: {count} Rule KB conflict(s) flagged for Admin Console review (defaults to Keep Live).',
   'git.offlineExportedTitle': 'Offline Bundle Exported:',
+  ...ideWorkbenchEnUS,
 } as const;
 
 export type TranslationKey = keyof typeof enUS;

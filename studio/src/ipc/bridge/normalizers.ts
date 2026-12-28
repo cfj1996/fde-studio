@@ -4,6 +4,7 @@
 
 import type {
   ChangeProposalView,
+  JumpSection,
   LightingCheckCode,
   LightingCheckItem,
   MapNodeView,
@@ -12,20 +13,20 @@ import type {
 
 const CHECK_CODE_META: Record<
   LightingCheckCode,
-  { label: string; jumpSection: NonNullable<LightingCheckItem['jumpSection']> }
+  { label: string; jumpSection: JumpSection }
 > = {
-  INVALID_ID_OR_DOMAIN: { label: '命名空间与业务域规范', jumpSection: 'permissions' },
-  MISSING_PERMISSIONS: { label: '权限声明完备', jumpSection: 'permissions' },
-  PIPELINE_CONTRACT_ERROR: { label: '编排契约与算子安全', jumpSection: 'pipeline' },
+  INVALID_ID_OR_DOMAIN: { label: '标识或所属域不合法', jumpSection: 'basic' },
+  MISSING_PERMISSIONS: { label: '缺权限标识', jumpSection: 'permissions' },
+  PIPELINE_CONTRACT_ERROR: { label: '接口调用链契约错误', jumpSection: 'pipeline' },
   WRITE_SAFETY_INCOMPLETE: {
-    label: '写操作安全闭环（单写 + 回读 + 托管页）',
+    label: '写操作缺审批或回读规则',
     jumpSection: 'surface_guardrails',
   },
   LOCKED_GLOBAL_KB_VIOLATION: {
-    label: '公司强制合规红线校验',
-    jumpSection: 'surface_guardrails',
+    label: '违反公司知识库锁定规则',
+    jumpSection: 'knowledge',
   },
-  UNREVIEWED_CHANGES: { label: '人工复核签字确认', jumpSection: 'review' },
+  UNREVIEWED_CHANGES: { label: '待人工确认', jumpSection: 'review' },
 };
 
 export type RawMissingItem = Partial<LightingCheckItem> & {

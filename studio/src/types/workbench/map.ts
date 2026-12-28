@@ -17,12 +17,20 @@ export type LightingCheckCode =
   | 'LOCKED_GLOBAL_KB_VIOLATION'
   | 'UNREVIEWED_CHANGES';
 
+export type JumpSection =
+  | 'basic'
+  | 'permissions'
+  | 'pipeline'
+  | 'surface_guardrails'
+  | 'knowledge'
+  | 'review';
+
 export interface LightingCheckItem {
   code: LightingCheckCode;
   passed: boolean;
   label: string;
   detail: string;
-  jumpSection?: 'permissions' | 'pipeline' | 'surface_guardrails' | 'review';
+  jumpSection?: JumpSection;
 }
 
 export interface LightingEvaluationResult {

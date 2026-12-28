@@ -15,6 +15,9 @@ import {
   fdeCliV2Bridge,
   isProdBlocklistedUrl,
 } from '../ipc/fdeCliBridge';
+import { normalizeLightingCheckItem } from '../ipc/bridge/normalizers';
+import { STATE_COLORS } from '../components/map/pixi/pixiDrawHelpers';
+import { zhCN } from '../i18n/locales/zh-CN';
 
 const invokeMock = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({
@@ -778,5 +781,29 @@ describe('fdeCliV2Bridge exact Go fde-cli JSON contract & Tauri command alignmen
         url: 'http://localhost:8090/mcp',
       },
     });
+  });
+
+  it('maps all 6 LightingCheckCodes to exact jump targets and Spec §5.10 engineer-facing copy', () => {
+    const cases = [
+      ['MISSING_PERMISSIONS', 'permissions', '缺权限标识'],
+      ['WRITE_SAFETY_INCOMPLETE', 'surface_guardrails', '写操作缺审批或回读规则'],
+      ['PIPELINE_CONTRACT_ERROR', 'pipeline', '接口调用链契约错误'],
+      ['INVALID_ID_OR_DOMAIN', 'basic', '标识或所属域不合法'],
+      ['LOCKED_GLOBAL_KB_VIOLATION', 'knowledge', '违反公司知识库锁定规则'],
+      ['UNREVIEWED_CHANGES', 'review', '待人工确认'],
+    ] as const;
+
+    for (const [code, expectedJump, expectedLabel] of cases) {
+      const normalized = normalizeLightingCheckItem({ code });
+      expect(normalized.jumpSection).toBe(expectedJump);
+      expect(normalized.label).toBe(expectedLabel);
+    }
+
+    expect(STATE_COLORS.dark.label).toBe('已忽略');
+    expect(STATE_COLORS.warm.label).toBe('待处理');
+    expect(STATE_COLORS.lit.label).toBe('已确认');
+    expect(STATE_COLORS.released.label).toBe('已发布');
+    expect((zhCN as Record<string, string>)['ide.action.confirmReady']).toBe('确认可用');
+    expect((zhCN as Record<string, string>)['ide.action.detailConfig']).toBe('详细配置');
   });
 });

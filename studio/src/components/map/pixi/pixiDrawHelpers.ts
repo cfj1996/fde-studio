@@ -33,7 +33,7 @@ export const STATE_COLORS: Record<LightState, StateColorSpec> = {
     accent: '#94a3b8',
     badgeBg: '#f1f5f9',
     badgeText: '#64748b',
-    label: '未纳入',
+    label: '已忽略',
   },
   warm: {
     fill: 0xffffff,
@@ -43,7 +43,7 @@ export const STATE_COLORS: Record<LightState, StateColorSpec> = {
     accent: '#f59e0b',
     badgeBg: '#fef3c7',
     badgeText: '#b45309',
-    label: '待完善',
+    label: '待处理',
   },
   lit: {
     fill: 0xffffff,
@@ -53,7 +53,7 @@ export const STATE_COLORS: Record<LightState, StateColorSpec> = {
     accent: '#10b981',
     badgeBg: '#d1fae5',
     badgeText: '#047857',
-    label: '已点亮',
+    label: '已确认',
   },
   released: {
     fill: 0xffffff,
