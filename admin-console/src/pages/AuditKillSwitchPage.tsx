@@ -20,6 +20,7 @@ import type {
 } from '../api/types';
 import { OutcomeBadge } from '../components/StatusBadges';
 import { ConfirmGuardModal } from '../components/ConfirmGuardModal';
+import { useI18n } from '../i18n';
 
 interface AuditKillSwitchPageProps {
   client: ControlPlaneClient;
@@ -36,6 +37,7 @@ export function AuditKillSwitchPage({
   client,
   onDataMutated,
 }: AuditKillSwitchPageProps) {
+  const { t } = useI18n();
   const [killSwitches, setKillSwitches] = useState<KillSwitchDTO[]>([]);
   const [locks, setLocks] = useState<ManualReviewLockDTO[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditRecordDTO[]>([]);
@@ -86,7 +88,7 @@ export function AuditKillSwitchPage({
         return next;
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load governance controls');
+      setError(err instanceof Error ? err.message : t('audit.err.load'));
     } finally {
       setLoading(false);
     }
@@ -107,7 +109,7 @@ export function AuditKillSwitchPage({
       });
       setAuditLogs(audits);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to query audit log');
+      setError(err instanceof Error ? err.message : t('audit.err.query'));
     }
   };
 
@@ -127,19 +129,26 @@ export function AuditKillSwitchPage({
           reason,
         });
         setNotice(
-          `Kill-Switch ACTIVATED (${res.scope.toUpperCase()} · ${res.targetId} -> ${res.mode.toUpperCase()}). Enforced across Hub replicas within ≤3s.`,
+          t('audit.notice.ksActivated', {
+            scope: res.scope.toUpperCase(),
+            targetId: res.targetId,
+            mode: res.mode.toUpperCase(),
+          }),
         );
       } else {
         const res = await client.deactivateKillSwitch(pendingKsAction.target.id);
         setNotice(
-          `Kill-Switch CLEARED (${res.scope.toUpperCase()} · ${res.targetId}). Normal operations resumed.`,
+          t('audit.notice.ksCleared', {
+            scope: res.scope.toUpperCase(),
+            targetId: res.targetId,
+          }),
         );
       }
       setPendingKsAction(null);
       await loadAll();
       onDataMutated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Kill-switch operation failed');
+      setError(err instanceof Error ? err.message : t('audit.err.ks'));
     } finally {
       setKsSubmitting(false);
     }
@@ -157,13 +166,16 @@ export function AuditKillSwitchPage({
         note,
       );
       setNotice(
-        `Reconciled & unlocked ${resolved.businessObjectKey} (${resolved.status}). Immutable audit entry written.`,
+        t('audit.notice.unlocked', {
+          key: resolved.businessObjectKey,
+          status: resolved.status,
+        }),
       );
       setUnlockTarget(null);
       await loadAll();
       onDataMutated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to unlock manual_review object');
+      setError(err instanceof Error ? err.message : t('audit.err.unlock'));
     } finally {
       setUnlockSubmitting(false);
     }
@@ -200,24 +212,24 @@ export function AuditKillSwitchPage({
                       className={`badge ${ks.mode === 'disabled' ? 'badge-danger' : 'badge-warn'}`}
                       data-testid={`killswitch-status-${ks.id}`}
                     >
-                      ACTIVE · {ks.mode.toUpperCase()}
+                      {t('audit.ks.activeBadge', { mode: ks.mode.toUpperCase() })}
                     </span>
                   ) : (
                     <span className="badge badge-ok" data-testid={`killswitch-status-${ks.id}`}>
-                      NOMINAL
+                      {t('audit.ks.nominalBadge')}
                     </span>
                   )}
                 </div>
 
                 {ks.active && (
                   <div className="muted">
-                    Reason: <strong>{ks.reason}</strong> (by {ks.activatedBy})
+                    {t('audit.ks.reasonBy', { reason: ks.reason ?? '', by: ks.activatedBy ?? '' })}
                   </div>
                 )}
 
                 <div className="btn-row" style={{ justifyContent: 'space-between' }}>
                   <select
-                    aria-label={`Kill-switch mode for ${ks.id}`}
+                    aria-label={t('audit.ks.modeAria', { id: ks.id })}
                     className="select"
                     style={{ maxWidth: 190 }}
                     value={desiredMode}
@@ -228,8 +240,8 @@ export function AuditKillSwitchPage({
                       }))
                     }
                   >
-                    <option value="readonly">readonly (block writes)</option>
-                    <option value="disabled">disabled (block all)</option>
+                    <option value="readonly">{t('audit.ks.modeReadonly')}</option>
+                    <option value="disabled">{t('audit.ks.modeDisabled')}</option>
                   </select>
 
                   {ks.active ? (
@@ -245,7 +257,7 @@ export function AuditKillSwitchPage({
                       }
                       data-testid={`killswitch-clear-${ks.id}`}
                     >
-                      Clear Switch
+                      {t('audit.ks.clearBtn')}
                     </button>
                   ) : (
                     <button
@@ -261,7 +273,7 @@ export function AuditKillSwitchPage({
                       data-testid={`killswitch-activate-${ks.id}`}
                     >
                       <PowerOff size={12} />
-                      Trip Switch
+                      {t('audit.ks.tripBtn')}
                     </button>
                   )}
                 </div>
@@ -274,19 +286,19 @@ export function AuditKillSwitchPage({
   };
 
   if (loading) {
-    return <div className="muted">Loading audit, manual review locks, and kill-switches...</div>;
+    return <div className="muted">{t('audit.loading')}</div>;
   }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <div className="page-header">
         <div>
-          <h1>Audit, Manual Review &amp; 3-Level Kill-Switch</h1>
+          <h1>{t('audit.title')}</h1>
           <p className="page-subtitle">
-            3-second Global / Pack / Capability circuit kill-switches (<code>readonly</code> or{' '}
-            <code>disabled</code>), non-idempotent <code>manual_review</code> object-lock
-            reconciliation ledger, and immutable PII-masked audit log with{' '}
-            <code>X-Hub-Trace-Id</code> search.
+            {t('audit.subtitlePrefix')}
+            <code>readonly</code> {t('audit.subtitleOr')} <code>disabled</code>
+            {t('audit.subtitleMiddle')} <code>manual_review</code> {t('audit.subtitleSuffix')}{' '}
+            <code>X-Hub-Trace-Id</code> {t('audit.subtitleEnd')}
           </p>
         </div>
       </div>
@@ -306,32 +318,34 @@ export function AuditKillSwitchPage({
       )}
 
       {/* 3-Level Kill-Switch Board */}
-      <section className="card" aria-label="3-Level Kill-Switch Board">
+      <section className="card" aria-label={t('audit.ks.aria')}>
         <div className="card-header">
           <h2 className="card-title">
             <PowerOff size={16} color="#dc2626" />
-            3-Level Emergency Kill-Switch Board (Global / Pack / Capability)
+            {t('audit.ks.title')}
           </h2>
-          <span className="badge badge-danger">Redis-Backed · ≤3s Propagation</span>
+          <span className="badge badge-danger">{t('audit.ks.badge')}</span>
         </div>
         <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-          {renderKillSwitchGroup('global', 'Level 1 · Global Hub Kill-Switch')}
-          {renderKillSwitchGroup('pack', 'Level 2 · Business Pack Kill-Switches')}
-          {renderKillSwitchGroup('capability', 'Level 3 · Single Capability Kill-Switches')}
+          {renderKillSwitchGroup('global', t('audit.ks.level1'))}
+          {renderKillSwitchGroup('pack', t('audit.ks.level2'))}
+          {renderKillSwitchGroup('capability', t('audit.ks.level3'))}
         </div>
       </section>
 
       {/* Non-Idempotent manual_review Object-Lock Ledger */}
-      <section className="card" aria-label="Manual Review Object-Lock Ledger">
+      <section className="card" aria-label={t('audit.locks.aria')}>
         <div className="card-header">
           <h2 className="card-title">
             <Lock size={16} color="#d97706" />
-            Non-Idempotent <code>manual_review</code> Object-Lock Ledger (
-            {locks.filter((l) => l.status === 'locked').length} locked)
+            {t('audit.locks.titlePrefix')} <code>manual_review</code>{' '}
+            {t('audit.locks.titleSuffix', {
+              count: locks.filter((l) => l.status === 'locked').length,
+            })}
           </h2>
           <span className="muted">
-            Timeout on <code>idempotent: false</code> never retries — blocks duplicate staging until
-            reconciled
+            {t('audit.locks.subtitlePrefix')} <code>idempotent: false</code>{' '}
+            {t('audit.locks.subtitleSuffix')}
           </span>
         </div>
         <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -359,13 +373,15 @@ export function AuditKillSwitchPage({
                       }`}
                       data-testid={`manual-lock-status-${lock.changeId}`}
                     >
-                      {lock.status === 'locked' ? 'OBJECT LOCKED (409)' : lock.status}
+                      {lock.status === 'locked' ? t('audit.locks.lockedBadge') : lock.status}
                     </span>
                     <span className="badge badge-neutral">{lock.changeId}</span>
                   </div>
                   <div className="muted" style={{ marginTop: 4 }}>
-                    {lock.packId}::{lock.capabilityId} via <code>{lock.connectorId}</code> · actor{' '}
-                    <code>{lock.actorId}</code> · trace <code>{lock.traceId}</code>
+                    {lock.packId}::{lock.capabilityId} {t('audit.locks.metaVia')}{' '}
+                    <code>{lock.connectorId}</code> · {t('audit.locks.metaActor')}{' '}
+                    <code>{lock.actorId}</code> · {t('audit.locks.metaTrace')}{' '}
+                    <code>{lock.traceId}</code>
                   </div>
                 </div>
 
@@ -380,32 +396,33 @@ export function AuditKillSwitchPage({
                     data-testid={`reconcile-unlock-btn-${lock.changeId}`}
                   >
                     <Unlock size={14} />
-                    Reconcile &amp; Unlock
+                    {t('audit.locks.reconcileBtn')}
                   </button>
                 )}
               </div>
 
               <div style={{ fontSize: 13 }}>
                 <div>
-                  <strong>Timeout:</strong> {lock.timeoutReason}
+                  <strong>{t('audit.locks.timeout')}</strong> {lock.timeoutReason}
                 </div>
                 <div>
-                  <strong>Readback:</strong> {lock.readbackResult}
+                  <strong>{t('audit.locks.readback')}</strong> {lock.readbackResult}
                 </div>
                 {lock.resolutionNote && (
                   <div style={{ marginTop: 4 }}>
-                    <strong>Resolution ({lock.resolvedBy}):</strong> {lock.resolutionNote}
+                    <strong>{t('audit.locks.resolution', { by: lock.resolvedBy ?? '' })}</strong>{' '}
+                    {lock.resolutionNote}
                   </div>
                 )}
               </div>
 
               <div className="diff-grid">
                 <div className="diff-pane">
-                  <div className="diff-pane-title">Frozen Base Snapshot (Before)</div>
+                  <div className="diff-pane-title">{t('audit.locks.before')}</div>
                   <pre>{JSON.stringify(lock.frozenDiff.before, null, 2)}</pre>
                 </div>
                 <div className="diff-pane">
-                  <div className="diff-pane-title">Attempted Mutation Payload (After)</div>
+                  <div className="diff-pane-title">{t('audit.locks.after')}</div>
                   <pre>{JSON.stringify(lock.frozenDiff.after, null, 2)}</pre>
                 </div>
               </div>
@@ -415,13 +432,13 @@ export function AuditKillSwitchPage({
       </section>
 
       {/* Global Immutable Audit Log Viewer */}
-      <section className="card" aria-label="Global Immutable Audit Log Viewer">
+      <section className="card" aria-label={t('audit.log.aria')}>
         <div className="card-header">
           <h2 className="card-title">
             <FileSearch size={16} />
-            Global Immutable Audit Log (PII-Masked Diff Snapshots)
+            {t('audit.log.title')}
           </h2>
-          <span className="badge badge-info">Zero Secret Leakage · Append-Only PG Partition</span>
+          <span className="badge badge-info">{t('audit.log.badge')}</span>
         </div>
         <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <form
@@ -430,17 +447,17 @@ export function AuditKillSwitchPage({
             style={{ gridTemplateColumns: '1.6fr 1fr 1fr auto', alignItems: 'end' }}
           >
             <div className="form-field">
-              <label htmlFor="audit-trace-search">Search X-Hub-Trace-Id / traceparent</label>
+              <label htmlFor="audit-trace-search">{t('audit.log.traceLabel')}</label>
               <input
                 id="audit-trace-search"
                 className="input mono"
                 value={traceFilter}
                 onChange={(e) => setTraceFilter(e.target.value)}
-                placeholder="e.g. hub-tr-882410"
+                placeholder={t('audit.log.tracePlaceholder')}
               />
             </div>
             <div className="form-field">
-              <label htmlFor="audit-outcome-filter">Outcome</label>
+              <label htmlFor="audit-outcome-filter">{t('audit.log.outcomeLabel')}</label>
               <select
                 id="audit-outcome-filter"
                 className="select"
@@ -453,30 +470,30 @@ export function AuditKillSwitchPage({
                     .then(setAuditLogs);
                 }}
               >
-                <option value="all">All Outcomes</option>
-                <option value="committed">committed</option>
-                <option value="blocked_cel">blocked_cel</option>
-                <option value="denied_permission">denied_permission</option>
-                <option value="manual_review">manual_review</option>
-                <option value="kill_switched">kill_switched</option>
-                <option value="unlocked">unlocked</option>
-                <option value="revoked">revoked</option>
-                <option value="key_rotated">key_rotated</option>
+                <option value="all">{t('audit.log.outcomeAll')}</option>
+                <option value="committed">{t('badge.outcome.committed')}</option>
+                <option value="blocked_cel">{t('badge.outcome.blocked_cel')}</option>
+                <option value="denied_permission">{t('badge.outcome.denied_permission')}</option>
+                <option value="manual_review">{t('badge.outcome.manual_review')}</option>
+                <option value="kill_switched">{t('badge.outcome.kill_switched')}</option>
+                <option value="unlocked">{t('badge.outcome.unlocked')}</option>
+                <option value="revoked">{t('badge.outcome.revoked')}</option>
+                <option value="key_rotated">{t('badge.outcome.key_rotated')}</option>
               </select>
             </div>
             <div className="form-field">
-              <label htmlFor="audit-pack-filter">Pack ID</label>
+              <label htmlFor="audit-pack-filter">{t('audit.log.packLabel')}</label>
               <input
                 id="audit-pack-filter"
                 className="input mono"
                 value={packFilter}
                 onChange={(e) => setPackFilter(e.target.value)}
-                placeholder="e.g. store-replenish"
+                placeholder={t('audit.log.packPlaceholder')}
               />
             </div>
             <button type="submit" className="btn btn-primary">
               <Search size={14} />
-              Filter Logs
+              {t('audit.log.filterBtn')}
             </button>
           </form>
 
@@ -484,18 +501,18 @@ export function AuditKillSwitchPage({
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Timestamp &amp; X-Hub-Trace-Id</th>
-                  <th>Actor &amp; Scope</th>
-                  <th>Outcome</th>
-                  <th>Summary</th>
-                  <th>Diff Snapshot</th>
+                  <th>{t('audit.log.colTrace')}</th>
+                  <th>{t('audit.log.colActor')}</th>
+                  <th>{t('audit.log.colOutcome')}</th>
+                  <th>{t('audit.log.colSummary')}</th>
+                  <th>{t('audit.log.colDiff')}</th>
                 </tr>
               </thead>
               <tbody>
                 {auditLogs.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="muted">
-                      No immutable audit records match the current filter.
+                      {t('audit.log.empty')}
                     </td>
                   </tr>
                 ) : (
@@ -518,7 +535,7 @@ export function AuditKillSwitchPage({
                         <td>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
                             <OutcomeBadge outcome={rec.outcome} />
-                            <span className="badge badge-neutral">PII Masked</span>
+                            <span className="badge badge-neutral">{t('audit.log.piiMasked')}</span>
                           </div>
                         </td>
                         <td>
@@ -526,25 +543,26 @@ export function AuditKillSwitchPage({
                           {isExpanded && (
                             <div style={{ marginTop: 10 }} data-testid={`audit-diff-${rec.id}`}>
                               <div className="muted">
-                                W3C <code>traceparent</code>: <code>{rec.traceparent}</code>
+                                {t('audit.log.traceparent')} <code>traceparent</code>:{' '}
+                                <code>{rec.traceparent}</code>
                               </div>
                               <div className="muted" style={{ marginTop: 2 }}>
-                                Masked PII fields:{' '}
+                                {t('audit.log.maskedFields')}{' '}
                                 <code>
                                   {rec.diffSnapshot.maskedFields.length > 0
                                     ? rec.diffSnapshot.maskedFields.join(', ')
-                                    : 'none'}
+                                    : t('common.none')}
                                 </code>{' '}
-                                · Stripped headers:{' '}
+                                · {t('audit.log.strippedHeaders')}{' '}
                                 <code>{rec.diffSnapshot.strippedHeaders.join(', ')}</code>
                               </div>
                               <div className="diff-grid">
                                 <div className="diff-pane">
-                                  <div className="diff-pane-title">Before (PII Masked)</div>
+                                  <div className="diff-pane-title">{t('audit.log.diffBefore')}</div>
                                   <pre>{JSON.stringify(rec.diffSnapshot.before, null, 2)}</pre>
                                 </div>
                                 <div className="diff-pane">
-                                  <div className="diff-pane-title">After (PII Masked)</div>
+                                  <div className="diff-pane-title">{t('audit.log.diffAfter')}</div>
                                   <pre>{JSON.stringify(rec.diffSnapshot.after, null, 2)}</pre>
                                 </div>
                               </div>
@@ -557,7 +575,7 @@ export function AuditKillSwitchPage({
                             className="btn btn-sm"
                             onClick={() => setExpandedAuditId(isExpanded ? null : rec.id)}
                           >
-                            {isExpanded ? 'Hide Diff' : 'Inspect Diff'}
+                            {isExpanded ? t('audit.log.hideDiff') : t('audit.log.inspectDiff')}
                           </button>
                         </td>
                       </tr>
@@ -575,13 +593,23 @@ export function AuditKillSwitchPage({
         open={Boolean(pendingKsAction)}
         title={
           pendingKsAction?.action === 'activate'
-            ? `Trip ${pendingKsAction.target.scope.toUpperCase()} Kill-Switch (${pendingKsAction.desiredMode.toUpperCase()})`
-            : `Clear ${pendingKsAction?.target.scope.toUpperCase() ?? ''} Kill-Switch`
+            ? t('audit.ksModal.titleActivate', {
+                scope: pendingKsAction.target.scope.toUpperCase(),
+                mode: pendingKsAction.desiredMode.toUpperCase(),
+              })
+            : t('audit.ksModal.titleClear', {
+                scope: pendingKsAction?.target.scope.toUpperCase() ?? '',
+              })
         }
         description={
           pendingKsAction?.action === 'activate'
-            ? `Target: ${pendingKsAction.target.targetLabel}. Mode "${pendingKsAction.desiredMode}" will take effect across all Hub replicas within 3 seconds.`
-            : `Clearing the kill-switch on ${pendingKsAction?.target.targetLabel ?? ''} immediately restores normal traffic routing.`
+            ? t('audit.ksModal.descActivate', {
+                label: pendingKsAction.target.targetLabel,
+                mode: pendingKsAction.desiredMode,
+              })
+            : t('audit.ksModal.descClear', {
+                label: pendingKsAction?.target.targetLabel ?? '',
+              })
         }
         severity={
           pendingKsAction?.action === 'activate' && pendingKsAction.desiredMode === 'disabled'
@@ -589,7 +617,9 @@ export function AuditKillSwitchPage({
             : 'warn'
         }
         confirmLabel={
-          pendingKsAction?.action === 'activate' ? 'Confirm Trip Kill-Switch' : 'Confirm Clear'
+          pendingKsAction?.action === 'activate'
+            ? t('audit.ksModal.confirmActivate')
+            : t('audit.ksModal.confirmClear')
         }
         requireReason={pendingKsAction?.action === 'activate'}
         requireConfirmPhrase={
@@ -605,29 +635,27 @@ export function AuditKillSwitchPage({
       {/* Manual Review Reconcile & Unlock Guard Modal */}
       <ConfirmGuardModal
         open={Boolean(unlockTarget)}
-        title={`Reconcile & Unlock: ${unlockTarget?.changeId ?? ''}`}
-        description={`Verify downstream legacy database state before releasing lock on ${unlockTarget?.businessObjectKey ?? ''}. Unlocking without ledger verification risks duplicate non-idempotent writes.`}
+        title={t('audit.unlockModal.title', { changeId: unlockTarget?.changeId ?? '' })}
+        description={t('audit.unlockModal.desc', { key: unlockTarget?.businessObjectKey ?? '' })}
         severity="danger"
-        confirmLabel="Confirm Reconcile & Unlock"
+        confirmLabel={t('audit.unlockModal.confirm')}
         requireReason
-        reasonLabel="Reconciliation Ticket / DBA Verification Note"
-        reasonPlaceholder="e.g. INC-5120 verified with WMS DBA: order not persisted"
+        reasonLabel={t('audit.unlockModal.reasonLabel')}
+        reasonPlaceholder={t('audit.unlockModal.reasonPlaceholder')}
         requireConfirmPhrase={unlockTarget?.businessObjectKey}
         submitting={unlockSubmitting}
         extraContent={
           <div className="form-field">
-            <label htmlFor="unlock-decision-select">Reconciliation Verdict</label>
+            <label htmlFor="unlock-decision-select">{t('audit.unlockModal.verdictLabel')}</label>
             <select
               id="unlock-decision-select"
               className="select"
               value={unlockDecision}
               onChange={(e) => setUnlockDecision(e.target.value as ManualReviewDecision)}
             >
-              <option value="abort_and_unlock">
-                Downstream NOT applied — Abort &amp; unlock for user re-stage
-              </option>
+              <option value="abort_and_unlock">{t('audit.unlockModal.verdictAbort')}</option>
               <option value="confirm_downstream_committed">
-                Downstream ALREADY committed — Mark confirmed &amp; unlock object
+                {t('audit.unlockModal.verdictCommit')}
               </option>
             </select>
           </div>

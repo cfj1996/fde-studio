@@ -11,6 +11,7 @@ import type {
   ValidateReport,
 } from '../types/packContract';
 import { serializeModularPack } from '../utils/packSerializer';
+import { useI18n } from '../i18n';
 
 export type AiProviderKind = 'enterprise_gateway' | 'ollama_local' | 'personal_byo';
 
@@ -283,6 +284,7 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
   onApplyDraft,
   bridge = fdeCliV2Bridge,
 }) => {
+  const { t } = useI18n();
   const activeCapId = selectedCapabilityId ?? Object.keys(pack.capabilities)[0] ?? '';
 
   const [loadedPolicy, setLoadedPolicy] = useState<EffectiveStudioPolicy>(
@@ -575,15 +577,14 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
     >
       <div className="card-header-row" style={{ marginBottom: 0 }}>
         <div>
-          <h3 style={{ margin: 0 }}>Gated AI Modeling Copilot</h3>
+          <h3 style={{ margin: 0 }}>{t('ai.title')}</h3>
           <div className="small muted">
-            Design-time optional assistant · Pending Diff isolation · Mandatory{' '}
-            <code className="mono">fde-cli validate --draft</code> gate
+            {t('ai.subtitle')}
           </div>
         </div>
         {!embedded && onClose && (
           <button type="button" className="btn-secondary btn-sm" onClick={onClose}>
-            Close
+            {t('common.close')}
           </button>
         )}
       </div>
@@ -595,12 +596,12 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
           role="alert"
           data-testid="byo-key-policy-banner"
         >
-          <strong>Personal BYO Key Disabled by Enterprise Hub Policy</strong>
+          <strong>{t('ai.byoBannerTitle')}</strong>
           <div className="small">
             {effectivePolicy.enforced_offline
-              ? 'Enforced offline via signed policy cache.'
-              : 'Synced from Enterprise Hub.'}{' '}
-            {effectivePolicy.tampered ? 'Policy signature tampering detected (Fail-Closed). ' : ''}
+              ? t('ai.byoBannerOffline')
+              : t('ai.byoBannerOnline')}{' '}
+            {effectivePolicy.tampered ? t('ai.byoBannerTampered') : ''}
             {effectivePolicy.reason}
           </div>
         </div>
@@ -609,31 +610,31 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
       {/* Provider Selection */}
       <section className="sub-card">
         <div className="inline-header" style={{ marginBottom: 6 }}>
-          <strong>1. Model Provider</strong>
+          <strong>{t('ai.sec1.title')}</strong>
           <span className={`pill ${byoKeyBlocked ? 'pill-danger' : 'pill-ok'}`}>
-            {byoKeyBlocked ? 'BYO Key Blocked (Policy)' : 'BYO Key Allowed'}
+            {byoKeyBlocked ? t('ai.byoBlocked') : t('ai.byoAllowed')}
           </span>
         </div>
 
         <label>
-          <span>Provider Mode</span>
+          <span>{t('ai.providerMode')}</span>
           <select
             aria-label="AI provider"
             data-testid="ai-provider-select"
             value={provider}
             onChange={(e) => setProvider(e.target.value as AiProviderKind)}
           >
-            <option value="enterprise_gateway">Enterprise OpenAI-Compatible Gateway</option>
-            <option value="ollama_local">Local Ollama (Offline)</option>
+            <option value="enterprise_gateway">{t('ai.provider.gateway')}</option>
+            <option value="ollama_local">{t('ai.provider.ollama')}</option>
             <option value="personal_byo" disabled={byoKeyBlocked}>
-              Personal BYO Key {byoKeyBlocked ? '(Locked by Enterprise Policy)' : '(Memory-Only)'}
+              {byoKeyBlocked ? t('ai.provider.byoLocked') : t('ai.provider.byoMemory')}
             </option>
           </select>
         </label>
 
         {provider === 'enterprise_gateway' && (
           <label className="top-gap">
-            <span>Enterprise Gateway Endpoint</span>
+            <span>{t('ai.gatewayUrl')}</span>
             <input
               type="text"
               aria-label="Enterprise gateway URL"
@@ -645,7 +646,7 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
 
         {provider === 'ollama_local' && (
           <label className="top-gap">
-            <span>Local Ollama Endpoint</span>
+            <span>{t('ai.ollamaUrl')}</span>
             <input
               type="text"
               aria-label="Local Ollama URL"
@@ -657,7 +658,7 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
 
         {/* Always expose BYO key input when BYO selected or to clearly show disabled state */}
         <label className="top-gap">
-          <span>Personal BYO API Key (Memory-Only, Never Persisted)</span>
+          <span>{t('ai.byoKeyLabel')}</span>
           <input
             type="password"
             aria-label="BYO API key"
@@ -665,8 +666,8 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
             disabled={byoKeyBlocked}
             placeholder={
               byoKeyBlocked
-                ? 'Locked by cached Enterprise Hub policy (allow_personal_byo_key=false)'
-                : 'sk-... (never written to pack or Git)'
+                ? t('ai.byoKeyPlaceholderLocked')
+                : t('ai.byoKeyPlaceholderOpen')
             }
             value={byoKeyBlocked ? '' : byoApiKey}
             onChange={(e) => setByoApiKey(e.target.value)}
@@ -677,16 +678,16 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
       {/* Explicit Context Checkboxes + Dev MCP + Secret Scrubber */}
       <section className="sub-card">
         <div className="inline-header" style={{ marginBottom: 6 }}>
-          <strong>2. Explicit Context Scope &amp; Read-Only Dev MCP</strong>
+          <strong>{t('ai.sec2.title')}</strong>
           {isNonLocalCloud && (
             <span className="pill pill-info" data-testid="cloud-scrubber-badge">
-              Cloud Secret Scrubber Active ({scrubPreview?.totalRedacted ?? 0} redacted)
+              {t('ai.scrubberBadge', { count: scrubPreview?.totalRedacted ?? 0 })}
             </span>
           )}
         </div>
 
         <div className="small muted" style={{ marginBottom: 4 }}>
-          Pack Files (Explicit Opt-In Only):
+          {t('ai.packFilesLabel')}
         </div>
         <div className="tag-list">
           {packFileOptions.map((filePath) => (
@@ -706,7 +707,7 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
         {knowledgeDocIds.length > 0 && (
           <>
             <div className="small muted" style={{ marginBottom: 4 }}>
-              Rule KB Docs (<code className="mono">knowledge/*.md</code>):
+              {t('ai.ruleKbLabel')}
             </div>
             <div className="tag-list">
               {knowledgeDocIds.map((docId) => (
@@ -735,7 +736,7 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
               checked={includeSourceCode}
               onChange={(e) => setIncludeSourceCode(e.target.checked)}
             />
-            <span>Mount Java Spring Controller / Vue Source Dir (read-only)</span>
+            <span>{t('ai.mountSourceDir')}</span>
           </label>
           {includeSourceCode && (
             <input
@@ -756,7 +757,7 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
               checked={includeDevMcp}
               onChange={(e) => setIncludeDevMcp(e.target.checked)}
             />
-            <span>Include Read-Only Dev MCP Context (tools/list · resources/list · resources/read)</span>
+            <span>{t('ai.includeDevMcp')}</span>
           </label>
           <div className="form-grid-2">
             <select
@@ -795,7 +796,7 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
               disabled={mcpBusy}
               onClick={() => void handleQueryDevMcp()}
             >
-              {mcpBusy ? 'Querying...' : 'Query Dev MCP'}
+              {mcpBusy ? t('ai.queryingDevMcp') : t('ai.queryDevMcp')}
             </button>
           </div>
           {mcpResponse && (
@@ -809,25 +810,25 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
       {/* Prompt & Action Mode */}
       <section className="sub-card">
         <div className="inline-header" style={{ marginBottom: 6 }}>
-          <strong>3. Draft Task</strong>
-          <span className="small muted mono">Target: {activeCapId || 'none'}</span>
+          <strong>{t('ai.sec3.title')}</strong>
+          <span className="small muted mono">{t('ai.targetLabel', { capId: activeCapId || t('common.none') })}</span>
         </div>
         <label>
-          <span>Copilot Capability</span>
+          <span>{t('ai.capabilityLabel')}</span>
           <select
             aria-label="Copilot action mode"
             value={actionMode}
             onChange={(e) => setActionMode(e.target.value as CopilotActionMode)}
           >
-            <option value="guardrail_from_kb">Extract CEL Guardrail from Rule KB</option>
-            <option value="l1_graph_handoff">Draft L1 Graph &amp; Handoff Edges</option>
-            <option value="node_pipeline_a2ui">Node-Level 6-Op Pipeline / A2UI</option>
-            <option value="boundary_fixtures">Generate 4 Simulation Boundary Cases</option>
-            <option value="minimal_diff_fix">Minimal Diff Fix from Errors</option>
+            <option value="guardrail_from_kb">{t('ai.mode.guardrailFromKb')}</option>
+            <option value="l1_graph_handoff">{t('ai.mode.l1GraphHandoff')}</option>
+            <option value="node_pipeline_a2ui">{t('ai.mode.nodePipelineA2ui')}</option>
+            <option value="boundary_fixtures">{t('ai.mode.boundaryFixtures')}</option>
+            <option value="minimal_diff_fix">{t('ai.mode.minimalDiffFix')}</option>
           </select>
         </label>
         <label className="top-gap">
-          <span>Prompt / Requirements</span>
+          <span>{t('ai.promptLabel')}</span>
           <textarea
             rows={3}
             aria-label="AI copilot prompt"
@@ -845,7 +846,7 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
             disabled={isPersonalByoAttemptBlocked}
             onClick={() => generatePendingDiff(false)}
           >
-            Stage Pending Diff
+            {t('ai.stageBtn')}
           </button>
           <button
             type="button"
@@ -854,7 +855,7 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
             disabled={isPersonalByoAttemptBlocked}
             onClick={() => generatePendingDiff(true)}
           >
-            Stage Unsafe Candidate (Test Gate)
+            {t('ai.stageUnsafeBtn')}
           </button>
         </div>
       </section>
@@ -869,7 +870,7 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
       {stagedSections.length > 0 && (
         <section className="sub-card" data-testid="ai-pending-diff-area">
           <div className="inline-header">
-            <strong>4. Pending Diff Staging (Cherry-Pick &amp; Mandatory Validate Gate)</strong>
+            <strong>{t('ai.sec4.title')}</strong>
             <span
               className={`pill ${
                 validationPassed ? 'pill-ok' : validation ? 'pill-danger' : 'pill-warn'
@@ -877,10 +878,10 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
               data-testid="ai-gate-badge"
             >
               {validationPassed
-                ? 'fde-cli validate PASSED'
+                ? t('ai.gate.passed')
                 : validation
-                  ? `LOCKED (${validation.error_count} error)`
-                  : 'Unvalidated — Apply Locked'}
+                  ? t('ai.gate.locked', { count: validation.error_count })
+                  : t('ai.gate.unvalidated')}
             </span>
           </div>
 
@@ -925,7 +926,7 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
               disabled={validating || selectedSections.length === 0}
               onClick={() => void runValidateOnStaged()}
             >
-              {validating ? 'Validating...' : 'Run fde-cli validate --draft'}
+              {validating ? t('ai.validatingBtn') : t('ai.validateBtn')}
             </button>
 
             {validation && !validationPassed && (
@@ -936,7 +937,7 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
                 disabled={validating || autoFixRound >= MAX_AUTO_FIX_ROUNDS}
                 onClick={() => void handleAutoFix()}
               >
-                Auto-Fix with Error Feedback ({autoFixRound}/{MAX_AUTO_FIX_ROUNDS})
+                {t('ai.autofixBtn', { round: autoFixRound, max: MAX_AUTO_FIX_ROUNDS })}
               </button>
             )}
 
@@ -947,7 +948,7 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
               disabled={!canApply}
               onClick={handleApplySelected}
             >
-              Apply Cherry-Picked ({selectedSections.length})
+              {t('ai.applyBtn', { count: selectedSections.length })}
             </button>
           </div>
 
@@ -959,8 +960,8 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
             >
               <strong>
                 {validationPassed
-                  ? 'fde-cli validate --draft PASSED (0 errors) — Cherry-Pick Apply unlocked.'
-                  : `Apply physically locked: ${validation.error_count} validation error(s).`}
+                  ? t('ai.validationPassedMsg')
+                  : t('ai.validationLockedMsg', { count: validation.error_count })}
               </strong>
               {validation.errors.length > 0 && (
                 <ul className="issue-list">
@@ -984,7 +985,7 @@ export const AiDraftDrawer: React.FC<AiDraftDrawerProps> = ({
 
       {aiDraftedNodes.length > 0 && (
         <div className="notice-warn" data-testid="ai-drafted-nodes-badge">
-          <strong>ai_drafted nodes ({aiDraftedNodes.length}):</strong>{' '}
+          <strong>{t('ai.draftedNodesLabel', { count: aiDraftedNodes.length })}</strong>{' '}
           <span className="mono">{aiDraftedNodes.join(', ')}</span>
         </div>
       )}

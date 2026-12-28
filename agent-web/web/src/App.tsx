@@ -5,10 +5,10 @@ import {
   LayoutPanelLeft,
   Radio,
   ShieldCheck,
-  Sparkles,
 } from 'lucide-react';
 import { AgentApiClient, createAgentClient } from './api/agentClient';
 import { createInitialDemoSnapshot } from './data/demoData';
+import { I18nProvider, useI18n } from './i18n';
 import type {
   AssetRef,
   AssistantMessage,
@@ -47,26 +47,16 @@ function resolveInitialView(explicit?: WorkbenchViewId): WorkbenchViewId {
   return 'home';
 }
 
-const VIEW_TITLES: Record<WorkbenchViewId, { title: string; subtitle: string }> = {
-  home: {
-    title: '任务工作台首页',
-    subtitle: '全局专属助理指令栏 + 待办收件箱 / 草稿箱 / 高频业务能力（零打字直达）',
-  },
-  workspace: {
-    title: '70/30 协同工作区与伴随副驾',
-    subtitle: '左侧 70% 主工作区 0-Token 本地直改 · 右侧 30% 单据级隔离上下文副驾',
-  },
-  automations: {
-    title: '云端定时巡检任务',
-    subtitle: '服务端合盖稳跑 · 权限严格封顶只读/生成草稿（严禁夜间自动写库）',
-  },
-  'im-channels': {
-    title: '国内 IM 双向长连接机器人',
-    subtitle: '企业微信智能机器人 / 钉钉 Stream / 飞书官方长连接（零单向 Webhook 机器人）',
-  },
-};
+export function App(props: AppProps) {
+  return (
+    <I18nProvider>
+      <AppInner {...props} />
+    </I18nProvider>
+  );
+}
 
-export function App({ client: providedClient, initialView }: AppProps) {
+function AppInner({ client: providedClient, initialView }: AppProps) {
+  const { locale, setLocale, t } = useI18n();
   const client = useMemo(
     () => providedClient ?? createAgentClient({ mode: 'auto' }),
     [providedClient],
@@ -125,7 +115,7 @@ export function App({ client: providedClient, initialView }: AppProps) {
       scopeKind: 'global',
       role: 'assistant',
       content: '',
-      createdAt: '刚刚',
+      createdAt: t('common.justNow'),
       runId: res.runId,
       streaming: true,
       toolCalls: [],
@@ -273,7 +263,7 @@ export function App({ client: providedClient, initialView }: AppProps) {
       workspaceId: params.workspaceId,
       role: 'assistant',
       content: '',
-      createdAt: '刚刚',
+      createdAt: t('common.justNow'),
       runId: res.runId,
       streaming: true,
       toolCalls: [],
@@ -412,7 +402,7 @@ export function App({ client: providedClient, initialView }: AppProps) {
           ? {
               ...c,
               connectionStatus: 'CONNECTED',
-              lastHeartbeatAt: '刚刚',
+              lastHeartbeatAt: t('common.justNow'),
               recentExchanges: [exchange, ...c.recentExchanges].slice(0, 6),
             }
           : c,
@@ -425,19 +415,30 @@ export function App({ client: providedClient, initialView }: AppProps) {
   const connectedImCount = snapshot.imChannels.filter(
     (c) => c.connectionStatus === 'CONNECTED',
   ).length;
-  const headerInfo = VIEW_TITLES[activeView];
+  const headerInfo =
+    activeView === 'home'
+      ? { title: t('view.home.title'), subtitle: t('view.home.subtitle') }
+      : activeView === 'workspace'
+        ? { title: t('view.workspace.title'), subtitle: t('view.workspace.subtitle') }
+        : activeView === 'automations'
+          ? { title: t('view.automations.title'), subtitle: t('view.automations.subtitle') }
+          : { title: t('view.imChannels.title'), subtitle: t('view.imChannels.subtitle') };
 
   return (
     <div className="wb-shell">
       {/* Left Navigation Rail (Desktop >=1024px) / Bottom Tab Bar (Mobile <768px) */}
-      <aside className="wb-rail" aria-label="主导航">
+      <aside className="wb-rail" aria-label={t('shell.navAriaLabel')}>
         <div className="wb-brand">
-          <div className="wb-brand-mark" aria-hidden="true">
-            <Sparkles size={18} />
-          </div>
+          <img
+            src="/icon.svg"
+            alt=""
+            width={34}
+            height={34}
+            style={{ display: 'block', borderRadius: 8, flexShrink: 0 }}
+          />
           <div>
-            <div className="wb-brand-title">FDE 业务助理工作台</div>
-            <div className="wb-brand-sub">70% 工作台 · 30% 副驾</div>
+            <div className="wb-brand-title">{t('shell.brandTitle')}</div>
+            <div className="wb-brand-sub">{t('shell.brandSub')}</div>
           </div>
         </div>
 
@@ -451,7 +452,7 @@ export function App({ client: providedClient, initialView }: AppProps) {
           >
             <span className="wb-nav-label">
               <Home size={16} />
-              首页工作台
+              {t('shell.nav.home')}
             </span>
             {pendingCount > 0 && <span className="wb-badge wb-badge-warning">{pendingCount}</span>}
           </button>
@@ -465,7 +466,7 @@ export function App({ client: providedClient, initialView }: AppProps) {
           >
             <span className="wb-nav-label">
               <LayoutPanelLeft size={16} />
-              协同工作区
+              {t('shell.nav.workspace')}
             </span>
             <span className="wb-badge wb-badge-info">{snapshot.workspaces.length}</span>
           </button>
@@ -479,7 +480,7 @@ export function App({ client: providedClient, initialView }: AppProps) {
           >
             <span className="wb-nav-label">
               <Clock size={16} />
-              云端定时任务
+              {t('shell.nav.automations')}
             </span>
             <span className="wb-badge wb-badge-neutral">{snapshot.automations.length}</span>
           </button>
@@ -493,7 +494,7 @@ export function App({ client: providedClient, initialView }: AppProps) {
           >
             <span className="wb-nav-label">
               <Radio size={16} />
-              IM 长连接机器人
+              {t('shell.nav.imChannels')}
             </span>
             <span className="wb-badge wb-badge-success">
               {connectedImCount}/{snapshot.imChannels.length}
@@ -510,7 +511,7 @@ export function App({ client: providedClient, initialView }: AppProps) {
           </div>
           <span className="wb-badge wb-badge-success">
             <ShieldCheck size={12} />
-            Hub MCP ({snapshot.user.tokenScopeCap})
+            {t('shell.hubMcpBadge', { scope: snapshot.user.tokenScopeCap })}
           </span>
         </div>
       </aside>
@@ -524,9 +525,34 @@ export function App({ client: providedClient, initialView }: AppProps) {
           </div>
           <div className="wb-row">
             <span className="wb-badge wb-badge-neutral" data-testid="backend-mode-badge">
-              {backendMode === 'live' ? 'Live Go Server (/api/v1)' : 'Demo 独立仿真模式'}
+              {backendMode === 'live' ? t('shell.backendLive') : t('shell.backendDemo')}
             </span>
-            <span className="wb-badge wb-badge-info">PWA · 桌面双栏 / 移动 H5</span>
+            <span className="wb-badge wb-badge-info">{t('shell.pwaBadge')}</span>
+            <div
+              className="wb-lang-switch"
+              role="group"
+              aria-label={t('common.switchLanguage')}
+              data-testid="lang-switcher"
+            >
+              <button
+                type="button"
+                className="wb-lang-btn"
+                aria-pressed={locale === 'zh-CN'}
+                onClick={() => setLocale('zh-CN')}
+                data-testid="lang-zh-CN"
+              >
+                {t('common.langZh')}
+              </button>
+              <button
+                type="button"
+                className="wb-lang-btn"
+                aria-pressed={locale === 'en-US'}
+                onClick={() => setLocale('en-US')}
+                data-testid="lang-en-US"
+              >
+                {t('common.langEn')}
+              </button>
+            </div>
           </div>
         </header>
 

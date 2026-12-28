@@ -27,6 +27,7 @@ import {
   type RightDrawerTab,
   type SelectedNodeRef,
 } from './RightDynamicDrawer';
+import { useI18n } from '../../i18n';
 
 export type WorkbenchView = 'graph' | 'node_editor' | 'simulator';
 
@@ -263,6 +264,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   renderInspectorExtra,
   renderLocalOverridesOverlay,
 }) => {
+  const { t } = useI18n();
   const [internalPack, setInternalPack] = useState<BusinessPack | null>(initialPack);
   const [internalDepsLock, setInternalDepsLock] = useState<PackDepsLock | null>(null);
   const [showLauncher, setShowLauncher] = useState<boolean>(
@@ -395,8 +397,8 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     }
     const newCap: Capability = {
       id: newId,
-      name: `New Capability ${idx}`,
-      description: 'Draft business capability',
+      name: t('shell.newCapName', { idx }),
+      description: t('shell.newCapDesc'),
       entities: [],
       query_pipeline: { timeout: '10s', steps: [] },
       guardrails: [],
@@ -423,7 +425,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
     }
     const cloned = JSON.parse(JSON.stringify(pack.capabilities[capId])) as Capability;
     cloned.id = copyId;
-    cloned.name = `${cloned.name || capId} (Copy)`;
+    cloned.name = `${cloned.name || capId} ${t('shell.copySuffix')}`;
     const nextPack: BusinessPack = {
       ...pack,
       capabilities: {
@@ -516,7 +518,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
           {/* 3-View Center Switch Bar */}
           <div
             role="tablist"
-            aria-label="Center Workbench View"
+            aria-label={t('shell.viewSwitcherAria')}
             data-testid="center-view-switcher"
             style={{
               display: 'flex',
@@ -533,9 +535,9 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {(
                 [
-                  { id: 'graph', label: 'L1 Topology Graph' },
-                  { id: 'node_editor', label: 'L2 Node Editor' },
-                  { id: 'simulator', label: 'Local Simulator' },
+                  { id: 'graph', label: t('shell.view.graph') },
+                  { id: 'node_editor', label: t('shell.view.nodeEditor') },
+                  { id: 'simulator', label: t('shell.view.simulator') },
                 ] as Array<{ id: WorkbenchView; label: string }>
               ).map((tab) => (
                 <button
@@ -554,7 +556,7 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
 
             {selectedCapabilityId && (
               <div className="small muted" data-testid="active-capability-indicator">
-                Active Capability: <code className="mono">{selectedCapabilityId}</code>
+                {t('shell.activeCapability')} <code className="mono">{selectedCapabilityId}</code>
               </div>
             )}
           </div>
@@ -578,19 +580,19 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
                 <div className="card-header-row">
                   <div>
                     <h2 style={{ margin: 0, fontSize: 16 }}>
-                      L2 Capability Node Editor —{' '}
-                      <span className="mono">{selectedCapabilityId ?? 'None'}</span>
+                      {t('shell.fallback.l2Title')}{' '}
+                      <span className="mono">{selectedCapabilityId ?? t('common.none')}</span>
                     </h2>
                     <div className="muted small">
-                      {activeCapability?.name || 'Select a capability to refine permissions, 6-op pipeline, and A2UI surface.'}
+                      {activeCapability?.name || t('shell.fallback.l2Desc')}
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 6 }}>
                     {(
                       [
-                        { id: 'permissions_kb', label: '1. Permissions & Rule KB' },
-                        { id: 'pipeline', label: '2. 6-Op Pipeline & Write' },
-                        { id: 'surface_guardrails', label: '3. A2UI & CEL Guardrails' },
+                        { id: 'permissions_kb', label: t('shell.fallback.l2Sec1') },
+                        { id: 'pipeline', label: t('shell.fallback.l2Sec2') },
+                        { id: 'surface_guardrails', label: t('shell.fallback.l2Sec3') },
                       ] as Array<{ id: L2EditorSection; label: string }>
                     ).map((sec) => (
                       <button
@@ -608,13 +610,12 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
 
                 {focusedFieldPath && (
                   <div className="notice-warn mono" data-testid="diagnostic-focused-field">
-                    Focused diagnostic field: {focusedFieldPath}
+                    {t('shell.fallback.focusedField', { field: focusedFieldPath })}
                   </div>
                 )}
 
                 <p className="small muted" style={{ margin: 0 }}>
-                  Mount <code className="mono">CapabilityNodeEditor</code> via{' '}
-                  <code className="mono">renderNodeEditor</code> slot.
+                  {t('shell.fallback.l2Hint')}
                 </p>
               </section>
             ))}
@@ -625,10 +626,10 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
             ) : (
               <section className="card" data-testid="simulator-slot-fallback">
                 <h2 style={{ margin: '0 0 6px 0', fontSize: 16 }}>
-                  Local Override Simulator (L0–L3 + Step Inspector)
+                  {t('shell.fallback.simTitle')}
                 </h2>
                 <p className="small muted" style={{ margin: 0 }}>
-                  Mount the multi-tier simulator via <code className="mono">renderSimulator</code> slot.
+                  {t('shell.fallback.simHint')}
                 </p>
               </section>
             ))}

@@ -9,6 +9,7 @@ import {
   Server,
   ShieldCheck,
 } from 'lucide-react';
+import { useI18n } from '../i18n';
 import type {
   AutomationJob,
   AutomationScopeCap,
@@ -24,12 +25,6 @@ export interface AutomationsViewProps {
   onOpenWorkspace: (workspaceId: string) => void;
 }
 
-const CRON_PRESETS = [
-  { label: '工作日 08:30', expr: '30 8 * * 1-5' },
-  { label: '每日 22:00', expr: '0 22 * * *' },
-  { label: '每周一 09:00', expr: '0 9 * * 1' },
-];
-
 export function AutomationsView({
   automations,
   onCreateAutomation,
@@ -37,6 +32,7 @@ export function AutomationsView({
   onRunNow,
   onOpenWorkspace,
 }: AutomationsViewProps) {
+  const { t } = useI18n();
   const [name, setName] = useState('');
   const [cronExpression, setCronExpression] = useState('30 8 * * 1-5');
   const [namespace, setNamespace] = useState('store-replenish');
@@ -47,6 +43,12 @@ export function AutomationsView({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [runningId, setRunningId] = useState<string | null>(null);
 
+  const cronPresets = [
+    { label: t('auto.create.presetWorkday'), expr: '30 8 * * 1-5' },
+    { label: t('auto.create.presetDaily'), expr: '0 22 * * *' },
+    { label: t('auto.create.presetWeekly'), expr: '0 9 * * 1' },
+  ];
+
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     if (!name.trim() || !prompt.trim()) return;
@@ -55,7 +57,7 @@ export function AutomationsView({
     try {
       await onCreateAutomation({
         name: name.trim(),
-        description: '服务端 Cron 云端定时巡检（合盖关机持续运行，权限封顶 read/stage）',
+        description: t('auto.create.defaultDesc'),
         cronExpression: cronExpression.trim(),
         prompt: prompt.trim(),
         namespace,
@@ -64,9 +66,9 @@ export function AutomationsView({
       });
       setName('');
       setPrompt('');
-      setFeedback('云端定时任务已创建并在服务端调度器注册（合盖关机不中断，严禁夜间自动写库）。');
+      setFeedback(t('auto.feedbackCreated'));
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '创建定时任务失败');
+      setErrorMsg(err instanceof Error ? err.message : t('auto.errorCreate'));
     }
   }
 
@@ -76,9 +78,9 @@ export function AutomationsView({
     setRunningId(id);
     try {
       await onRunNow(id);
-      setFeedback('已触发云端立即巡检，异常发现已自动写入首页「待办收件箱」。');
+      setFeedback(t('auto.feedbackRun'));
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '触发失败');
+      setErrorMsg(err instanceof Error ? err.message : t('auto.errorRun'));
     } finally {
       setRunningId(null);
     }
@@ -90,9 +92,13 @@ export function AutomationsView({
     const next = job.status === 'active' ? 'paused' : 'active';
     try {
       await onToggleStatus(job.id, next);
-      setFeedback(`任务「${job.name}」已${next === 'paused' ? '暂停' : '恢复运行'}。`);
+      setFeedback(
+        next === 'paused'
+          ? t('auto.feedbackPaused', { name: job.name })
+          : t('auto.feedbackResumed', { name: job.name }),
+      );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '状态切换失败');
+      setErrorMsg(err instanceof Error ? err.message : t('auto.errorToggle'));
     }
   }
 
@@ -103,15 +109,14 @@ export function AutomationsView({
         <div>
           <div className="wb-row">
             <Server size={16} />
-            <strong>云端服务端定时巡检（合盖/关机不中断）</strong>
+            <strong>{t('auto.bannerTitle')}</strong>
             <span className="wb-badge wb-badge-success" data-testid="automation-safety-badge">
               <ShieldCheck size={12} />
-              仅限只读/生成草稿（禁止夜间自动写库）
+              {t('auto.safetyBadge')}
             </span>
           </div>
           <div style={{ marginTop: 4, fontSize: 12.5 }}>
-            由服务端分布式锁 Cron 引擎执行，每次运行前实时校验创建人 `pe`
-            未撤权；发现异常写入待办收件箱，无异常静默归档不打扰。
+            {t('auto.bannerDesc')}
           </div>
         </div>
       </div>
@@ -124,25 +129,25 @@ export function AutomationsView({
       )}
 
       {/* Create New Cloud Cron Automation */}
-      <section className="wb-card" aria-label="新建云端定时任务">
+      <section className="wb-card" aria-label={t('auto.create.aria')}>
         <div className="wb-card-header">
           <h2 className="wb-card-title">
             <Plus size={16} color="#1d4ed8" />
-            新建云端 Cron 定时任务
+            {t('auto.create.title')}
           </h2>
-          <span className="wb-badge wb-badge-neutral">仅允许 read / stage</span>
+          <span className="wb-badge wb-badge-neutral">{t('auto.create.badge')}</span>
         </div>
 
         <form className="wb-stack" onSubmit={handleCreate} data-testid="create-automation-form">
           <div className="wb-grid-2">
             <div>
               <label htmlFor="auto-name" className="wb-muted">
-                任务名称
+                {t('auto.create.nameLabel')}
               </label>
               <input
                 id="auto-name"
                 className="wb-input"
-                placeholder="例如：每日 08:00 华东门店缺货草稿巡检"
+                placeholder={t('auto.create.namePlaceholder')}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 required
@@ -151,7 +156,7 @@ export function AutomationsView({
 
             <div>
               <label htmlFor="auto-cron" className="wb-muted">
-                Cron 表达式（5 段标准格式）
+                {t('auto.create.cronLabel')}
               </label>
               <div className="wb-row">
                 <input
@@ -162,7 +167,7 @@ export function AutomationsView({
                   onChange={(e) => setCronExpression(e.target.value)}
                   required
                 />
-                {CRON_PRESETS.map((preset) => (
+                {cronPresets.map((preset) => (
                   <button
                     key={preset.expr}
                     type="button"
@@ -179,7 +184,7 @@ export function AutomationsView({
           <div className="wb-grid-3">
             <div>
               <label htmlFor="auto-ns" className="wb-muted">
-                业务能力域 Namespace
+                {t('auto.create.nsLabel')}
               </label>
               <select
                 id="auto-ns"
@@ -187,15 +192,15 @@ export function AutomationsView({
                 value={namespace}
                 onChange={(e) => setNamespace(e.target.value)}
               >
-                <option value="store-replenish">store-replenish（门店补货与效期调价）</option>
-                <option value="mall-listing">mall-listing（商城选品与活动价）</option>
-                <option value="finance-voucher">finance-voucher（财务损耗凭证）</option>
+                <option value="store-replenish">{t('auto.create.nsReplenish')}</option>
+                <option value="mall-listing">{t('auto.create.nsMall')}</option>
+                <option value="finance-voucher">{t('auto.create.nsFinance')}</option>
               </select>
             </div>
 
             <div>
               <label htmlFor="auto-scope" className="wb-muted">
-                权限封顶（严禁夜间写库/审批）
+                {t('auto.create.scopeLabel')}
               </label>
               <select
                 id="auto-scope"
@@ -203,14 +208,14 @@ export function AutomationsView({
                 value={capabilityScope}
                 onChange={(e) => setCapabilityScope(e.target.value as AutomationScopeCap)}
               >
-                <option value="read">read · 仅只读巡检与异常简报</option>
-                <option value="stage">stage · 允许生成草稿等待人工核验</option>
+                <option value="read">{t('auto.create.scopeRead')}</option>
+                <option value="stage">{t('auto.create.scopeStage')}</option>
               </select>
             </div>
 
             <div>
               <label htmlFor="auto-im" className="wb-muted">
-                异常简报联动 IM 长连接通道
+                {t('auto.create.imLabel')}
               </label>
               <select
                 id="auto-im"
@@ -218,22 +223,22 @@ export function AutomationsView({
                 value={notifyImChannel}
                 onChange={(e) => setNotifyImChannel(e.target.value as IMChannelType)}
               >
-                <option value="wecom_ws">企业微信智能机器人长连接 (wecom_ws)</option>
-                <option value="dingtalk_stream">钉钉 Stream 长连接 (dingtalk_stream)</option>
-                <option value="feishu_ws">飞书官方长连接 (feishu_ws)</option>
+                <option value="wecom_ws">{t('auto.create.imWecom')}</option>
+                <option value="dingtalk_stream">{t('auto.create.imDingtalk')}</option>
+                <option value="feishu_ws">{t('auto.create.imFeishu')}</option>
               </select>
             </div>
           </div>
 
           <div>
             <label htmlFor="auto-prompt" className="wb-muted">
-              巡检业务指令
+              {t('auto.create.promptLabel')}
             </label>
             <textarea
               id="auto-prompt"
               rows={2}
               className="wb-textarea"
-              placeholder="描述需要定时检查的指标、异常阈值与草稿生成规则..."
+              placeholder={t('auto.create.promptPlaceholder')}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               required
@@ -241,12 +246,10 @@ export function AutomationsView({
           </div>
 
           <div className="wb-row-between">
-            <span className="wb-muted">
-              安全约束：服务端强制校验 `capabilityScope ∈ {'{read, stage}'}`，绝不放行 `approve`。
-            </span>
+            <span className="wb-muted">{t('auto.create.securityNote')}</span>
             <button type="submit" className="wb-btn wb-btn-primary">
               <Plus size={14} />
-              创建云端定时任务
+              {t('auto.create.submitBtn')}
             </button>
           </div>
         </form>
@@ -276,19 +279,19 @@ export function AutomationsView({
                       }`}
                     >
                       {job.status === 'active'
-                        ? '运行中（云端）'
+                        ? t('auto.card.statusActive')
                         : isRevoked
-                          ? '已因撤权自动暂停'
-                          : '已暂停'}
+                          ? t('auto.card.statusRevoked')
+                          : t('auto.card.statusPaused')}
                     </span>
                     <span className="wb-badge wb-badge-info">
-                      仅限只读/生成草稿 · {job.capabilityScope}
+                      {t('auto.card.scopeBadge', { scope: job.capabilityScope })}
                     </span>
                   </div>
                   <div className="wb-muted" style={{ marginTop: 4 }}>
                     <Clock size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                    <span className="wb-mono">{job.cronExpression}</span> · {job.cronHuman} ·
-                    下次执行：{job.nextRunAt}
+                    <span className="wb-mono">{job.cronExpression}</span> · {job.cronHuman} ·{' '}
+                    {t('auto.card.nextRun', { time: job.nextRunAt })}
                   </div>
                 </div>
 
@@ -303,12 +306,12 @@ export function AutomationsView({
                     {job.status === 'active' ? (
                       <>
                         <Pause size={13} />
-                        暂停
+                        {t('auto.card.pauseBtn')}
                       </>
                     ) : (
                       <>
                         <Play size={13} />
-                        恢复
+                        {t('auto.card.resumeBtn')}
                       </>
                     )}
                   </button>
@@ -320,7 +323,7 @@ export function AutomationsView({
                     data-testid={`run-now-${job.id}`}
                   >
                     <Play size={13} />
-                    {runningId === job.id ? '执行中...' : '立即执行'}
+                    {runningId === job.id ? t('auto.card.runningBtn') : t('auto.card.runNowBtn')}
                   </button>
                 </div>
               </div>
@@ -332,27 +335,24 @@ export function AutomationsView({
                 >
                   <div className="wb-row">
                     <AlertOctagon size={15} />
-                    <span>
-                      {job.pauseReason ??
-                        '创建人权限已撤权（pe revoked），服务端已自动暂停此定时任务。'}
-                    </span>
+                    <span>{job.pauseReason ?? t('auto.card.revokedDefault')}</span>
                   </div>
-                  <span className="wb-badge wb-badge-danger">AUTO PAUSED</span>
+                  <span className="wb-badge wb-badge-danger">{t('auto.card.revokedBadge')}</span>
                 </div>
               )}
 
               <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                <strong>指令：</strong>
+                <strong>{t('auto.card.promptPrefix')}</strong>
                 {job.prompt}
               </div>
 
               {/* Run History & Triage Inbox Results */}
               <div>
                 <div className="wb-muted" style={{ marginBottom: 6, fontWeight: 600 }}>
-                  最近执行记录与 Triage Inbox 产出（{job.runs.length}）
+                  {t('auto.card.runsTitle', { count: job.runs.length })}
                 </div>
                 {job.runs.length === 0 ? (
-                  <div className="wb-muted">尚未执行过，可点击「立即执行」试跑。</div>
+                  <div className="wb-muted">{t('auto.card.runsEmpty')}</div>
                 ) : (
                   <div className="wb-item-list">
                     {job.runs.map((run) => (
@@ -371,10 +371,10 @@ export function AutomationsView({
                             }`}
                           >
                             {run.status === 'findings_triaged'
-                              ? '写入待办收件箱'
+                              ? t('auto.card.runTriaged')
                               : run.status === 'blocked_revoked'
-                                ? '撤权拦截'
-                                : '无异常静默归档'}
+                                ? t('auto.card.runBlocked')
+                                : t('auto.card.runSilent')}
                           </span>
                         </div>
                         <div style={{ fontSize: 12.5 }}>{run.summary}</div>
@@ -385,7 +385,7 @@ export function AutomationsView({
                               className="wb-btn wb-btn-sm"
                               onClick={() => onOpenWorkspace(run.draftWorkspaceId!)}
                             >
-                              打开产出草稿 ({run.draftWorkspaceId})
+                              {t('auto.card.openDraft', { workspaceId: run.draftWorkspaceId })}
                               <ArrowRight size={13} />
                             </button>
                           </div>

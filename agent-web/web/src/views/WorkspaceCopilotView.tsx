@@ -16,6 +16,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { countWorkspaceDirtyFields } from '../data/demoData';
+import { useI18n } from '../i18n';
 import type {
   AssetRef,
   AssistantMessage,
@@ -60,6 +61,7 @@ export function WorkspaceCopilotView({
   onStageForApproval,
   onSendWorkspaceMessage,
 }: WorkspaceCopilotViewProps) {
+  const { t } = useI18n();
   const [copilotCollapsed, setCopilotCollapsed] = useState(false);
   const [mobileFullscreenDrawer, setMobileFullscreenDrawer] = useState(false);
   const [copilotInput, setCopilotInput] = useState('');
@@ -85,7 +87,7 @@ export function WorkspaceCopilotView({
     : [];
 
   if (!activeWorkspace) {
-    return <div className="wb-card">暂无可用工作区草稿</div>;
+    return <div className="wb-card">{t('workspace.empty')}</div>;
   }
 
   const hardBlockedRules = activeWorkspace.guardrails.filter(
@@ -110,7 +112,7 @@ export function WorkspaceCopilotView({
         key: `${item.skuId}-price`,
         skuId: item.skuId,
         skuName: item.skuName,
-        field: '售价',
+        field: t('workspace.diff.fieldPrice'),
         before: `¥${item.originalSalePrice.toFixed(2)}`,
         after: `¥${item.salePrice.toFixed(2)}`,
       });
@@ -120,9 +122,9 @@ export function WorkspaceCopilotView({
         key: `${item.skuId}-qty`,
         skuId: item.skuId,
         skuName: item.skuName,
-        field: '补货/配货量',
-        before: `${item.originalSuggestedQty} 件`,
-        after: `${item.suggestedQty} 件`,
+        field: t('workspace.diff.fieldQty'),
+        before: t('common.units.pieces', { count: item.originalSuggestedQty }),
+        after: t('common.units.pieces', { count: item.suggestedQty }),
       });
     }
     return entries;
@@ -141,10 +143,13 @@ export function WorkspaceCopilotView({
     try {
       const ref = await onUploadR1Asset(activeWorkspace.workspaceId, file);
       setStatusNotice(
-        `R1 业务 OSS 直传成功（零 Base64 穿透 Hub）：已绑定 ${ref.fileName ?? ref.assetId} (${ref.objectKey})`,
+        t('workspace.r1UploadSuccess', {
+          name: ref.fileName ?? ref.assetId,
+          objectKey: ref.objectKey,
+        }),
       );
     } catch (err) {
-      setErrorNotice(err instanceof Error ? err.message : 'R1 OSS 上传失败');
+      setErrorNotice(err instanceof Error ? err.message : t('workspace.r1UploadError'));
     } finally {
       e.target.value = '';
     }
@@ -154,11 +159,9 @@ export function WorkspaceCopilotView({
     setErrorNotice(null);
     try {
       await onStageForApproval(activeWorkspace.workspaceId);
-      setStatusNotice(
-        `已冻结草稿快照并提交人工审批（${activeWorkspace.approverRoute}），Agent Token 封顶 read/stage 不参与落库放行`,
-      );
+      setStatusNotice(t('workspace.stageSuccess', { route: activeWorkspace.approverRoute }));
     } catch (err) {
-      setErrorNotice(err instanceof Error ? err.message : '提交审批失败');
+      setErrorNotice(err instanceof Error ? err.message : t('workspace.stageError'));
     }
   }
 
@@ -188,17 +191,26 @@ export function WorkspaceCopilotView({
       });
       setCopilotInput('');
     } catch (err) {
-      setErrorNotice(err instanceof Error ? err.message : '副驾消息发送失败');
+      setErrorNotice(err instanceof Error ? err.message : t('workspace.copilotSendError'));
     } finally {
       setIsStreaming(false);
     }
   }
 
+  const sseLabel =
+    sseState === 'streaming'
+      ? t('workspace.copilot.sseStreaming')
+      : sseState === 'reconnecting'
+        ? t('workspace.copilot.sseReconnecting')
+        : sseState === 'caught_up'
+          ? t('workspace.copilot.sseCaughtUp')
+          : t('workspace.copilot.sseIdle');
+
   return (
     <div className="wb-stack" data-testid="workspace-copilot-view">
       {/* Multi-Tab Workspace Switcher + 70/30 Controls */}
       <div className="wb-row-between">
-        <div className="wb-tabs" role="tablist" aria-label="协同工作区标签页">
+        <div className="wb-tabs" role="tablist" aria-label={t('workspace.tabsAria')}>
           {workspaces.map((ws) => {
             const selected = ws.workspaceId === activeWorkspace.workspaceId;
             return (
@@ -226,20 +238,24 @@ export function WorkspaceCopilotView({
             type="button"
             className="wb-btn wb-btn-sm"
             onClick={() => setMobileFullscreenDrawer((v) => !v)}
-            aria-label="切换全屏工作区抽屉"
+            aria-label={t('workspace.toggleFullscreenAria')}
           >
             {mobileFullscreenDrawer ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-            {mobileFullscreenDrawer ? '退出全屏抽屉' : '全屏工作区'}
+            {mobileFullscreenDrawer ? t('workspace.exitFullscreen') : t('workspace.enterFullscreen')}
           </button>
           <button
             type="button"
             className="wb-btn wb-btn-sm"
             onClick={() => setCopilotCollapsed((v) => !v)}
-            aria-label={copilotCollapsed ? '展开 30% 业务助理副驾' : '收起 30% 业务助理副驾'}
+            aria-label={
+              copilotCollapsed
+                ? t('workspace.expandCopilotAria')
+                : t('workspace.collapseCopilotAria')
+            }
             data-testid="toggle-copilot-btn"
           >
             {copilotCollapsed ? <PanelRightOpen size={14} /> : <PanelRightClose size={14} />}
-            {copilotCollapsed ? '展开助理副驾 (30%)' : '收起副驾'}
+            {copilotCollapsed ? t('workspace.expandCopilot') : t('workspace.collapseCopilot')}
           </button>
         </div>
       </div>
@@ -255,14 +271,14 @@ export function WorkspaceCopilotView({
           className="wb-workspace-pane wb-workspace-drawer"
           data-mobile-fullscreen={mobileFullscreenDrawer ? 'true' : 'false'}
           data-testid="main-workspace-70"
-          aria-label="主协同工作区"
+          aria-label={t('workspace.mainAria')}
         >
           {mobileFullscreenDrawer && (
             <div
               className="wb-banner wb-banner-info"
               data-testid="fullscreen-drawer-bar"
             >
-              <strong>全屏协同工作区 · {activeWorkspace.title}</strong>
+              <strong>{t('workspace.fullscreenBanner', { title: activeWorkspace.title })}</strong>
               <button
                 type="button"
                 className="wb-btn wb-btn-primary wb-btn-sm"
@@ -270,7 +286,7 @@ export function WorkspaceCopilotView({
                 onClick={() => setMobileFullscreenDrawer(false)}
               >
                 <Minimize2 size={14} />
-                退出全屏抽屉
+                {t('workspace.exitFullscreen')}
               </button>
             </div>
           )}
@@ -281,14 +297,16 @@ export function WorkspaceCopilotView({
               <div>
                 <div className="wb-row">
                   <h2 className="wb-card-title">{activeWorkspace.title}</h2>
-                  <span className="wb-badge wb-badge-info">
-                    70% 主工作区 · 0 延迟 / 0 Token 本地直改
-                  </span>
+                  <span className="wb-badge wb-badge-info">{t('workspace.localEditBadge')}</span>
                 </div>
                 <div className="wb-mono wb-muted" style={{ marginTop: 4 }}>
-                  workspace_id: {activeWorkspace.workspaceId} · pack: {activeWorkspace.packId}@
-                  {activeWorkspace.packVersion} · surface@{activeWorkspace.surfaceVersion} · 乐观锁 v
-                  {activeWorkspace.version}
+                  {t('workspace.metaLine', {
+                    workspaceId: activeWorkspace.workspaceId,
+                    packId: activeWorkspace.packId,
+                    packVersion: activeWorkspace.packVersion,
+                    surfaceVersion: activeWorkspace.surfaceVersion,
+                    version: activeWorkspace.version,
+                  })}
                 </div>
               </div>
               <div className="wb-row">
@@ -298,7 +316,7 @@ export function WorkspaceCopilotView({
                   onClick={() => onResetDraft(activeWorkspace.workspaceId)}
                 >
                   <RotateCcw size={13} />
-                  撤销改动
+                  {t('workspace.resetDraftBtn')}
                 </button>
                 <button
                   type="button"
@@ -308,7 +326,7 @@ export function WorkspaceCopilotView({
                   data-testid="submit-approval-btn"
                 >
                   <CheckCircle2 size={14} />
-                  提交人工审批
+                  {t('workspace.submitApprovalBtn')}
                 </button>
               </div>
             </div>
@@ -324,7 +342,7 @@ export function WorkspaceCopilotView({
               <div>
                 <div className="wb-row">
                   <AlertOctagon size={16} />
-                  <strong>CEL 确定性业务硬护栏已拦截提交</strong>
+                  <strong>{t('workspace.guardrailBlockedTitle')}</strong>
                 </div>
                 {hardBlockedRules.map((rule) => (
                   <div key={rule.ruleId} style={{ marginTop: 4 }}>
@@ -335,20 +353,20 @@ export function WorkspaceCopilotView({
                   </div>
                 ))}
               </div>
-              <span className="wb-badge wb-badge-danger">HARD BLOCK</span>
+              <span className="wb-badge wb-badge-danger">{t('workspace.guardrailHardBlock')}</span>
             </div>
           ) : (
             <div className="wb-banner wb-banner-success" data-testid="cel-guardrail-banner">
               <div>
                 <div className="wb-row">
                   <ShieldCheck size={16} />
-                  <strong>CEL 业务硬护栏校验通过</strong>
+                  <strong>{t('workspace.guardrailPassedTitle')}</strong>
                 </div>
                 <div className="wb-mono" style={{ marginTop: 3 }}>
                   {activeWorkspace.guardrails[0]?.celExpr}
                 </div>
               </div>
-              <span className="wb-badge wb-badge-success">PASS</span>
+              <span className="wb-badge wb-badge-success">{t('workspace.guardrailPass')}</span>
             </div>
           )}
 
@@ -358,7 +376,7 @@ export function WorkspaceCopilotView({
                 <ShieldAlert size={15} />
                 <span>{warn.message}</span>
               </div>
-              <span className="wb-badge wb-badge-warning">审批路由提示</span>
+              <span className="wb-badge wb-badge-warning">{t('workspace.approvalRouteHint')}</span>
             </div>
           ))}
 
@@ -372,20 +390,20 @@ export function WorkspaceCopilotView({
           {/* Direct Click-Edit SKU Table */}
           <div className="wb-card">
             <div className="wb-card-header">
-              <h3 className="wb-card-title">SKU 明细表格（点击直接编辑 · 稳定语义 ID）</h3>
-              <span className="wb-muted">成本红线 = 成本价 × 80%</span>
+              <h3 className="wb-card-title">{t('workspace.table.title')}</h3>
+              <span className="wb-muted">{t('workspace.table.hint')}</span>
             </div>
             <div className="wb-table-wrap">
               <table className="wb-table">
                 <thead>
                   <tr>
-                    <th>SKU ID / 商品名</th>
-                    <th>库存 / 效期</th>
-                    <th>成本价</th>
-                    <th>成本底线 (80%)</th>
-                    <th>原售价</th>
-                    <th>调后售价 (¥)</th>
-                    <th>建议补货量</th>
+                    <th>{t('workspace.table.colSku')}</th>
+                    <th>{t('workspace.table.colStock')}</th>
+                    <th>{t('workspace.table.colCost')}</th>
+                    <th>{t('workspace.table.colFloor')}</th>
+                    <th>{t('workspace.table.colOrigPrice')}</th>
+                    <th>{t('workspace.table.colSalePrice')}</th>
+                    <th>{t('workspace.table.colQty')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -409,10 +427,10 @@ export function WorkspaceCopilotView({
                           </div>
                         </td>
                         <td>
-                          <div>{item.currentStock} 件</div>
+                          <div>{t('common.units.pieces', { count: item.currentStock })}</div>
                           {item.daysToExpiry !== undefined && (
                             <span className="wb-badge wb-badge-warning">
-                              {item.daysToExpiry} 天临期
+                              {t('common.units.daysExpiry', { count: item.daysToExpiry })}
                             </span>
                           )}
                         </td>
@@ -423,7 +441,7 @@ export function WorkspaceCopilotView({
                           <input
                             type="number"
                             step="0.5"
-                            aria-label={`${item.skuId} 调后售价`}
+                            aria-label={t('workspace.table.salePriceAria', { skuId: item.skuId })}
                             className="wb-input wb-input-compact"
                             value={item.salePrice}
                             onChange={(e) => {
@@ -440,7 +458,7 @@ export function WorkspaceCopilotView({
                           <input
                             type="number"
                             step="5"
-                            aria-label={`${item.skuId} 建议补货量`}
+                            aria-label={t('workspace.table.qtyAria', { skuId: item.skuId })}
                             className="wb-input wb-input-compact"
                             value={item.suggestedQty}
                             onChange={(e) => {
@@ -465,11 +483,13 @@ export function WorkspaceCopilotView({
           <div className="wb-grid-2">
             <div className="wb-card" data-testid="diff-preview-panel">
               <div className="wb-card-header">
-                <h3 className="wb-card-title">变更 Diff 预览（冻结快照核验）</h3>
-                <span className="wb-badge wb-badge-info">{diffs.length} 项改动</span>
+                <h3 className="wb-card-title">{t('workspace.diff.title')}</h3>
+                <span className="wb-badge wb-badge-info">
+                  {t('common.units.items', { count: diffs.length })}
+                </span>
               </div>
               {diffs.length === 0 ? (
-                <div className="wb-muted">当前与基线一致，无未提交改动。</div>
+                <div className="wb-muted">{t('workspace.diff.empty')}</div>
               ) : (
                 <div className="wb-item-list">
                   {diffs.map((d) => (
@@ -489,14 +509,14 @@ export function WorkspaceCopilotView({
 
             <div className="wb-card" data-testid="r1-oss-uploader">
               <div className="wb-card-header">
-                <h3 className="wb-card-title">R1 业务 OSS 主图直传（禁 Base64）</h3>
+                <h3 className="wb-card-title">{t('workspace.r1.title')}</h3>
                 <button
                   type="button"
                   className="wb-btn wb-btn-sm"
                   onClick={() => r1FileInputRef.current?.click()}
                 >
                   <Upload size={13} />
-                  直传图片
+                  {t('workspace.r1.uploadBtn')}
                 </button>
                 <input
                   ref={r1FileInputRef}
@@ -508,10 +528,10 @@ export function WorkspaceCopilotView({
                 />
               </div>
               <div className="wb-muted" style={{ marginBottom: 8 }}>
-                前端凭 ≤5 分钟 Presigned URL 直传业务 OSS，仅将结构化 `AssetRef` 写入工作区。
+                {t('workspace.r1.desc')}
               </div>
               {activeWorkspace.assets.length === 0 ? (
-                <div className="wb-muted">暂未挂载图片资产。</div>
+                <div className="wb-muted">{t('workspace.r1.empty')}</div>
               ) : (
                 <div className="wb-item-list">
                   {activeWorkspace.assets.map((ref) => (
@@ -534,15 +554,15 @@ export function WorkspaceCopilotView({
           <aside
             className="wb-copilot-pane"
             data-testid="companion-copilot-30"
-            aria-label="伴随业务助理副驾"
+            aria-label={t('workspace.copilot.aria')}
           >
             <div className="wb-copilot-header">
               <div className="wb-row-between">
                 <span className="wb-row" style={{ gap: 6 }}>
                   <Sparkles size={15} color="#1d4ed8" />
-                  <strong style={{ fontSize: 14 }}>专属业务助理副驾</strong>
+                  <strong style={{ fontSize: 14 }}>{t('workspace.copilot.title')}</strong>
                 </span>
-                <span className="wb-badge wb-badge-neutral">30% 伴随栏</span>
+                <span className="wb-badge wb-badge-neutral">{t('workspace.copilot.badge')}</span>
               </div>
 
               {/* Explicit per-workspace context isolation badge */}
@@ -551,25 +571,21 @@ export function WorkspaceCopilotView({
                   className="wb-badge wb-badge-info"
                   data-testid="workspace-isolation-badge"
                 >
-                  单据隔离上下文 · {activeWorkspace.workspaceId}
+                  {t('workspace.copilot.isolationBadge', {
+                    workspaceId: activeWorkspace.workspaceId,
+                  })}
                 </span>
               </div>
               <div className="wb-muted">
-                仅加载 <span className="wb-mono">{activeWorkspace.namespace}</span> 域工具；切 Tab
-                自动切换独立会话，对话随单据归档。
+                {t('workspace.copilot.isolationDescPrefix')}{' '}
+                <span className="wb-mono">{activeWorkspace.namespace}</span>{' '}
+                {t('workspace.copilot.isolationDescSuffix')}
               </div>
 
               {/* SSE Streaming & Last-Event-ID Reconnect Status */}
               <div className="wb-row-between">
                 <span className="wb-badge wb-badge-neutral" data-testid="copilot-sse-status">
-                  SSE:{' '}
-                  {sseState === 'streaming'
-                    ? '流式输出中'
-                    : sseState === 'reconnecting'
-                      ? '断线重连中'
-                      : sseState === 'caught_up'
-                        ? '已无损续传'
-                        : '就绪'}
+                  {t('workspace.copilot.ssePrefix', { state: sseLabel })}
                   {lastEventId ? ` · Last-Event-ID #${lastEventId}` : ''}
                 </span>
               </div>
@@ -584,7 +600,7 @@ export function WorkspaceCopilotView({
                 >
                   <div className="wb-row-between" style={{ marginBottom: 4 }}>
                     <strong style={{ fontSize: 12 }}>
-                      {msg.role === 'user' ? '我' : '业务助理副驾'}
+                      {msg.role === 'user' ? t('common.me') : t('workspace.copilot.assistantSender')}
                     </strong>
                     <span className="wb-muted">{msg.createdAt}</span>
                   </div>
@@ -592,7 +608,7 @@ export function WorkspaceCopilotView({
                     <div className="wb-row" style={{ marginBottom: 6 }}>
                       {msg.crossRefs.map((ref) => (
                         <span key={ref.workspaceId} className="wb-badge wb-badge-info">
-                          @{ref.title}（仅摘要）
+                          {t('workspace.copilot.summaryOnlyTag', { title: ref.title })}
                         </span>
                       ))}
                     </div>
@@ -621,10 +637,12 @@ export function WorkspaceCopilotView({
                   data-testid="cross-ref-picker-btn"
                 >
                   <AtSign size={13} />
-                  @引用其他草稿摘要
+                  {t('workspace.copilot.crossRefBtn')}
                 </button>
                 {selectedCrossRefIds.length > 0 && (
-                  <span className="wb-muted">已选 {selectedCrossRefIds.length} 份摘要</span>
+                  <span className="wb-muted">
+                    {t('workspace.copilot.crossRefCount', { count: selectedCrossRefIds.length })}
+                  </span>
                 )}
               </div>
 
@@ -640,9 +658,7 @@ export function WorkspaceCopilotView({
                   }}
                   data-testid="cross-ref-picker"
                 >
-                  <div className="wb-muted">
-                    仅注入目标草稿的精简摘要（严禁拷贝其历史对话记录）：
-                  </div>
+                  <div className="wb-muted">{t('workspace.copilot.crossRefHint')}</div>
                   <div className="wb-row">
                     {otherWorkspaces.map((ws) => {
                       const picked = selectedCrossRefIds.includes(ws.workspaceId);
@@ -669,7 +685,7 @@ export function WorkspaceCopilotView({
                     .filter((ws) => selectedCrossRefIds.includes(ws.workspaceId))
                     .map((ws) => (
                       <span key={ws.workspaceId} className="wb-badge wb-badge-info">
-                        @{ws.title} · 摘要引用
+                        {t('workspace.copilot.crossRefSelectedTag', { title: ws.title })}
                       </span>
                     ))}
                 </div>
@@ -677,9 +693,11 @@ export function WorkspaceCopilotView({
 
               <textarea
                 rows={2}
-                aria-label="工作区副驾输入框"
+                aria-label={t('workspace.copilot.inputAria')}
                 className="wb-textarea"
-                placeholder={`在 ${activeWorkspace.workspaceId} 隔离上下文中对助理下达批量修改或试算指令...`}
+                placeholder={t('workspace.copilot.inputPlaceholder', {
+                  workspaceId: activeWorkspace.workspaceId,
+                })}
                 value={copilotInput}
                 onChange={(e) => setCopilotInput(e.target.value)}
               />
@@ -690,10 +708,10 @@ export function WorkspaceCopilotView({
                   className="wb-btn wb-btn-sm"
                   disabled={isStreaming || !copilotInput.trim()}
                   onClick={() => void handleSendCopilot(true)}
-                  title="发送并模拟流式中断后通过 Last-Event-ID 无损续传"
+                  title={t('workspace.copilot.simDropTitle')}
                 >
                   <RefreshCw size={13} />
-                  模拟断线续传
+                  {t('workspace.copilot.simDropBtn')}
                 </button>
                 <button
                   type="button"
@@ -703,7 +721,9 @@ export function WorkspaceCopilotView({
                   data-testid="copilot-send-btn"
                 >
                   <Send size={13} />
-                  {isStreaming ? '流式回复中...' : '发送'}
+                  {isStreaming
+                    ? t('workspace.copilot.sendingBtn')
+                    : t('workspace.copilot.sendBtn')}
                 </button>
               </div>
             </div>
@@ -715,14 +735,16 @@ export function WorkspaceCopilotView({
       <div className="wb-mobile-assistant-bar" data-testid="mobile-bottom-assistant-bar">
         <span className="wb-row" style={{ gap: 6 }}>
           <Sparkles size={15} color="#1d4ed8" />
-          <strong style={{ fontSize: 12.5 }}>助理副驾 · {activeWorkspace.workspaceId}</strong>
+          <strong style={{ fontSize: 12.5 }}>
+            {t('workspace.mobileBarLabel', { workspaceId: activeWorkspace.workspaceId })}
+          </strong>
         </span>
         <button
           type="button"
           className="wb-btn wb-btn-primary wb-btn-sm"
           onClick={() => setCopilotCollapsed((v) => !v)}
         >
-          {copilotCollapsed ? '展开助理' : '收起助理'}
+          {copilotCollapsed ? t('workspace.mobileBarExpand') : t('workspace.mobileBarCollapse')}
         </button>
       </div>
     </div>

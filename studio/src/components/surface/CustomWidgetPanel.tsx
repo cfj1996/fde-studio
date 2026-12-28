@@ -18,6 +18,7 @@ import {
   type FdeCliV2Bridge,
   type IdeLaunchResponse,
 } from '../../ipc/fdeCliBridge';
+import { useI18n } from '../../i18n';
 
 export interface CustomWidgetPanelProps {
   packId: string;
@@ -174,6 +175,7 @@ export const CustomWidgetPanel: React.FC<CustomWidgetPanelProps> = ({
   bridge = fdeCliV2Bridge,
   previewBundleSource,
 }) => {
+  const { t } = useI18n();
   const initialSlotId = extractSlotIdFromLogicalUrl(surface.custom_widget?.url);
   const [slotId, setSlotId] = useState(initialSlotId);
   const [widgetName, setWidgetName] = useState('CustomExtensionWidget');
@@ -305,10 +307,10 @@ export const CustomWidgetPanel: React.FC<CustomWidgetPanelProps> = ({
     <div className="card" data-testid="custom-widget-panel">
       <div className="card-header-row">
         <div>
-          <h3>CustomWidgetSlot — External IDE, CSP Iframe Sandbox &amp; Precompile</h3>
+          <h3>{t('widget.title')}</h3>
           <div className="muted small">
-            Logical path <code>{logicalUrl}</code> · CSP{' '}
-            <code>{WIDGET_CSP_POLICY}</code> · Budget gzip ≤ 300KB.
+            <code>{logicalUrl}</code> · CSP{' '}
+            <code>{WIDGET_CSP_POLICY}</code> · gzip ≤ 300KB.
           </div>
         </div>
         <div className="button-strip">
@@ -316,7 +318,7 @@ export const CustomWidgetPanel: React.FC<CustomWidgetPanelProps> = ({
             {surface.custom_widget?.url || logicalUrl}
           </span>
           <span className="pill pill-ok mono" data-testid="widget-sri-hash">
-            {surface.custom_widget?.sri_hash || 'SRI pending precompile'}
+            {surface.custom_widget?.sri_hash || t('widget.sriPending')}
           </span>
         </div>
       </div>
@@ -325,7 +327,7 @@ export const CustomWidgetPanel: React.FC<CustomWidgetPanelProps> = ({
       <div className="sub-card">
         <div className="form-grid-3">
           <label>
-            <span>Slot ID (widget://&lt;slot_id&gt;/bundle.js)</span>
+            <span>{t('widget.slotIdLabel')}</span>
             <input
               type="text"
               className="mono"
@@ -335,7 +337,7 @@ export const CustomWidgetPanel: React.FC<CustomWidgetPanelProps> = ({
             />
           </label>
           <label>
-            <span>React Widget Component Name</span>
+            <span>{t('widget.compNameLabel')}</span>
             <input
               type="text"
               className="mono"
@@ -345,7 +347,7 @@ export const CustomWidgetPanel: React.FC<CustomWidgetPanelProps> = ({
             />
           </label>
           <label>
-            <span>External IDE (guard.rs allowlist)</span>
+            <span>{t('widget.ideLabel')}</span>
             <select
               aria-label="External IDE Selector"
               value={ide}
@@ -364,7 +366,7 @@ export const CustomWidgetPanel: React.FC<CustomWidgetPanelProps> = ({
             onClick={() => void handleScaffoldAndLaunchIde()}
             data-testid="scaffold-launch-ide-btn"
           >
-            1-Click Vite+React19 Scaffold &amp; Open {ide}
+            {t('widget.scaffoldBtn', { ide })}
           </button>
           <button
             type="button"
@@ -372,7 +374,7 @@ export const CustomWidgetPanel: React.FC<CustomWidgetPanelProps> = ({
             onClick={() => void handleStartWatch()}
             data-testid="watch-widget-dir-btn"
           >
-            Watch &amp; Hot-Reload Preview
+            {t('widget.watchBtn')}
           </button>
           <button
             type="button"
@@ -381,7 +383,7 @@ export const CustomWidgetPanel: React.FC<CustomWidgetPanelProps> = ({
             onClick={() => void handlePrecompileWidget()}
             data-testid="precompile-widget-btn"
           >
-            {building ? 'Precompiling Vite Bundle...' : 'Precompile & Compute SHA-256 SRI'}
+            {building ? t('widget.precompilingBtn') : t('widget.precompileBtn')}
           </button>
           <button
             type="button"
@@ -389,7 +391,7 @@ export const CustomWidgetPanel: React.FC<CustomWidgetPanelProps> = ({
             onClick={() => setSimulateCrash((v) => !v)}
             data-testid="simulate-widget-crash-btn"
           >
-            {simulateCrash ? 'Restore Widget (Exit Crash)' : 'Simulate Crash (Test ErrorBoundary)'}
+            {simulateCrash ? t('widget.restoreBtn') : t('widget.crashBtn')}
           </button>
         </div>
 
@@ -426,14 +428,14 @@ export const CustomWidgetPanel: React.FC<CustomWidgetPanelProps> = ({
         {buildResult && (
           <div className="bound-box top-gap" data-testid="widget-build-gates">
             <div className="inline-header">
-              <strong className="small">Precompile Security Gates</strong>
+              <strong className="small">{t('widget.gatesTitle')}</strong>
               <span
                 className={`pill ${buildBlockedReasons.length === 0 && buildResult.ok ? 'pill-ok' : 'pill-danger'}`}
                 data-testid="widget-build-overall-badge"
               >
                 {buildBlockedReasons.length === 0 && buildResult.ok
-                  ? 'PASSED · SRI Updated'
-                  : 'BLOCKED · Security Gate Failed'}
+                  ? t('widget.gatesPassed')
+                  : t('widget.gatesBlocked')}
               </span>
             </div>
 
@@ -453,19 +455,19 @@ export const CustomWidgetPanel: React.FC<CustomWidgetPanelProps> = ({
                 className={`pill ${buildResult.forbiddenApis.length === 0 ? 'pill-ok' : 'pill-danger'}`}
                 data-testid="widget-gate-ast"
               >
-                AST Scan:{' '}
+                AST:{' '}
                 {buildResult.forbiddenApis.length === 0
-                  ? '0 forbidden APIs'
-                  : `BLOCKED (${buildResult.forbiddenApis.join(', ')})`}
+                  ? t('widget.astClean')
+                  : `${t('common.blocked')} (${buildResult.forbiddenApis.join(', ')})`}
               </span>
               <span className="pill pill-info mono" data-testid="widget-gate-sri">
-                SRI: {buildResult.sriHash || 'none'}
+                SRI: {buildResult.sriHash || t('common.none')}
               </span>
             </div>
 
             {buildBlockedReasons.length > 0 && (
               <div className="notice-danger top-gap small" role="alert" data-testid="widget-build-blocked-alert">
-                <strong>CustomWidgetSlot Blocked:</strong>
+                <strong>{t('widget.blockedAlert')}</strong>
                 <ul className="issue-list">
                   {buildBlockedReasons.map((reason, i) => (
                     <li key={i}>{reason}</li>
@@ -506,7 +508,7 @@ export const CustomWidgetPanel: React.FC<CustomWidgetPanelProps> = ({
             simulateCrash={simulateCrash}
           />
         ) : (
-          <div className="muted small">Initializing SHA-256 SRI sandbox preview...</div>
+          <div className="muted small">{t('widget.initPreview')}</div>
         )}
       </div>
     </div>

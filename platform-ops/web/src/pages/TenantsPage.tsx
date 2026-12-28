@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { PlatformApiClient } from '../api/platformClient';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { useI18n } from '../i18n';
 import type {
   KeyMode,
   ProvisionTenantResponse,
@@ -38,6 +39,7 @@ export function TenantsPage({
   onRefresh,
   onNotify,
 }: TenantsPageProps) {
+  const { t } = useI18n();
   const perms = getRolePermissions(role);
 
   const [showForm, setShowForm] = useState(false);
@@ -74,18 +76,18 @@ export function TenantsPage({
       setCopiedField(label);
       setTimeout(() => setCopiedField((prev) => (prev === label ? null : prev)), 2000);
     } catch {
-      onNotify('error', '复制失败，请手动选中复制');
+      onNotify('error', t('tenants.secret.copyFailed'));
     }
   }
 
   async function handleProvision(e: FormEvent) {
     e.preventDefault();
     if (!perms.canProvisionTenant) {
-      onNotify('error', `当前角色 (${role}) 无权开通新企业租户`);
+      onNotify('error', t('tenants.msg.noProvisionPerm', { role }));
       return;
     }
     if (!name.trim()) {
-      onNotify('error', '请输入企业/子公司租户名称');
+      onNotify('error', t('tenants.msg.nameRequired'));
       return;
     }
 
@@ -108,10 +110,13 @@ export function TenantsPage({
       await onRefresh();
       onNotify(
         'info',
-        `已成功开通租户 "${result.tenant.name}" (${result.tenant.id})，请立即保存一次性网关密钥`,
+        t('tenants.msg.provisioned', {
+          name: result.tenant.name,
+          id: result.tenant.id,
+        }),
       );
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : '开通租户失败');
+      onNotify('error', err instanceof Error ? err.message : t('tenants.msg.provisionFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -126,15 +131,15 @@ export function TenantsPage({
           confirmTarget.tenant.id,
           'Vendor operator confirmed suspension',
         );
-        onNotify('info', `已冻结租户 "${confirmTarget.tenant.name}" 的模型网关权限`);
+        onNotify('info', t('tenants.msg.suspended', { name: confirmTarget.tenant.name }));
       } else {
         await client.resumeTenant(confirmTarget.tenant.id);
-        onNotify('info', `已恢复租户 "${confirmTarget.tenant.name}" 的正常服务`);
+        onNotify('info', t('tenants.msg.resumed', { name: confirmTarget.tenant.name }));
       }
       setConfirmTarget(null);
       await onRefresh();
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : '租户状态变更失败');
+      onNotify('error', err instanceof Error ? err.message : t('tenants.msg.statusFailed'));
     } finally {
       setConfirmBusy(false);
     }
@@ -142,7 +147,7 @@ export function TenantsPage({
 
   async function handleIssueInvite(tenant: Tenant) {
     if (!perms.canIssueAdminInvite) {
-      onNotify('error', `当前角色 (${role}) 无权签发企业管理员邀请链接`);
+      onNotify('error', t('tenants.msg.noInvitePerm', { role }));
       return;
     }
     try {
@@ -152,19 +157,19 @@ export function TenantsPage({
       );
       setLatestInvite(invite);
       await onRefresh();
-      onNotify('info', `已为 ${tenant.name} 生成新的企业管理员初始化邀请链接`);
+      onNotify('info', t('tenants.msg.inviteIssued', { name: tenant.name }));
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : '生成邀请失败');
+      onNotify('error', err instanceof Error ? err.message : t('tenants.msg.inviteFailed'));
     }
   }
 
   return (
-    <section aria-label="租户与开通管理">
+    <section aria-label={t('tenants.sectionAria')}>
       <div className="page-header">
         <div>
-          <h2 className="page-title">企业租户与开通管理 (Tenants &amp; Provisioning)</h2>
+          <h2 className="page-title">{t('tenants.title')}</h2>
           <p className="page-desc">
-            管理 B2B 客户租户及子公司生命周期、套餐席位、模型密钥托管模式（平台代管 / BYO-Key）与紧急停服熔断。
+            {t('tenants.desc')}
           </p>
         </div>
         <button
@@ -175,7 +180,7 @@ export function TenantsPage({
           data-testid="toggle-provision-btn"
         >
           <Plus size={15} />
-          <span>{showForm ? '收起开通表单' : '开通新企业租户'}</span>
+          <span>{showForm ? t('tenants.toggleFormOpen') : t('tenants.toggleFormClose')}</span>
         </button>
       </div>
 
@@ -183,35 +188,35 @@ export function TenantsPage({
         <div className="rbac-readonly-banner" role="alert" data-testid="tenants-rbac-guard">
           <Lock size={16} />
           <span>
-            当前厂商角色为 <strong>{role}</strong>（计费只读限制）：禁止开通新租户、冻结/恢复租户或签发客户管理员邀请。如需调整预算上限，请前往「Token 计量与熔断」页。
+            {t('tenants.rbacGuardPrefix')}<strong>{role}</strong>{t('tenants.rbacGuardSuffix')}
           </span>
         </div>
       )}
 
       <div className="kpi-grid">
         <div className="kpi-card">
-          <div className="kpi-label">已纳管企业租户</div>
+          <div className="kpi-label">{t('tenants.kpi.total')}</div>
           <div className="kpi-value">{tenants.length}</div>
-          <div className="kpi-sub">跨行业 B2B / 子公司实体</div>
+          <div className="kpi-sub">{t('tenants.kpi.totalSub')}</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-label">正常运行中 (Active)</div>
+          <div className="kpi-label">{t('tenants.kpi.active')}</div>
           <div className="kpi-value" style={{ color: '#059669' }}>
             {activeCount}
           </div>
-          <div className="kpi-sub">允许通过模型网关鉴权</div>
+          <div className="kpi-sub">{t('tenants.kpi.activeSub')}</div>
         </div>
         <div className="kpi-card warning">
-          <div className="kpi-label">已冻结停服 (Suspended)</div>
+          <div className="kpi-label">{t('tenants.kpi.suspended')}</div>
           <div className="kpi-value" style={{ color: '#b45309' }}>
             {suspendedCount}
           </div>
-          <div className="kpi-sub">网关请求实时拦截</div>
+          <div className="kpi-sub">{t('tenants.kpi.suspendedSub')}</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-label">企业自带密钥 (BYO-Key)</div>
+          <div className="kpi-label">{t('tenants.kpi.byo')}</div>
           <div className="kpi-value">{byoCount}</div>
-          <div className="kpi-sub">使用专属 KMS 信封加密上游密钥</div>
+          <div className="kpi-sub">{t('tenants.kpi.byoSub')}</div>
         </div>
       </div>
 
@@ -229,7 +234,7 @@ export function TenantsPage({
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
               <KeyRound size={18} color="#fbbf24" />
               <span>
-                新租户「{oneTimeProvision.tenant.name}」一次性凭证（关闭后永不再展示明文）
+                {t('tenants.secret.title', { name: oneTimeProvision.tenant.name })}
               </span>
             </div>
             <button
@@ -237,16 +242,16 @@ export function TenantsPage({
               className="btn btn-secondary btn-sm"
               onClick={() => setOneTimeProvision(null)}
             >
-              我已安全保存，立即销毁展示
+              {t('tenants.secret.dismiss')}
             </button>
           </div>
           <div style={{ fontSize: 12, color: '#cbd5e1' }}>
-            系统仅持久化网关密钥的 SHA-256 哈希；此明文仅用于交付给客户侧企业 Hub 首次配置。
+            {t('tenants.secret.hint')}
           </div>
 
           <div>
             <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>
-              One-Time Tenant Gateway Key (X-Tenant-ID: {oneTimeProvision.tenant.id})
+              {t('tenants.secret.gatewayKeyLabel', { id: oneTimeProvision.tenant.id })}
             </div>
             <div className="secret-code-line">
               <code data-testid="one-time-gateway-key">{oneTimeProvision.gateway_key}</code>
@@ -256,14 +261,14 @@ export function TenantsPage({
                 onClick={() => handleCopy('gw', oneTimeProvision.gateway_key)}
               >
                 {copiedField === 'gw' ? <Check size={13} /> : <Copy size={13} />}
-                <span>{copiedField === 'gw' ? '已复制' : '复制密钥'}</span>
+                <span>{copiedField === 'gw' ? t('tenants.secret.copied') : t('tenants.secret.copyKey')}</span>
               </button>
             </div>
           </div>
 
           <div>
             <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>
-              Initial Enterprise Admin Invite Link ({oneTimeProvision.admin_invite.email})
+              {t('tenants.secret.inviteLabel', { email: oneTimeProvision.admin_invite.email })}
             </div>
             <div className="secret-code-line">
               <code data-testid="one-time-invite-link">
@@ -275,7 +280,7 @@ export function TenantsPage({
                 onClick={() => handleCopy('inv', oneTimeProvision.admin_invite.invite_url)}
               >
                 {copiedField === 'inv' ? <Check size={13} /> : <Copy size={13} />}
-                <span>{copiedField === 'inv' ? '已复制' : '复制邀请链接'}</span>
+                <span>{copiedField === 'inv' ? t('tenants.secret.copied') : t('tenants.secret.copyInvite')}</span>
               </button>
             </div>
           </div>
@@ -287,14 +292,14 @@ export function TenantsPage({
           <div className="card-header">
             <h3 className="card-title">
               <ShieldCheck size={16} color="#059669" />
-              <span>已签发企业管理员初始化邀请 ({latestInvite.tenant_id})</span>
+              <span>{t('tenants.reissued.title', { tenantId: latestInvite.tenant_id })}</span>
             </h3>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
               onClick={() => setLatestInvite(null)}
             >
-              关闭
+              {t('common.close')}
             </button>
           </div>
           <div className="card-body">
@@ -310,24 +315,24 @@ export function TenantsPage({
           <div className="card-header">
             <h3 className="card-title">
               <Building2 size={16} />
-              <span>开通新企业 / 子公司租户</span>
+              <span>{t('tenants.form.title')}</span>
             </h3>
           </div>
           <form className="card-body" onSubmit={handleProvision}>
             <div className="form-grid">
               <div className="form-field">
-                <label htmlFor="tenant-name">企业 / 子公司名称 *</label>
+                <label htmlFor="tenant-name">{t('tenants.form.name')}</label>
                 <input
                   id="tenant-name"
                   type="text"
                   required
-                  placeholder="例如：华南新能源事业部"
+                  placeholder={t('tenants.form.namePlaceholder')}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                 />
               </div>
               <div className="form-field">
-                <label htmlFor="tenant-plan">订阅套餐 (Plan)</label>
+                <label htmlFor="tenant-plan">{t('tenants.form.plan')}</label>
                 <select
                   id="tenant-plan"
                   value={plan}
@@ -339,7 +344,7 @@ export function TenantsPage({
                 </select>
               </div>
               <div className="form-field">
-                <label htmlFor="tenant-seats">席位上限 (Seat Limit)</label>
+                <label htmlFor="tenant-seats">{t('tenants.form.seats')}</label>
                 <input
                   id="tenant-seats"
                   type="number"
@@ -349,18 +354,18 @@ export function TenantsPage({
                 />
               </div>
               <div className="form-field">
-                <label htmlFor="tenant-key-mode">模型密钥模式 (Key Mode)</label>
+                <label htmlFor="tenant-key-mode">{t('tenants.form.keyMode')}</label>
                 <select
                   id="tenant-key-mode"
                   value={keyMode}
                   onChange={(e) => setKeyMode(e.target.value as KeyMode)}
                 >
-                  <option value="platform_managed">platform_managed (厂商代管密钥池)</option>
-                  <option value="byo_key">byo_key (企业自带上游密钥)</option>
+                  <option value="platform_managed">{t('tenants.form.keyModeManaged')}</option>
+                  <option value="byo_key">{t('tenants.form.keyModeByo')}</option>
                 </select>
               </div>
               <div className="form-field">
-                <label htmlFor="tenant-daily-usd">日预算熔断上限 (USD)</label>
+                <label htmlFor="tenant-daily-usd">{t('tenants.form.dailyUsd')}</label>
                 <input
                   id="tenant-daily-usd"
                   type="number"
@@ -371,7 +376,7 @@ export function TenantsPage({
                 />
               </div>
               <div className="form-field">
-                <label htmlFor="tenant-monthly-usd">月预算熔断上限 (USD)</label>
+                <label htmlFor="tenant-monthly-usd">{t('tenants.form.monthlyUsd')}</label>
                 <input
                   id="tenant-monthly-usd"
                   type="number"
@@ -382,7 +387,7 @@ export function TenantsPage({
                 />
               </div>
               <div className="form-field">
-                <label htmlFor="tenant-daily-tokens">日 Token 硬上限</label>
+                <label htmlFor="tenant-daily-tokens">{t('tenants.form.dailyTokens')}</label>
                 <input
                   id="tenant-daily-tokens"
                   type="number"
@@ -393,11 +398,11 @@ export function TenantsPage({
                 />
               </div>
               <div className="form-field">
-                <label htmlFor="tenant-admin-email">初始企业管理员邮箱</label>
+                <label htmlFor="tenant-admin-email">{t('tenants.form.adminEmail')}</label>
                 <input
                   id="tenant-admin-email"
                   type="email"
-                  placeholder="it-admin@customer.com"
+                  placeholder={t('tenants.form.adminEmailPlaceholder')}
                   value={adminEmail}
                   onChange={(e) => setAdminEmail(e.target.value)}
                 />
@@ -409,14 +414,14 @@ export function TenantsPage({
                 className="btn btn-secondary"
                 onClick={() => setShowForm(false)}
               >
-                取消
+                {t('common.cancel')}
               </button>
               <button
                 type="submit"
                 className="btn btn-primary"
                 disabled={submitting || !perms.canProvisionTenant}
               >
-                {submitting ? '开通中...' : '确认开通并生成一次性密钥'}
+                {submitting ? t('tenants.form.submitting') : t('tenants.form.submit')}
               </button>
             </div>
           </form>
@@ -425,20 +430,20 @@ export function TenantsPage({
 
       <div className="card">
         <div className="card-header">
-          <h3 className="card-title">企业租户目录</h3>
-          <span className="badge badge-slate">共 {tenants.length} 个租户</span>
+          <h3 className="card-title">{t('tenants.table.title')}</h3>
+          <span className="badge badge-slate">{t('tenants.table.count', { count: tenants.length })}</span>
         </div>
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>租户名称 / ID</th>
-                <th>套餐</th>
-                <th>席位使用</th>
-                <th>密钥模式</th>
-                <th>日 / 月预算上限 (USD)</th>
-                <th>状态</th>
-                <th>运维操作</th>
+                <th>{t('tenants.table.colName')}</th>
+                <th>{t('tenants.table.colPlan')}</th>
+                <th>{t('tenants.table.colSeats')}</th>
+                <th>{t('tenants.table.colKeyMode')}</th>
+                <th>{t('tenants.table.colBudget')}</th>
+                <th>{t('tenants.table.colStatus')}</th>
+                <th>{t('tenants.table.colActions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -489,10 +494,10 @@ export function TenantsPage({
                         className="btn btn-secondary btn-sm"
                         disabled={!perms.canIssueAdminInvite}
                         onClick={() => handleIssueInvite(tenant)}
-                        title="签发企业管理员初始化邀请链接"
+                        title={t('tenants.action.inviteTitle')}
                       >
                         <MailPlus size={13} />
-                        <span>管理员邀请</span>
+                        <span>{t('tenants.action.invite')}</span>
                       </button>
 
                       {tenant.status === 'active' ? (
@@ -506,7 +511,7 @@ export function TenantsPage({
                           data-testid={`suspend-btn-${tenant.id}`}
                         >
                           <PauseCircle size={13} />
-                          <span>冻结租户</span>
+                          <span>{t('tenants.action.suspend')}</span>
                         </button>
                       ) : (
                         <button
@@ -519,7 +524,7 @@ export function TenantsPage({
                           data-testid={`resume-btn-${tenant.id}`}
                         >
                           <PlayCircle size={13} />
-                          <span>恢复服务</span>
+                          <span>{t('tenants.action.resume')}</span>
                         </button>
                       )}
                     </div>
@@ -535,15 +540,25 @@ export function TenantsPage({
         open={Boolean(confirmTarget)}
         title={
           confirmTarget?.action === 'suspend'
-            ? '确认冻结企业租户网关访问？'
-            : '确认恢复企业租户正常服务？'
+            ? t('tenants.modal.suspendTitle')
+            : t('tenants.modal.resumeTitle')
         }
         description={
           confirmTarget?.action === 'suspend'
-            ? `冻结后，租户「${confirmTarget.tenant.name}」(${confirmTarget.tenant.id}) 的所有模型网关调用将立即被拒绝（HTTP 403 TENANT_SUSPENDED）。此操作会记录至不可篡改厂商审计日志。`
-            : `恢复后，租户「${confirmTarget?.tenant.name}」(${confirmTarget?.tenant.id}) 将重新获得统一模型网关调用权限（仍受日/月预算硬熔断保护）。`
+            ? t('tenants.modal.suspendDesc', {
+                name: confirmTarget.tenant.name,
+                id: confirmTarget.tenant.id,
+              })
+            : t('tenants.modal.resumeDesc', {
+                name: confirmTarget?.tenant.name ?? '',
+                id: confirmTarget?.tenant.id ?? '',
+              })
         }
-        confirmLabel={confirmTarget?.action === 'suspend' ? '确认冻结停服' : '确认恢复服务'}
+        confirmLabel={
+          confirmTarget?.action === 'suspend'
+            ? t('tenants.modal.suspendConfirm')
+            : t('tenants.modal.resumeConfirm')
+        }
         tone={confirmTarget?.action === 'suspend' ? 'danger' : 'primary'}
         busy={confirmBusy}
         onConfirm={handleConfirmStatusChange}

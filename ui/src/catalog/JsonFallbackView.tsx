@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Code2, List } from 'lucide-react';
+import { useI18n } from '../i18n';
 import { Badge } from './Badge';
 
 export interface JsonFallbackViewProps {
@@ -37,11 +38,12 @@ function flattenEntries(data: unknown, prefix = ''): Array<{ path: string; value
 }
 
 export function JsonFallbackView({
-  title = 'Structured Data Fallback View',
+  title,
   reason,
   data,
   defaultMode = 'fields',
 }: JsonFallbackViewProps) {
+  const { t } = useI18n();
   const [mode, setMode] = useState<'fields' | 'json'>(defaultMode);
   const rows = flattenEntries(data);
 
@@ -50,8 +52,8 @@ export function JsonFallbackView({
       <div className="fde-card-header">
         <div>
           <div className="fde-row">
-            <h4 className="fde-card-title">{title}</h4>
-            <Badge tone="warning">Fallback</Badge>
+            <h4 className="fde-card-title">{title ?? t('jsonFallback.defaultTitle')}</h4>
+            <Badge tone="warning">{t('common.fallback')}</Badge>
           </div>
           {reason && <div className="fde-muted" style={{ marginTop: 2 }}>{reason}</div>}
         </div>
@@ -62,7 +64,7 @@ export function JsonFallbackView({
             onClick={() => setMode('fields')}
           >
             <List size={12} />
-            Fields
+            {t('jsonFallback.fields')}
           </button>
           <button
             type="button"
@@ -70,7 +72,7 @@ export function JsonFallbackView({
             onClick={() => setMode('json')}
           >
             <Code2 size={12} />
-            JSON
+            {t('jsonFallback.json')}
           </button>
         </div>
       </div>
@@ -80,8 +82,8 @@ export function JsonFallbackView({
           <table className="fde-table">
             <thead>
               <tr>
-                <th>Field Path</th>
-                <th>Value</th>
+                <th>{t('jsonFallback.colPath')}</th>
+                <th>{t('jsonFallback.colValue')}</th>
               </tr>
             </thead>
             <tbody>

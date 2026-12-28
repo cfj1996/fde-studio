@@ -13,6 +13,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { countWorkspaceDirtyFields } from '../data/demoData';
+import { useI18n } from '../i18n';
 import type {
   AssetRef,
   AssistantMessage,
@@ -41,12 +42,6 @@ export interface HomeViewProps {
   onLaunchCapability: (cap: BusinessCapability) => void;
 }
 
-const QUICK_PROMPTS = [
-  '汇总今日待审批与临期异常',
-  '把 2 天内临期乳品按 85% 试算调价',
-  '核对春季大促首页坑位毛利红线',
-];
-
 export function HomeView({
   globalMessages,
   windowTurns,
@@ -64,6 +59,7 @@ export function HomeView({
   onDecideApproval,
   onLaunchCapability,
 }: HomeViewProps) {
+  const { t } = useI18n();
   const [commandInput, setCommandInput] = useState('');
   const [attachedAssets, setAttachedAssets] = useState<AssetRef[]>([]);
   const [commandStatus, setCommandStatus] = useState<string | null>(null);
@@ -72,6 +68,11 @@ export function HomeView({
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   const pendingOnly = pendingApprovals.filter((a) => a.status === 'pending');
+  const quickPrompts = [
+    t('home.quickPrompt1'),
+    t('home.quickPrompt2'),
+    t('home.quickPrompt3'),
+  ];
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -83,9 +84,9 @@ export function HomeView({
       await onSendGlobalCommand(trimmed, attachedAssets.length > 0 ? attachedAssets : undefined);
       setCommandInput('');
       setAttachedAssets([]);
-      setCommandStatus('已路由至全局专属助理（滑动窗口 + 长期记忆），Token 封顶 read/stage');
+      setCommandStatus(t('home.statusRouted'));
     } catch (err) {
-      setCommandError(err instanceof Error ? err.message : '指令发送失败');
+      setCommandError(err instanceof Error ? err.message : t('home.statusSendError'));
     } finally {
       setIsSending(false);
     }
@@ -95,7 +96,7 @@ export function HomeView({
     setCommandError(null);
     const text = await onVoiceAsr();
     setCommandInput(text);
-    setCommandStatus('语音 ASR 已转写为结构化业务指令（端侧前置多模态，Hub 零推理）');
+    setCommandStatus(t('home.statusVoiceDone'));
   }
 
   async function handlePhotoChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -106,9 +107,9 @@ export function HomeView({
       const result = await onPhotoOcr(file);
       setAttachedAssets((prev) => [result.assetRef, ...prev]);
       setCommandInput((prev) => (prev ? `${prev} ${result.extractedText}` : result.extractedText));
-      setCommandStatus(`拍照 OCR / 条码识别完成，已通过 R2 暂存生成 AssetRef（${result.assetRef.assetId}）`);
+      setCommandStatus(t('home.statusPhotoDone', { assetId: result.assetRef.assetId }));
     } catch (err) {
-      setCommandError(err instanceof Error ? err.message : '图片识别上传失败');
+      setCommandError(err instanceof Error ? err.message : t('home.statusPhotoError'));
     } finally {
       e.target.value = '';
     }
@@ -119,23 +120,23 @@ export function HomeView({
   return (
     <div className="wb-stack" data-testid="home-view">
       {/* Top Global Assistant Command Bar (Rolling single assistant, NOT a blank chat screen) */}
-      <section className="wb-command-bar" aria-label="专属业务助理全局指令栏">
+      <section className="wb-command-bar" aria-label={t('home.commandBarAria')}>
         <div className="wb-row-between">
           <div className="wb-row">
             <Sparkles size={17} color="#1d4ed8" />
-            <strong>专属业务助理 · 全局指令栏</strong>
+            <strong>{t('home.commandBarTitle')}</strong>
             <span className="wb-badge wb-badge-info">
-              全局滑动窗口 · 近 {windowTurns} 轮 + {memoryCount} 条业务记忆
+              {t('home.windowBadge', { turns: windowTurns, memories: memoryCount })}
             </span>
           </div>
           <div className="wb-row">
             <span className="wb-badge wb-badge-success">
               <ShieldCheck size={12} />
-              MCP Token 封顶 read/stage
+              {t('home.tokenCapBadge')}
             </span>
             {globalSseState !== 'idle' && (
               <span className="wb-badge wb-badge-neutral" data-testid="global-sse-status">
-                SSE: {globalSseState}
+                {t('home.sseStatus', { state: globalSseState })}
                 {globalLastEventId ? ` · #${globalLastEventId}` : ''}
               </span>
             )}
@@ -145,9 +146,9 @@ export function HomeView({
         <form className="wb-command-form" onSubmit={handleSubmit}>
           <input
             id="global-command-input"
-            aria-label="全局业务指令输入框"
+            aria-label={t('home.inputAria')}
             className="wb-command-input"
-            placeholder="输入业务指令、语音口述或拍照识别条码/单据，例如：查华东店临期牛奶并生成调价草稿..."
+            placeholder={t('home.inputPlaceholder')}
             value={commandInput}
             onChange={(e) => setCommandInput(e.target.value)}
           />
@@ -156,19 +157,19 @@ export function HomeView({
               type="button"
               className="wb-btn"
               onClick={handleVoiceClick}
-              aria-label="语音 ASR 输入"
+              aria-label={t('home.voiceBtnAria')}
             >
               <Mic size={15} />
-              语音 ASR
+              {t('home.voiceBtn')}
             </button>
             <button
               type="button"
               className="wb-btn"
               onClick={() => photoInputRef.current?.click()}
-              aria-label="拍照 OCR / 扫码上传"
+              aria-label={t('home.photoBtnAria')}
             >
               <Camera size={15} />
-              拍照 OCR / 扫码
+              {t('home.photoBtn')}
             </button>
             <input
               ref={photoInputRef}
@@ -184,14 +185,14 @@ export function HomeView({
               disabled={isSending || !commandInput.trim()}
             >
               <Send size={15} />
-              {isSending ? '流式处理中...' : '发给专属助理'}
+              {isSending ? t('home.sendingBtn') : t('home.sendBtn')}
             </button>
           </div>
         </form>
 
         <div className="wb-row">
-          <span className="wb-muted">快捷指令：</span>
-          {QUICK_PROMPTS.map((prompt) => (
+          <span className="wb-muted">{t('home.quickPromptsLabel')}</span>
+          {quickPrompts.map((prompt) => (
             <button
               key={prompt}
               type="button"
@@ -207,7 +208,7 @@ export function HomeView({
           <div className="wb-row" data-testid="home-attached-assets">
             {attachedAssets.map((ref) => (
               <span key={ref.assetId} className="wb-badge wb-badge-info">
-                AssetRef ({ref.mode}): {ref.fileName ?? ref.assetId}
+                {t('home.assetRefBadge', { mode: ref.mode, name: ref.fileName ?? ref.assetId })}
               </span>
             ))}
           </div>
@@ -230,7 +231,7 @@ export function HomeView({
               >
                 <div className="wb-row-between" style={{ marginBottom: 4 }}>
                   <strong style={{ fontSize: 12 }}>
-                    {msg.role === 'user' ? '我' : '专属业务助理（全局线程）'}
+                    {msg.role === 'user' ? t('common.me') : t('home.assistantGlobalSender')}
                   </strong>
                   <span className="wb-muted">{msg.createdAt}</span>
                 </div>
@@ -244,14 +245,14 @@ export function HomeView({
       {/* 3 Structured Zero-Typing Workbench Cards */}
       <div className="wb-home-grid">
         {/* Card 1: Pending Action Inbox (Approvals + Cloud Automation / Patrol Briefings) */}
-        <section className="wb-card" aria-label="待办收件箱" data-testid="card-pending-inbox">
+        <section className="wb-card" aria-label={t('home.inbox.aria')} data-testid="card-pending-inbox">
           <div className="wb-card-header">
             <h2 className="wb-card-title">
               <ClipboardCheck size={17} color="#1d4ed8" />
-              待办收件箱
+              {t('home.inbox.title')}
             </h2>
             <span className="wb-badge wb-badge-warning">
-              {pendingOnly.length} 审批 · {briefings.length} 巡检简报
+              {t('home.inbox.badge', { approvals: pendingOnly.length, briefings: briefings.length })}
             </span>
           </div>
 
@@ -270,14 +271,18 @@ export function HomeView({
                     }`}
                   >
                     {appr.status === 'pending'
-                      ? '待真人审批'
+                      ? t('home.inbox.statusPending')
                       : appr.status === 'approved'
-                        ? '已批准'
-                        : '已驳回'}
+                        ? t('home.inbox.statusApproved')
+                        : t('home.inbox.statusRejected')}
                   </span>
                 </div>
                 <div className="wb-muted">
-                  发起人：{appr.requester} · {appr.createdAt} · 变更 {appr.diffCount} 项
+                  {t('home.inbox.meta', {
+                    requester: appr.requester,
+                    createdAt: appr.createdAt,
+                    diffCount: appr.diffCount,
+                  })}
                 </div>
                 <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{appr.summary}</div>
                 <div className="wb-row">
@@ -289,14 +294,14 @@ export function HomeView({
                         onClick={() => onDecideApproval(appr.changeId, 'approved')}
                       >
                         <CheckCircle2 size={13} />
-                        批准落库
+                        {t('home.inbox.approveBtn')}
                       </button>
                       <button
                         type="button"
                         className="wb-btn wb-btn-sm"
                         onClick={() => onDecideApproval(appr.changeId, 'rejected')}
                       >
-                        驳回
+                        {t('home.inbox.rejectBtn')}
                       </button>
                     </>
                   ) : null}
@@ -305,7 +310,7 @@ export function HomeView({
                     className="wb-btn wb-btn-ghost wb-btn-sm"
                     onClick={() => onOpenWorkspace(appr.workspaceId)}
                   >
-                    查看工作区
+                    {t('home.inbox.viewWorkspaceBtn')}
                     <ArrowRight size={13} />
                   </button>
                 </div>
@@ -322,7 +327,9 @@ export function HomeView({
                     }`}
                   >
                     <AlertTriangle size={11} />
-                    {brief.source === 'automation' ? '云端巡检' : '主动告警'}
+                    {brief.source === 'automation'
+                      ? t('home.inbox.sourceAutomation')
+                      : t('home.inbox.sourcePatrol')}
                   </span>
                 </div>
                 <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{brief.summary}</div>
@@ -345,13 +352,15 @@ export function HomeView({
         </section>
 
         {/* Card 2: Active Drafts (1-click resume into 70/30 Workspace) */}
-        <section className="wb-card" aria-label="进行中草稿" data-testid="card-active-drafts">
+        <section className="wb-card" aria-label={t('home.drafts.aria')} data-testid="card-active-drafts">
           <div className="wb-card-header">
             <h2 className="wb-card-title">
               <FileEdit size={17} color="#047857" />
-              进行中草稿
+              {t('home.drafts.title')}
             </h2>
-            <span className="wb-badge wb-badge-success">{workspaces.length} 个工作区</span>
+            <span className="wb-badge wb-badge-success">
+              {t('home.drafts.badge', { count: workspaces.length })}
+            </span>
           </div>
 
           <div className="wb-item-list">
@@ -372,10 +381,10 @@ export function HomeView({
                       }`}
                     >
                       {blocked
-                        ? 'CEL 护栏阻断'
+                        ? t('home.drafts.statusBlocked')
                         : ws.status === 'pending_approval'
-                          ? '待审批'
-                          : '草稿中'}
+                          ? t('home.drafts.statusPending')
+                          : t('home.drafts.statusDraft')}
                     </span>
                   </div>
                   <div className="wb-mono wb-muted">
@@ -384,14 +393,14 @@ export function HomeView({
                   <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{ws.summary}</div>
                   <div className="wb-row-between">
                     <span className="wb-muted">
-                      已改 {dirtyCount} 项 · 更新于 {ws.updatedAt}
+                      {t('home.drafts.meta', { dirtyCount, updatedAt: ws.updatedAt })}
                     </span>
                     <button
                       type="button"
                       className="wb-btn wb-btn-primary wb-btn-sm"
                       onClick={() => onOpenWorkspace(ws.workspaceId)}
                     >
-                      进入 70/30 工作区
+                      {t('home.drafts.enterBtn')}
                       <ArrowRight size={13} />
                     </button>
                   </div>
@@ -402,13 +411,13 @@ export function HomeView({
         </section>
 
         {/* Card 3: High-Frequency Business Capabilities */}
-        <section className="wb-card" aria-label="高频业务能力" data-testid="card-capabilities">
+        <section className="wb-card" aria-label={t('home.capabilities.aria')} data-testid="card-capabilities">
           <div className="wb-card-header">
             <h2 className="wb-card-title">
               <Zap size={17} color="#b45309" />
-              高频业务能力
+              {t('home.capabilities.title')}
             </h2>
-            <span className="wb-badge wb-badge-neutral">按权限 Key 过滤</span>
+            <span className="wb-badge wb-badge-neutral">{t('home.capabilities.badge')}</span>
           </div>
 
           <div className="wb-item-list">
@@ -430,7 +439,7 @@ export function HomeView({
                     className="wb-btn wb-btn-sm"
                     onClick={() => onLaunchCapability(cap)}
                   >
-                    一键启动
+                    {t('home.capabilities.launchBtn')}
                     <ArrowRight size={13} />
                   </button>
                 </div>

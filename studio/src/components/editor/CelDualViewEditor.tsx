@@ -7,6 +7,7 @@ import {
   type FdeCliV2Bridge,
 } from '../../ipc/fdeCliBridge';
 import { analyzeCelExpression, visualConditionsToCel } from '../../utils/celSync';
+import { useI18n } from '../../i18n';
 
 export interface CelBoundaryTestCase {
   id: string;
@@ -85,6 +86,7 @@ export const CelDualViewEditor: React.FC<CelDualViewEditorProps> = ({
   initialTestCases,
   testId = 'cel-dual-view-editor',
 }) => {
+  const { t } = useI18n();
   const analysis = useMemo(() => analyzeCelExpression(value), [value]);
   const isCodeMaster = analysis.mode === 'code_master';
 
@@ -321,14 +323,14 @@ export const CelDualViewEditor: React.FC<CelDualViewEditorProps> = ({
       <div className="inline-header">
         <div className="button-strip">
           <strong>{label}</strong>
-          <span className="pill pill-info">expected: {expectedKind}</span>
+          <span className="pill pill-info">{t('cel.expected', { kind: expectedKind })}</span>
           {isCodeMaster ? (
             <span className="pill pill-warn" data-testid={`${testId}-mode-badge`}>
-              Advanced Code Master Mode
+              {t('cel.mode.codeMaster')}
             </span>
           ) : (
             <span className="pill pill-ok" data-testid={`${testId}-mode-badge`}>
-              Visual ↔ cel-go Synced
+              {t('cel.mode.visualSynced')}
             </span>
           )}
         </div>
@@ -345,8 +347,8 @@ export const CelDualViewEditor: React.FC<CelDualViewEditorProps> = ({
           data-testid={`${testId}-compile-status`}
         >
           {compileStatus.state === 'compiling'
-            ? 'Compiling cel-go...'
-            : compileStatus.message ?? 'Idle'}
+            ? t('cel.compiling')
+            : compileStatus.message ?? t('cel.idle')}
         </span>
       </div>
 
@@ -355,14 +357,14 @@ export const CelDualViewEditor: React.FC<CelDualViewEditorProps> = ({
         <div className="bound-box" style={{ marginBottom: 10 }}>
           <div className="form-grid-2">
             <label>
-              <span>Rule KB Citation (source_doc_ref)</span>
+              <span>{t('cel.sourceDocLabel')}</span>
               <select
                 aria-label="Rule KB Source Doc Ref"
                 value={sourceDocRef ?? ''}
                 onChange={(e) => onChangeSourceDocRef(e.target.value)}
                 data-testid={`${testId}-source-doc-select`}
               >
-                <option value="">(None — no Rule KB citation)</option>
+                <option value="">{t('cel.sourceDocNone')}</option>
                 {sourceDocOptions.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
@@ -379,12 +381,12 @@ export const CelDualViewEditor: React.FC<CelDualViewEditorProps> = ({
                   <span className="pill pill-info">{linkedDoc.title || linkedDoc.doc_id}</span>{' '}
                   <span className="muted">
                     rev {linkedDoc.base_revision ?? 1} · perms:{' '}
-                    {(linkedDoc.required_permissions.keys ?? []).join(', ') || 'none'}
+                    {(linkedDoc.required_permissions.keys ?? []).join(', ') || t('common.none')}
                   </span>
                 </div>
               ) : (
                 <span className="muted">
-                  Link a <code>knowledge/*.md</code> section so runtime guardrail alerts cite policy text.
+                  {t('cel.sourceDocHint')}
                 </span>
               )}
             </div>
@@ -399,11 +401,9 @@ export const CelDualViewEditor: React.FC<CelDualViewEditorProps> = ({
           {isCodeMaster ? (
             <div data-testid={`${testId}-code-master-notice`}>
               <div className="notice-warn">
-                <strong>Advanced Code Master Mode Active</strong>
+                <strong>{t('cel.codeMasterNoticeTitle')}</strong>
                 <div className="small" style={{ marginTop: 4 }}>
-                  Detected advanced CEL constructs:{' '}
-                  <code>{analysis.advancedFeatures.join(', ')}</code>. Visual blocks are locked so
-                  your hand-written <code>cel-go</code> expression is never silently overwritten.
+                  {t('cel.codeMasterNoticeBody', { features: analysis.advancedFeatures.join(', ') })}
                 </div>
               </div>
               <button
@@ -412,14 +412,14 @@ export const CelDualViewEditor: React.FC<CelDualViewEditorProps> = ({
                 onClick={handleExplicitResetToVisual}
                 data-testid={`${testId}-reset-visual-btn`}
               >
-                Reset to Visual Builder
+                {t('cel.resetVisualBtn')}
               </button>
             </div>
           ) : (
             <div data-testid={`${testId}-visual-builder`}>
               <div className="inline-header">
                 <span className="small">
-                  <strong>Visual Condition Blocks</strong>
+                  <strong>{t('cel.visualBlocksTitle')}</strong>
                 </span>
                 <div className="button-strip">
                   <select
@@ -440,7 +440,7 @@ export const CelDualViewEditor: React.FC<CelDualViewEditorProps> = ({
                     onClick={addVisualCondition}
                     data-testid={`${testId}-add-condition-btn`}
                   >
-                    + Condition
+                    {t('cel.addConditionBtn')}
                   </button>
                 </div>
               </div>
@@ -453,7 +453,7 @@ export const CelDualViewEditor: React.FC<CelDualViewEditorProps> = ({
 
               <div className="condition-list">
                 {analysis.conditions.length === 0 && (
-                  <div className="muted small">Always true. Click + Condition to add a rule.</div>
+                  <div className="muted small">{t('cel.alwaysTrueHint')}</div>
                 )}
                 {analysis.conditions.map((cond, idx) => (
                   <div key={cond.id} className="condition-row" data-testid={`${testId}-cond-${idx}`}>
@@ -517,7 +517,7 @@ export const CelDualViewEditor: React.FC<CelDualViewEditorProps> = ({
         <div className="bound-box">
           <label>
             <span>
-              <strong>cel-go Expression (Source of Truth)</strong>
+              <strong>{t('cel.codeTitle')}</strong>
             </span>
             <textarea
               rows={4}
@@ -540,10 +540,10 @@ export const CelDualViewEditor: React.FC<CelDualViewEditorProps> = ({
       {/* Multi-Case Boundary Test Table */}
       <div className="bound-box top-gap" data-testid={`${testId}-boundary-table`}>
         <div className="inline-header">
-          <strong className="small">Boundary Test Cases (fde-cli eval-cel)</strong>
+          <strong className="small">{t('cel.boundaryTitle')}</strong>
           <div className="button-strip">
             <button type="button" className="btn-sm btn-secondary" onClick={addTestCase}>
-              + Add Case
+              {t('cel.addCaseBtn')}
             </button>
             <button
               type="button"
@@ -552,7 +552,7 @@ export const CelDualViewEditor: React.FC<CelDualViewEditorProps> = ({
               onClick={() => void runBoundaryTestCases()}
               data-testid={`${testId}-run-cases-btn`}
             >
-              {runningCases ? 'Running...' : 'Run Boundary Cases'}
+              {runningCases ? t('cel.runningCases') : t('cel.runCasesBtn')}
             </button>
           </div>
         </div>
@@ -602,14 +602,14 @@ export const CelDualViewEditor: React.FC<CelDualViewEditorProps> = ({
                 />
                 <div className="small" data-testid={`${testId}-case-result-${idx}`}>
                   {!res || res.status === 'idle' ? (
-                    <span className="muted">Not run</span>
+                    <span className="muted">{t('cel.notRun')}</span>
                   ) : res.status === 'pass' ? (
                     <span className="pill pill-ok">
-                      PASS ({formatResultValue(res.actual)})
+                      {t('common.pass')} ({formatResultValue(res.actual)})
                     </span>
                   ) : res.status === 'fail' ? (
                     <span className="pill pill-danger">
-                      FAIL (got {formatResultValue(res.actual)})
+                      {t('common.fail')} ({formatResultValue(res.actual)})
                     </span>
                   ) : (
                     <span className="pill pill-danger">ERR: {res.error}</span>

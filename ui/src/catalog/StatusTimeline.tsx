@@ -1,5 +1,6 @@
 import { AlertOctagon, CheckCircle2, Clock, ShieldAlert, XCircle } from 'lucide-react';
 import type { TimelineStep } from '../types/a2ui';
+import { useI18n } from '../i18n';
 import { Badge, type BadgeTone } from './Badge';
 
 export interface StatusTimelineProps {
@@ -7,29 +8,31 @@ export interface StatusTimelineProps {
   steps: TimelineStep[];
 }
 
-function statusMeta(status: TimelineStep['status']): { tone: BadgeTone; label: string } {
+function statusTone(status: TimelineStep['status']): BadgeTone {
   switch (status) {
     case 'completed':
-      return { tone: 'success', label: 'Completed' };
+      return 'success';
     case 'active':
-      return { tone: 'info', label: 'In Progress' };
+      return 'info';
     case 'blocked':
-      return { tone: 'danger', label: 'Blocked' };
+      return 'danger';
     case 'manual_review':
-      return { tone: 'warning', label: 'Manual Review' };
+      return 'warning';
     case 'failed':
-      return { tone: 'danger', label: 'Failed' };
+      return 'danger';
     default:
-      return { tone: 'neutral', label: 'Pending' };
+      return 'neutral';
   }
 }
 
-export function StatusTimeline({ title = 'Approval & Execution Progress', steps }: StatusTimelineProps) {
+export function StatusTimeline({ title, steps }: StatusTimelineProps) {
+  const { t } = useI18n();
+  const resolvedTitle = title !== undefined ? title : t('statusTimeline.defaultTitle');
   return (
     <div className="fde-card" data-testid="status-timeline">
-      {title && (
+      {resolvedTitle && (
         <div className="fde-card-header">
-          <h4 className="fde-card-title">{title}</h4>
+          <h4 className="fde-card-title">{resolvedTitle}</h4>
         </div>
       )}
       <ol
@@ -43,7 +46,9 @@ export function StatusTimeline({ title = 'Approval & Execution Progress', steps 
         }}
       >
         {steps.map((step, index) => {
-          const meta = statusMeta(step.status);
+          const tone = statusTone(step.status);
+          const labelKey =
+            step.status === 'manual_review' ? 'status.manual_review_short' : `status.${step.status}`;
           const Icon =
             step.status === 'completed'
               ? CheckCircle2
@@ -83,10 +88,10 @@ export function StatusTimeline({ title = 'Approval & Execution Progress', steps 
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div className="fde-row-between">
                   <span style={{ fontWeight: 600, fontSize: 13 }}>{step.label}</span>
-                  <Badge tone={meta.tone}>{meta.label}</Badge>
+                  <Badge tone={tone}>{t(labelKey)}</Badge>
                 </div>
                 <div className="fde-row" style={{ marginTop: 2 }}>
-                  {step.actor && <span className="fde-muted">Actor: {step.actor}</span>}
+                  {step.actor && <span className="fde-muted">{t('statusTimeline.actor', { actor: step.actor })}</span>}
                   {step.timestamp && <span className="fde-muted">· {step.timestamp}</span>}
                 </div>
                 {step.detail && (

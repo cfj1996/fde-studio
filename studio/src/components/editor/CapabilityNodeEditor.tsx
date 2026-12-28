@@ -17,6 +17,7 @@ import {
   ENTERPRISE_SURFACE_PRESETS,
 } from '../surface/A2UITemplateEditor';
 import { CustomWidgetPanel } from '../surface/CustomWidgetPanel';
+import { useI18n } from '../../i18n';
 
 export type L2EditorStep = 1 | 2 | 3;
 
@@ -67,6 +68,7 @@ export const CapabilityNodeEditor: React.FC<CapabilityNodeEditorProps> = ({
   syncingHub = false,
   bridge = fdeCliV2Bridge,
 }) => {
+  const { t } = useI18n();
   const [internalStep, setInternalStep] = useState<L2EditorStep>(initialStep);
   const currentStep = activeStep ?? internalStep;
 
@@ -119,14 +121,13 @@ export const CapabilityNodeEditor: React.FC<CapabilityNodeEditorProps> = ({
   if (!capability) {
     return (
       <div className="card" data-testid="capability-node-editor-empty">
-        <h3>Capability Not Found</h3>
+        <h3>{t('l2.notFoundTitle')}</h3>
         <p className="muted small">
-          Capability <code>{capabilityId}</code> does not exist in pack{' '}
-          <code>{pack.manifest.id}</code>.
+          {t('l2.notFoundDesc', { capId: capabilityId, packId: pack.manifest.id })}
         </p>
         {onBackToGraph && (
           <button type="button" className="btn-sm btn-secondary" onClick={onBackToGraph}>
-            ← Back to L1 Topology Graph
+            {t('l2.backToGraphLong')}
           </button>
         )}
       </div>
@@ -259,10 +260,10 @@ export const CapabilityNodeEditor: React.FC<CapabilityNodeEditorProps> = ({
                   onClick={onBackToGraph}
                   data-testid="l2-back-to-graph-btn"
                 >
-                  ← L1 Graph
+                  {t('l2.backToGraph')}
                 </button>
               )}
-              <span className="pill pill-info mono">L2 Capability Node</span>
+              <span className="pill pill-info mono">{t('l2.nodeBadge')}</span>
               <strong style={{ fontSize: 16 }}>
                 {capability.name || capabilityId}{' '}
                 <span className="muted mono small">({capabilityId})</span>
@@ -281,7 +282,7 @@ export const CapabilityNodeEditor: React.FC<CapabilityNodeEditorProps> = ({
               onClick={onOpenSimulator}
               data-testid="l2-open-simulator-btn"
             >
-              Run in Local Simulator →
+              {t('l2.openSimulator')}
             </button>
           )}
         </div>
@@ -303,10 +304,10 @@ export const CapabilityNodeEditor: React.FC<CapabilityNodeEditorProps> = ({
           data-testid="l2-step-1-btn"
         >
           <span>
-            {step1Done ? '✓ ' : '○ '}1. Permissions, Entities &amp; Rule KB
+            {step1Done ? '✓ ' : '○ '}{t('l2.step1.title')}
           </span>
           <span className="muted small">
-            Federated keys, handoff edges &amp; knowledge/*.md
+            {t('l2.step1.sub')}
           </span>
         </button>
 
@@ -319,10 +320,10 @@ export const CapabilityNodeEditor: React.FC<CapabilityNodeEditorProps> = ({
           data-testid="l2-step-2-btn"
         >
           <span>
-            {step2Done ? '✓ ' : '○ '}2. 6-Op Pipeline, Atomic Actions &amp; Single Write
+            {step2Done ? '✓ ' : '○ '}{t('l2.step2.title')}
           </span>
           <span className="muted small">
-            Nested StepSpec blocks, live YAML &amp; save_endpoint
+            {t('l2.step2.sub')}
           </span>
         </button>
 
@@ -335,10 +336,10 @@ export const CapabilityNodeEditor: React.FC<CapabilityNodeEditorProps> = ({
           data-testid="l2-step-3-btn"
         >
           <span>
-            {step3Done ? '✓ ' : '○ '}3. A2UI Surface, Widget Slot &amp; CEL Guardrails
+            {step3Done ? '✓ ' : '○ '}{t('l2.step3.title')}
           </span>
           <span className="muted small">
-            Real @fde-studio/ui preview, iframe widget &amp; cel-go rules
+            {t('l2.step3.sub')}
           </span>
         </button>
       </div>
@@ -394,10 +395,9 @@ export const CapabilityNodeEditor: React.FC<CapabilityNodeEditorProps> = ({
           <div className="card" data-testid="cel-guardrails-section">
             <div className="card-header-row">
               <div>
-                <h3>Deterministic CEL Guardrails (Visual ↔ cel-go Dual View)</h3>
+                <h3>{t('l2.guardrails.title')}</h3>
                 <div className="muted small">
-                  Must evaluate to <code>bool</code>. Bind each rule to a Rule KB{' '}
-                  <code>source_doc_ref</code> so blocked submissions cite policy text.
+                  {t('l2.guardrails.desc')}
                 </div>
               </div>
               <button
@@ -406,22 +406,21 @@ export const CapabilityNodeEditor: React.FC<CapabilityNodeEditorProps> = ({
                 onClick={addGuardrail}
                 data-testid="add-guardrail-btn"
               >
-                + Add Guardrail
+                {t('l2.guardrails.addBtn')}
               </button>
             </div>
 
             <div className="pipeline-list">
               {guardrails.length === 0 && (
                 <div className="muted small">
-                  No CEL guardrails declared yet. Click + Add Guardrail to define hard business red
-                  lines.
+                  {t('l2.guardrails.empty')}
                 </div>
               )}
               {guardrails.map((rule, idx) => (
                 <div key={rule.id || `guard_${idx}`} className="sub-card">
                   <div className="form-grid-3" style={{ marginBottom: 10 }}>
                     <label>
-                      <span>Guardrail Rule ID</span>
+                      <span>{t('l2.guardrails.ruleId')}</span>
                       <input
                         type="text"
                         className="mono"
@@ -431,7 +430,7 @@ export const CapabilityNodeEditor: React.FC<CapabilityNodeEditorProps> = ({
                       />
                     </label>
                     <label>
-                      <span>User-Facing Block Message</span>
+                      <span>{t('l2.guardrails.blockMsg')}</span>
                       <input
                         type="text"
                         aria-label={`Guardrail ${idx + 1} Message`}
@@ -445,13 +444,13 @@ export const CapabilityNodeEditor: React.FC<CapabilityNodeEditorProps> = ({
                         className="btn-sm btn-danger-ghost"
                         onClick={() => removeGuardrail(idx)}
                       >
-                        Remove Guardrail
+                        {t('l2.guardrails.removeBtn')}
                       </button>
                     </div>
                   </div>
 
                   <CelDualViewEditor
-                    label={`Guardrail: ${rule.id || `#${idx + 1}`}`}
+                    label={t('l2.guardrails.label', { name: rule.id || `#${idx + 1}` })}
                     value={rule.expr}
                     expectedKind="bool"
                     onChange={(nextExpr) => updateGuardrail(idx, { expr: nextExpr })}
@@ -473,16 +472,15 @@ export const CapabilityNodeEditor: React.FC<CapabilityNodeEditorProps> = ({
           <div className="card" data-testid="approval-route-section">
             <div className="card-header-row">
               <div>
-                <h3>Approval Route Expression (approval_route_expr)</h3>
+                <h3>{t('l2.approval.title')}</h3>
                 <div className="muted small">
-                  Deterministic <code>cel-go</code> expression returning a <code>string</code>{' '}
-                  approver route key (e.g. <code>FINANCE_APPROVER</code> vs <code>SELF_CONFIRM</code>).
+                  {t('l2.approval.desc')}
                 </div>
               </div>
             </div>
 
             <CelDualViewEditor
-              label="Approval Route"
+              label={t('l2.approval.label')}
               value={
                 capability.approval_route_expr ||
                 'draft.refund_amount > 500 ? "FINANCE_APPROVER" : "SELF_CONFIRM"'

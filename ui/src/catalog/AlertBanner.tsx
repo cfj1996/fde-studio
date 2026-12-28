@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
+import { useI18n } from '../i18n';
 
 export type AlertBannerTone = 'info' | 'success' | 'warning' | 'danger';
 
@@ -29,6 +30,7 @@ export function AlertBanner({
   onDismiss,
   children,
 }: AlertBannerProps) {
+  const { t } = useI18n();
   const Icon = ICONS[tone];
   const role = tone === 'danger' || tone === 'warning' ? 'alert' : 'status';
 
@@ -55,7 +57,7 @@ export function AlertBanner({
             type="button"
             className="fde-btn fde-btn-ghost fde-btn-sm"
             onClick={onDismiss}
-            aria-label="Dismiss alert"
+            aria-label={t('alertBanner.dismiss')}
           >
             <X size={14} />
           </button>

@@ -15,6 +15,7 @@ import type {
   RevocationRecordDTO,
 } from '../api/types';
 import { ConfirmGuardModal } from '../components/ConfirmGuardModal';
+import { useI18n } from '../i18n';
 
 interface IdentityOpsPageProps {
   client: ControlPlaneClient;
@@ -28,6 +29,7 @@ const ALLOWED_PLATFORM_ROLES: PlatformAdminRole[] = [
 ];
 
 export function IdentityOpsPage({ client, onDataMutated }: IdentityOpsPageProps) {
+  const { t } = useI18n();
   const [data, setData] = useState<IdentityOpsSnapshotDTO | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -52,7 +54,7 @@ export function IdentityOpsPage({ client, onDataMutated }: IdentityOpsPageProps)
       const snapshot = await client.getIdentityOps();
       setData(snapshot);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load identity ops');
+      setError(err instanceof Error ? err.message : t('identity.err.load'));
     } finally {
       setLoading(false);
     }
@@ -82,7 +84,7 @@ export function IdentityOpsPage({ client, onDataMutated }: IdentityOpsPageProps)
       await loadIdentity();
       onDataMutated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save legacy mapping');
+      setError(err instanceof Error ? err.message : t('identity.err.mapping'));
     }
   };
 
@@ -93,7 +95,7 @@ export function IdentityOpsPage({ client, onDataMutated }: IdentityOpsPageProps)
       await loadIdentity();
       onDataMutated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete mapping');
+      setError(err instanceof Error ? err.message : t('identity.err.deleteMapping'));
     }
   };
 
@@ -104,7 +106,7 @@ export function IdentityOpsPage({ client, onDataMutated }: IdentityOpsPageProps)
       await loadIdentity();
       onDataMutated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update platform role');
+      setError(err instanceof Error ? err.message : t('identity.err.role'));
     }
   };
 
@@ -120,25 +122,27 @@ export function IdentityOpsPage({ client, onDataMutated }: IdentityOpsPageProps)
       await loadIdentity();
       onDataMutated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Emergency pe revocation failed');
+      setError(err instanceof Error ? err.message : t('identity.err.revoke'));
     } finally {
       setRevoking(false);
     }
   };
 
   if (loading || !data) {
-    return <div className="muted">Loading identity &amp; platform ops...</div>;
+    return <div className="muted">{t('identity.loading')}</div>;
   }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <div className="page-header">
         <div>
-          <h1>Identity Mapping &amp; Platform Ops</h1>
+          <h1>{t('identity.title')}</h1>
           <p className="page-subtitle">
-            Legacy user-ID mappings for Mode 2 signed delegation (<code>X-Act-As-User</code>),
-            minimal platform console roles (<code>platform_admin</code> / <code>auditor</code> /{' '}
-            <code>operator</code>), and 3-second Redis <code>pe</code> emergency token revocation.
+            {t('identity.subtitlePrefix')}
+            <code>X-Act-As-User</code>
+            {t('identity.subtitleMiddle')}
+            <code>platform_admin</code> / <code>auditor</code> / <code>operator</code>
+            {t('identity.subtitleSuffix')}
           </p>
         </div>
       </div>
@@ -147,10 +151,8 @@ export function IdentityOpsPage({ client, onDataMutated }: IdentityOpsPageProps)
       <div className="callout callout-info" data-testid="zero-business-rbac-banner">
         <Info size={18} />
         <div>
-          <strong>Zero Business Role Table by Design (§3.5):</strong> Enterprise Hub never stores
-          or duplicates business RBAC roles (e.g., Store Manager, Buyer, Finance Clerk). All business
-          capabilities bind directly to federated <code>getUserPermissions</code> keys queried from
-          the 10 downstream systems. Only minimal platform console roles exist below.
+          <strong>{t('identity.zeroRbac.title')}</strong> {t('identity.zeroRbac.bodyPrefix')}{' '}
+          <code>getUserPermissions</code> {t('identity.zeroRbac.bodySuffix')}
         </div>
       </div>
 
@@ -165,36 +167,36 @@ export function IdentityOpsPage({ client, onDataMutated }: IdentityOpsPageProps)
         <div className="callout callout-warn" role="status" data-testid="pe-revocation-banner">
           <Zap size={16} />
           <div>
-            <strong>3-Second Emergency Revocation Triggered:</strong> User{' '}
-            <code>{revocationBanner.userId}</code> policy epoch bumped{' '}
+            <strong>{t('identity.revoked.title')}</strong> {t('identity.revoked.user')}{' '}
+            <code>{revocationBanner.userId}</code> {t('identity.revoked.bumped')}{' '}
             <code>
               pe {revocationBanner.previousPe} → {revocationBanner.newPe}
             </code>{' '}
-            (enforced across all Hub replicas within ≤{revocationBanner.effectiveWithinSeconds}s,
-            trace <code>{revocationBanner.traceId}</code>).
+            ({t('identity.revoked.effective', { sec: revocationBanner.effectiveWithinSeconds })}{' '}
+            <code>{revocationBanner.traceId}</code>).
           </div>
         </div>
       )}
 
       {/* 3-Second Emergency User pe Revocation */}
-      <section className="card" aria-label="3-Second Emergency User Revocation">
+      <section className="card" aria-label={t('identity.revoke.aria')}>
         <div className="card-header">
           <h2 className="card-title">
             <UserX size={16} color="#dc2626" />
-            3-Second Emergency User <code>pe</code> Revocation
+            {t('identity.revoke.titlePrefix')} <code>pe</code> {t('identity.revoke.titleSuffix')}
           </h2>
-          <span className="badge badge-danger">Invalidates MCP + Approval JWTs ≤ 3s</span>
+          <span className="badge badge-danger">{t('identity.revoke.badge')}</span>
         </div>
         <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="form-grid" style={{ gridTemplateColumns: '1fr auto', alignItems: 'end' }}>
             <div className="form-field">
-              <label htmlFor="revoke-user-id-input">Target Hub User ID</label>
+              <label htmlFor="revoke-user-id-input">{t('identity.revoke.targetLabel')}</label>
               <input
                 id="revoke-user-id-input"
                 className="input mono"
                 value={revokeUserInput}
                 onChange={(e) => setRevokeUserInput(e.target.value)}
-                placeholder="e.g. u-store-mgr-08"
+                placeholder={t('identity.revoke.targetPlaceholder')}
               />
             </div>
             <button
@@ -204,7 +206,7 @@ export function IdentityOpsPage({ client, onDataMutated }: IdentityOpsPageProps)
               onClick={() => setPendingRevokeUser(revokeUserInput.trim())}
             >
               <Zap size={14} />
-              Revoke User Tokens (pe++)
+              {t('identity.revoke.btn')}
             </button>
           </div>
 
@@ -213,11 +215,11 @@ export function IdentityOpsPage({ client, onDataMutated }: IdentityOpsPageProps)
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>User ID</th>
-                    <th>Policy Epoch (pe)</th>
-                    <th>Reason</th>
-                    <th>Revoked By</th>
-                    <th>Trace ID</th>
+                    <th>{t('identity.revoke.colUser')}</th>
+                    <th>{t('identity.revoke.colEpoch')}</th>
+                    <th>{t('identity.revoke.colReason')}</th>
+                    <th>{t('identity.revoke.colBy')}</th>
+                    <th>{t('identity.revoke.colTrace')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -240,18 +242,20 @@ export function IdentityOpsPage({ client, onDataMutated }: IdentityOpsPageProps)
       </section>
 
       {/* Mode 2 Legacy User-ID Mapping Table */}
-      <section className="card" aria-label="Mode 2 Legacy User-ID Mappings">
+      <section className="card" aria-label={t('identity.legacy.aria')}>
         <div className="card-header">
           <h2 className="card-title">
             <KeySquare size={16} />
-            Mode 2 Legacy User-ID Mappings (<code>X-Hub-Sig</code> + <code>X-Act-As-User</code>)
+            {t('identity.legacy.title')} (<code>X-Hub-Sig</code> + <code>X-Act-As-User</code>)
           </h2>
-          <span className="muted">{data.legacyMappings.length} mappings active</span>
+          <span className="muted">
+            {t('identity.legacy.activeCount', { count: data.legacyMappings.length })}
+          </span>
         </div>
         <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <form onSubmit={handleAddMapping} className="form-grid" style={{ gridTemplateColumns: 'repeat(5, 1fr) auto', alignItems: 'end' }}>
             <div className="form-field">
-              <label htmlFor="map-hub-user">Hub User ID</label>
+              <label htmlFor="map-hub-user">{t('identity.legacy.hubUser')}</label>
               <input
                 id="map-hub-user"
                 className="input mono"
@@ -262,17 +266,17 @@ export function IdentityOpsPage({ client, onDataMutated }: IdentityOpsPageProps)
               />
             </div>
             <div className="form-field">
-              <label htmlFor="map-display-name">Display Name</label>
+              <label htmlFor="map-display-name">{t('identity.legacy.displayName')}</label>
               <input
                 id="map-display-name"
                 className="input"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="Zhang Min"
+                placeholder={t('identity.legacy.displayNamePlaceholder')}
               />
             </div>
             <div className="form-field">
-              <label htmlFor="map-connector">Connector</label>
+              <label htmlFor="map-connector">{t('identity.legacy.connector')}</label>
               <input
                 id="map-connector"
                 className="input mono"
@@ -283,7 +287,7 @@ export function IdentityOpsPage({ client, onDataMutated }: IdentityOpsPageProps)
               />
             </div>
             <div className="form-field">
-              <label htmlFor="map-legacy-id">Legacy Employee ID</label>
+              <label htmlFor="map-legacy-id">{t('identity.legacy.legacyId')}</label>
               <input
                 id="map-legacy-id"
                 className="input mono"
@@ -294,7 +298,7 @@ export function IdentityOpsPage({ client, onDataMutated }: IdentityOpsPageProps)
               />
             </div>
             <div className="form-field">
-              <label htmlFor="map-site-id">X-Site-Id</label>
+              <label htmlFor="map-site-id">{t('identity.legacy.siteId')}</label>
               <input
                 id="map-site-id"
                 className="input mono"
@@ -305,7 +309,7 @@ export function IdentityOpsPage({ client, onDataMutated }: IdentityOpsPageProps)
               />
             </div>
             <button type="submit" className="btn btn-primary">
-              Add Mapping
+              {t('identity.legacy.addBtn')}
             </button>
           </form>
 
@@ -313,11 +317,11 @@ export function IdentityOpsPage({ client, onDataMutated }: IdentityOpsPageProps)
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Hub User</th>
-                  <th>Connector</th>
-                  <th>Legacy Employee ID (X-Act-As-User)</th>
-                  <th>Site ID (X-Site-Id)</th>
-                  <th>Action</th>
+                  <th>{t('identity.legacy.colUser')}</th>
+                  <th>{t('identity.legacy.colConnector')}</th>
+                  <th>{t('identity.legacy.colLegacyId')}</th>
+                  <th>{t('identity.legacy.colSiteId')}</th>
+                  <th>{t('identity.legacy.colAction')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -339,10 +343,10 @@ export function IdentityOpsPage({ client, onDataMutated }: IdentityOpsPageProps)
                         type="button"
                         className="btn btn-sm"
                         onClick={() => handleDeleteMapping(m.id)}
-                        aria-label={`Remove mapping ${m.hubUserId}`}
+                        aria-label={t('identity.legacy.removeAria', { id: m.hubUserId })}
                       >
                         <Trash2 size={12} />
-                        Remove
+                        {t('common.remove')}
                       </button>
                     </td>
                   </tr>
@@ -354,24 +358,22 @@ export function IdentityOpsPage({ client, onDataMutated }: IdentityOpsPageProps)
       </section>
 
       {/* Minimal Platform Admin Roles */}
-      <section className="card" aria-label="Minimal Platform Admin Roles">
+      <section className="card" aria-label={t('identity.admins.aria')}>
         <div className="card-header">
           <h2 className="card-title">
             <UserCheck size={16} />
-            Minimal Platform Console Roles (Zero Business Overlap)
+            {t('identity.admins.title')}
           </h2>
-          <span className="badge badge-neutral">
-            Only: platform_admin · operator · auditor
-          </span>
+          <span className="badge badge-neutral">{t('identity.admins.badge')}</span>
         </div>
         <div className="table-wrap">
           <table className="data-table">
             <thead>
               <tr>
-                <th>Admin Account</th>
-                <th>Platform Role</th>
-                <th>Policy Epoch (pe)</th>
-                <th>Quick Ops</th>
+                <th>{t('identity.admins.colAccount')}</th>
+                <th>{t('identity.admins.colRole')}</th>
+                <th>{t('identity.admins.colEpoch')}</th>
+                <th>{t('identity.admins.colOps')}</th>
               </tr>
             </thead>
             <tbody>
@@ -386,7 +388,7 @@ export function IdentityOpsPage({ client, onDataMutated }: IdentityOpsPageProps)
                   </td>
                   <td>
                     <select
-                      aria-label={`Platform role for ${admin.userId}`}
+                      aria-label={t('identity.admins.roleAria', { id: admin.userId })}
                       className="select"
                       style={{ maxWidth: 200 }}
                       value={admin.role}
@@ -408,7 +410,7 @@ export function IdentityOpsPage({ client, onDataMutated }: IdentityOpsPageProps)
                       className="btn btn-sm btn-danger"
                       onClick={() => setPendingRevokeUser(admin.userId)}
                     >
-                      Revoke Session
+                      {t('identity.admins.revokeSession')}
                     </button>
                   </td>
                 </tr>
@@ -421,13 +423,13 @@ export function IdentityOpsPage({ client, onDataMutated }: IdentityOpsPageProps)
       {/* Emergency pe Revocation Confirmation Guard */}
       <ConfirmGuardModal
         open={Boolean(pendingRevokeUser)}
-        title={`Emergency 3-Second Revocation: ${pendingRevokeUser ?? ''}`}
-        description={`Incrementing Redis policy epoch (pe) for ${pendingRevokeUser ?? ''} immediately invalidates all active MCP Bearer tokens and approval session JWTs within 3 seconds across all Hub replicas.`}
+        title={t('identity.revokeModal.title', { id: pendingRevokeUser ?? '' })}
+        description={t('identity.revokeModal.desc', { id: pendingRevokeUser ?? '' })}
         severity="danger"
-        confirmLabel="Confirm pe Revocation"
+        confirmLabel={t('identity.revokeModal.confirm')}
         requireReason
-        reasonLabel="Security Revocation Reason"
-        reasonPlaceholder="e.g. Compromised laptop / immediate offboarding"
+        reasonLabel={t('identity.revokeModal.reasonLabel')}
+        reasonPlaceholder={t('identity.revokeModal.reasonPlaceholder')}
         submitting={revoking}
         onCancel={() => setPendingRevokeUser(null)}
         onConfirm={handleConfirmRevoke}

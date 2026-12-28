@@ -1,4 +1,5 @@
 import type { SkuRow } from '../types/a2ui';
+import { useI18n } from '../i18n';
 import { Badge } from './Badge';
 import { EmptyState } from './EmptyState';
 
@@ -21,26 +22,32 @@ export interface SkuDataTableProps {
   onRowEdit?: (skuId: string, field: string, value: string | number) => void;
 }
 
-const DEFAULT_COLUMNS: SkuColumnDef[] = [
-  { key: 'skuId', label: 'SKU ID' },
-  { key: 'name', label: 'Product Name' },
-  { key: 'currentStock', label: 'Stock', align: 'right' },
-  { key: 'costPrice', label: 'Cost', align: 'right' },
-  { key: 'salePrice', label: 'Sale Price', editable: true, inputType: 'number', align: 'right' },
-  { key: 'suggestedQty', label: 'Replenish Qty', editable: true, inputType: 'number', align: 'right' },
-];
-
 export function SkuDataTable({
-  title = 'SKU Line Items',
+  title,
   rows,
-  columns = DEFAULT_COLUMNS,
+  columns,
   selectedIds = [],
   readOnly = false,
   onSelectionChange,
   onRowEdit,
 }: SkuDataTableProps) {
+  const { t } = useI18n();
+  const resolvedColumns: SkuColumnDef[] = columns ?? [
+    { key: 'skuId', label: t('skuTable.col.skuId') },
+    { key: 'name', label: t('skuTable.col.name') },
+    { key: 'currentStock', label: t('skuTable.col.currentStock'), align: 'right' },
+    { key: 'costPrice', label: t('skuTable.col.costPrice'), align: 'right' },
+    { key: 'salePrice', label: t('skuTable.col.salePrice'), editable: true, inputType: 'number', align: 'right' },
+    { key: 'suggestedQty', label: t('skuTable.col.suggestedQty'), editable: true, inputType: 'number', align: 'right' },
+  ];
+
   if (rows.length === 0) {
-    return <EmptyState title="No SKU items loaded" description="Run a query pipeline or scan a barcode to populate SKUs." />;
+    return (
+      <EmptyState
+        title={t('skuTable.emptyTitle')}
+        description={t('skuTable.emptyDesc')}
+      />
+    );
   }
 
   const selectedSet = new Set(selectedIds);
@@ -70,11 +77,11 @@ export function SkuDataTable({
     <div className="fde-card" data-testid="sku-data-table">
       <div className="fde-card-header">
         <div className="fde-row">
-          <h4 className="fde-card-title">{title}</h4>
-          <Badge tone="neutral">{rows.length} SKUs</Badge>
-          {selectedIds.length > 0 && <Badge tone="info">{selectedIds.length} selected</Badge>}
+          <h4 className="fde-card-title">{title ?? t('skuTable.defaultTitle')}</h4>
+          <Badge tone="neutral">{t('skuTable.skuCount', { count: rows.length })}</Badge>
+          {selectedIds.length > 0 && <Badge tone="info">{t('skuTable.selectedCount', { count: selectedIds.length })}</Badge>}
         </div>
-        {readOnly && <Badge tone="purple">Frozen Read-Only</Badge>}
+        {readOnly && <Badge tone="purple">{t('common.frozenReadOnly')}</Badge>}
       </div>
 
       <div className="fde-table-wrap">
@@ -85,14 +92,14 @@ export function SkuDataTable({
                 <th style={{ width: 38 }}>
                   <input
                     type="checkbox"
-                    aria-label="Select all SKUs"
+                    aria-label={t('skuTable.selectAllAria')}
                     checked={allSelected}
                     disabled={readOnly}
                     onChange={toggleAll}
                   />
                 </th>
               )}
-              {columns.map((col) => (
+              {resolvedColumns.map((col) => (
                 <th key={col.key} style={{ textAlign: col.align ?? 'left' }}>
                   {col.label}
                 </th>
@@ -108,14 +115,14 @@ export function SkuDataTable({
                     <td>
                       <input
                         type="checkbox"
-                        aria-label={`Select SKU ${row.skuId}`}
+                        aria-label={t('skuTable.selectSkuAria', { skuId: row.skuId })}
                         checked={isSelected}
                         disabled={readOnly}
                         onChange={() => toggleRow(row.skuId)}
                       />
                     </td>
                   )}
-                  {columns.map((col) => {
+                  {resolvedColumns.map((col) => {
                     const cellVal = row[col.key];
                     const canEdit = Boolean(col.editable && !readOnly && onRowEdit);
                     return (
@@ -127,7 +134,7 @@ export function SkuDataTable({
                         {canEdit ? (
                           <input
                             type={col.inputType ?? 'text'}
-                            aria-label={`${col.label} for ${row.skuId}`}
+                            aria-label={t('skuTable.cellInputAria', { label: col.label, skuId: row.skuId })}
                             className="fde-input"
                             style={{ width: 96, textAlign: col.align ?? 'left', padding: '4px 7px' }}
                             value={cellVal === undefined || cellVal === null ? '' : String(cellVal)}

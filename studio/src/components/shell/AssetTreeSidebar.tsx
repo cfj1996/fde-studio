@@ -5,6 +5,7 @@ import type {
   PackValidationError,
 } from '../../types/packContract';
 import type { SelectedNodeRef } from './RightDynamicDrawer';
+import { useI18n } from '../../i18n';
 
 export interface AssetTreeSidebarProps {
   pack: BusinessPack;
@@ -42,6 +43,7 @@ export const AssetTreeSidebar: React.FC<AssetTreeSidebarProps> = ({
   onDuplicateCapability,
   onOpenGitDrawer,
 }) => {
+  const { t } = useI18n();
   const capabilityIds = Object.keys(pack.capabilities ?? {});
   const connectorIds = Array.from(
     new Set([...Object.keys(pack.connectors ?? {}), ...(pack.connector_refs ?? [])]),
@@ -93,7 +95,7 @@ export const AssetTreeSidebar: React.FC<AssetTreeSidebarProps> = ({
 
   return (
     <aside
-      aria-label="Business Pack Asset Tree"
+      aria-label={t('tree.aria')}
       data-testid="asset-tree-sidebar"
       style={{
         width: 248,
@@ -111,9 +113,9 @@ export const AssetTreeSidebar: React.FC<AssetTreeSidebarProps> = ({
       }}
     >
       {/* 1. Context & Rule KB */}
-      <section aria-label="Context and Rule KB">
+      <section aria-label={t('tree.section.contextKb')}>
         <div style={sectionTitleStyle}>
-          <span>Context &amp; Rule KB</span>
+          <span>{t('tree.section.contextKb')}</span>
           <span className="mono">{knowledgeDocIds.length}</span>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
@@ -123,7 +125,7 @@ export const AssetTreeSidebar: React.FC<AssetTreeSidebarProps> = ({
             style={itemStyle(isSameSelection(selectedNodeRef, { kind: 'context', id: 'mounted-context' }))}
             onClick={() => onSelectNode({ kind: 'context', id: 'mounted-context' })}
           >
-            <span>OpenAPI / Dev MCP</span>
+            <span>{t('tree.item.contextSources')}</span>
             <span className="muted" style={{ fontSize: 10 }}>
               ctx
             </span>
@@ -166,9 +168,9 @@ export const AssetTreeSidebar: React.FC<AssetTreeSidebarProps> = ({
       </section>
 
       {/* 2. Connectors */}
-      <section aria-label="Connectors">
+      <section aria-label={t('tree.section.connectors')}>
         <div style={sectionTitleStyle}>
-          <span>Connectors</span>
+          <span>{t('tree.section.connectors')}</span>
           <span className="mono">{connectorIds.length}</span>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
@@ -205,15 +207,15 @@ export const AssetTreeSidebar: React.FC<AssetTreeSidebarProps> = ({
       </section>
 
       {/* 3. Cross-Pack Exports */}
-      <section aria-label="Cross-Pack Exports">
+      <section aria-label={t('tree.section.crossPack')}>
         <div style={sectionTitleStyle}>
-          <span>Cross-Pack Exports</span>
+          <span>{t('tree.section.crossPack')}</span>
           <span className="mono">{packRefs.length}</span>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
           {packRefs.length === 0 ? (
             <div className="muted" style={{ fontSize: 11, padding: '2px 6px' }}>
-              No pack_refs declared
+              {t('tree.empty.packRefs')}
             </div>
           ) : (
             packRefs.map((pr) => {
@@ -262,18 +264,18 @@ export const AssetTreeSidebar: React.FC<AssetTreeSidebarProps> = ({
       </section>
 
       {/* 4. Capabilities */}
-      <section aria-label="Capabilities">
+      <section aria-label={t('tree.section.capabilities', { count: capabilityIds.length })}>
         <div style={sectionTitleStyle}>
-          <span>Capabilities ({capabilityIds.length})</span>
+          <span>{t('tree.section.capabilities', { count: capabilityIds.length })}</span>
           <button
             type="button"
             className="btn-secondary btn-sm"
             data-testid="tree-add-capability-btn"
             onClick={onAddCapability}
             style={{ padding: '2px 7px', fontSize: 11 }}
-            title="Add new capability"
+            title={t('tree.addCapTitle')}
           >
-            + Add
+            {t('common.add')}
           </button>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -295,13 +297,13 @@ export const AssetTreeSidebar: React.FC<AssetTreeSidebarProps> = ({
                   style={{ ...itemStyle(isSelected), flex: 1, minWidth: 0 }}
                   onClick={() => onSelectNode(ref)}
                   onDoubleClick={() => onDrillDownCapability(capId)}
-                  title={`${cap.name || capId} — double-click to edit in L2`}
+                  title={t('tree.capTitle', { name: cap.name || capId })}
                 >
                   <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                     <span
                       data-testid={`tree-capability-lint-dot-${capId}`}
                       data-lint-status={errCount === 0 ? 'ok' : 'error'}
-                      aria-label={errCount === 0 ? 'Lint passing' : `${errCount} lint errors`}
+                      aria-label={errCount === 0 ? t('tree.lintPassing') : t('tree.lintErrors', { count: errCount })}
                       style={{
                         width: 8,
                         height: 8,
@@ -323,10 +325,10 @@ export const AssetTreeSidebar: React.FC<AssetTreeSidebarProps> = ({
                   className="btn-secondary btn-sm"
                   data-testid={`tree-duplicate-capability-${capId}`}
                   onClick={() => onDuplicateCapability(capId)}
-                  title={`Duplicate ${capId}`}
+                  title={t('tree.dupTitle', { capId })}
                   style={{ padding: '3px 6px', fontSize: 10, flexShrink: 0 }}
                 >
-                  Dup
+                  {t('tree.dupBtn')}
                 </button>
               </div>
             );
@@ -334,16 +336,16 @@ export const AssetTreeSidebar: React.FC<AssetTreeSidebarProps> = ({
         </div>
       </section>
 
-      {/* 5. Pack Exports (本包 Exports) */}
-      <section aria-label="Pack Exports">
+      {/* 5. Pack Exports */}
+      <section aria-label={t('tree.section.exports')}>
         <div style={sectionTitleStyle}>
-          <span>本包 Exports</span>
+          <span>{t('tree.section.exports')}</span>
           <span className="mono">{exportIds.length}</span>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
           {exportIds.length === 0 ? (
             <div className="muted" style={{ fontSize: 11, padding: '2px 6px' }}>
-              No exported nodes
+              {t('tree.empty.exports')}
             </div>
           ) : (
             exportIds.map((expId) => {
@@ -370,15 +372,15 @@ export const AssetTreeSidebar: React.FC<AssetTreeSidebarProps> = ({
       </section>
 
       {/* 6. Triggers */}
-      <section aria-label="Triggers">
+      <section aria-label={t('tree.section.triggers')}>
         <div style={sectionTitleStyle}>
-          <span>Triggers</span>
+          <span>{t('tree.section.triggers')}</span>
           <span className="mono">{triggers.length}</span>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
           {triggers.length === 0 ? (
             <div className="muted" style={{ fontSize: 11, padding: '2px 6px' }}>
-              No triggers configured
+              {t('tree.empty.triggers')}
             </div>
           ) : (
             triggers.map((trig) => {
@@ -405,7 +407,7 @@ export const AssetTreeSidebar: React.FC<AssetTreeSidebarProps> = ({
       </section>
 
       {/* 7. Git & Submit */}
-      <section aria-label="Git and Submit" style={{ marginTop: 'auto', paddingTop: 8, borderTop: '1px solid var(--border)' }}>
+      <section aria-label={t('tree.gitSubmitBtn')} style={{ marginTop: 'auto', paddingTop: 8, borderTop: '1px solid var(--border)' }}>
         <button
           type="button"
           className="btn-secondary"
@@ -413,7 +415,7 @@ export const AssetTreeSidebar: React.FC<AssetTreeSidebarProps> = ({
           onClick={onOpenGitDrawer}
           style={{ width: '100%', fontSize: 12 }}
         >
-          Git &amp; Submit to Hub
+          {t('tree.gitSubmitBtn')}
         </button>
       </section>
     </aside>

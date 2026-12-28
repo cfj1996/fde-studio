@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ExternalLink, ShieldAlert } from 'lucide-react';
 import type { ExecutionRecord } from '../types/a2ui';
+import { useI18n } from '../i18n';
 import {
   AlertBanner,
   Badge,
@@ -16,37 +17,38 @@ export interface ExecutionAuditViewProps {
   records: ExecutionRecord[];
 }
 
-function statusBadge(status: ExecutionRecord['status']): { tone: BadgeTone; label: string } {
+function statusTone(status: ExecutionRecord['status']): BadgeTone {
   switch (status) {
     case 'succeeded':
-      return { tone: 'success', label: 'Succeeded' };
+      return 'success';
     case 'pending_approval':
-      return { tone: 'info', label: 'Pending Approval' };
+      return 'info';
     case 'executing':
-      return { tone: 'info', label: 'Executing' };
+      return 'info';
     case 'manual_review':
-      return { tone: 'warning', label: 'Manual Review Locked' };
+      return 'warning';
     case 'rejected':
-      return { tone: 'danger', label: 'Rejected' };
+      return 'danger';
     default:
-      return { tone: 'danger', label: 'Failed' };
+      return 'danger';
   }
 }
 
-function readbackBadge(status: ExecutionRecord['readbackStatus']): { tone: BadgeTone; label: string } {
+function readbackTone(status: ExecutionRecord['readbackStatus']): BadgeTone {
   switch (status) {
     case 'verified':
-      return { tone: 'success', label: 'Readback Verified' };
+      return 'success';
     case 'mismatch':
-      return { tone: 'danger', label: 'Readback Mismatch' };
+      return 'danger';
     case 'pending':
-      return { tone: 'warning', label: 'Readback Pending' };
+      return 'warning';
     default:
-      return { tone: 'neutral', label: 'N/A' };
+      return 'neutral';
   }
 }
 
 export function ExecutionAuditView({ records }: ExecutionAuditViewProps) {
+  const { t } = useI18n();
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [selectedRecord, setSelectedRecord] = useState<ExecutionRecord | null>(null);
@@ -72,17 +74,17 @@ export function ExecutionAuditView({ records }: ExecutionAuditViewProps) {
     <div className="fde-stack" data-testid="view-execution-audit">
       <div className="fde-row-between">
         <div>
-          <h2 style={{ margin: 0, fontSize: 18 }}>Execution &amp; Audit History</h2>
+          <h2 style={{ margin: 0, fontSize: 18 }}>{t('audit.title')}</h2>
           <div className="fde-muted">
-            End-to-end traceability of staged plans, approval progress, post-write readback verification, and non-idempotent manual_review locks.
+            {t('audit.subtitle')}
           </div>
         </div>
         <div className="fde-row">
-          <Badge tone="neutral">{records.length} total runs</Badge>
+          <Badge tone="neutral">{t('audit.totalRuns', { count: records.length })}</Badge>
           {manualReviewCount > 0 && (
             <Badge tone="warning">
               <ShieldAlert size={11} />
-              {manualReviewCount} manual_review
+              {t('audit.manualReviewCount', { count: manualReviewCount })}
             </Badge>
           )}
         </div>
@@ -90,20 +92,20 @@ export function ExecutionAuditView({ records }: ExecutionAuditViewProps) {
 
       <FilterBar
         searchQuery={searchQuery}
-        searchPlaceholder="Search by title, change ID, X-Hub-Trace-Id, or business object key..."
+        searchPlaceholder={t('audit.searchPlaceholder')}
         onSearchChange={setSearchQuery}
         facets={[
           {
             id: 'status',
-            label: 'Status',
+            label: t('common.status'),
             value: statusFilter,
             options: [
-              { label: 'All Statuses', value: 'all' },
-              { label: 'Succeeded', value: 'succeeded' },
-              { label: 'Pending Approval', value: 'pending_approval' },
-              { label: 'Manual Review', value: 'manual_review' },
-              { label: 'Rejected', value: 'rejected' },
-              { label: 'Failed', value: 'failed' },
+              { label: t('common.allStatuses'), value: 'all' },
+              { label: t('status.succeeded'), value: 'succeeded' },
+              { label: t('status.pending_approval'), value: 'pending_approval' },
+              { label: t('status.manual_review_short'), value: 'manual_review' },
+              { label: t('status.rejected'), value: 'rejected' },
+              { label: t('status.failed'), value: 'failed' },
             ],
           },
         ]}
@@ -116,14 +118,14 @@ export function ExecutionAuditView({ records }: ExecutionAuditViewProps) {
 
       {filtered.length === 0 ? (
         <EmptyState
-          title="No execution records match your filters"
-          description="Try clearing your search query or status filter."
+          title={t('audit.emptyTitle')}
+          description={t('audit.emptyDesc')}
         />
       ) : (
         <div className="fde-stack">
           {filtered.map((rec) => {
-            const st = statusBadge(rec.status);
-            const rb = readbackBadge(rec.readbackStatus);
+            const stTone = statusTone(rec.status);
+            const rbTone = readbackTone(rec.readbackStatus);
 
             return (
               <div
@@ -135,13 +137,17 @@ export function ExecutionAuditView({ records }: ExecutionAuditViewProps) {
                   <div>
                     <div className="fde-row">
                       <span style={{ fontWeight: 600, fontSize: 14 }}>{rec.title}</span>
-                      <Badge tone={st.tone}>{st.label}</Badge>
-                      <Badge tone={rb.tone}>{rb.label}</Badge>
+                      <Badge tone={stTone}>{t(`status.${rec.status}`)}</Badge>
+                      <Badge tone={rbTone}>{t(`readback.${rec.readbackStatus}`)}</Badge>
                       <Badge tone="neutral">{rec.namespace}</Badge>
                     </div>
                     <div className="fde-muted" style={{ marginTop: 3 }}>
-                      Change <span className="fde-mono">{rec.changeId}</span> · Trace{' '}
-                      <span className="fde-mono">{rec.traceId}</span> · {rec.diffCount} diffs · Updated {rec.updatedAt}
+                      {t('audit.meta', {
+                        changeId: rec.changeId,
+                        traceId: rec.traceId,
+                        diffCount: rec.diffCount,
+                        updatedAt: rec.updatedAt,
+                      })}
                     </div>
                   </div>
                   <button
@@ -149,7 +155,7 @@ export function ExecutionAuditView({ records }: ExecutionAuditViewProps) {
                     className="fde-btn fde-btn-sm"
                     onClick={() => setSelectedRecord(rec)}
                   >
-                    Inspect Audit
+                    {t('audit.inspectAudit')}
                     <ExternalLink size={12} />
                   </button>
                 </div>
@@ -157,10 +163,10 @@ export function ExecutionAuditView({ records }: ExecutionAuditViewProps) {
                 {rec.status === 'manual_review' && (
                   <AlertBanner
                     tone="warning"
-                    title={`Non-Idempotent Write Timeout — Object Locked (${rec.businessObjectKey ?? 'locked'})`}
+                    title={t('audit.lockedTitle', { key: rec.businessObjectKey ?? 'locked' })}
                     description={
                       rec.manualReviewReason ??
-                      'Downstream write timed out without confirmed readback. Duplicate submissions are locked until reconciled and unlocked in Hub Admin Console.'
+                      t('audit.lockedFallbackDesc')
                     }
                   />
                 )}
@@ -174,10 +180,13 @@ export function ExecutionAuditView({ records }: ExecutionAuditViewProps) {
 
       <DetailDrawer
         open={Boolean(selectedRecord)}
-        title={selectedRecord?.title ?? 'Execution Detail'}
+        title={selectedRecord?.title ?? t('audit.drawerDefaultTitle')}
         subtitle={
           selectedRecord
-            ? `Change ${selectedRecord.changeId} · X-Hub-Trace-Id: ${selectedRecord.traceId}`
+            ? t('audit.drawerSubtitle', {
+                changeId: selectedRecord.changeId,
+                traceId: selectedRecord.traceId,
+              })
             : undefined
         }
         onClose={() => setSelectedRecord(null)}
@@ -185,18 +194,18 @@ export function ExecutionAuditView({ records }: ExecutionAuditViewProps) {
         {selectedRecord && (
           <div className="fde-stack">
             <div className="fde-row">
-              <Badge tone={statusBadge(selectedRecord.status).tone}>
-                {statusBadge(selectedRecord.status).label}
+              <Badge tone={statusTone(selectedRecord.status)}>
+                {t(`status.${selectedRecord.status}`)}
               </Badge>
-              <Badge tone={readbackBadge(selectedRecord.readbackStatus).tone}>
-                {readbackBadge(selectedRecord.readbackStatus).label}
+              <Badge tone={readbackTone(selectedRecord.readbackStatus)}>
+                {t(`readback.${selectedRecord.readbackStatus}`)}
               </Badge>
-              <Badge tone="neutral">Pack {selectedRecord.packVersion}</Badge>
+              <Badge tone="neutral">{t('audit.packBadge', { packVersion: selectedRecord.packVersion })}</Badge>
             </div>
             <StatusTimeline steps={selectedRecord.approvalSteps} />
             {selectedRecord.baseSnapshot && selectedRecord.finalSnapshot && (
               <DiffViewer
-                title="Immutable Audit Diff Snapshot"
+                title={t('audit.diffSnapshotTitle')}
                 baseSnapshot={selectedRecord.baseSnapshot}
                 draftState={selectedRecord.finalSnapshot}
                 compact

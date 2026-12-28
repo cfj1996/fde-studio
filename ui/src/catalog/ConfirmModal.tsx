@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
+import { useI18n } from '../i18n';
 
 export interface ConfirmModalProps {
   open: boolean;
@@ -18,19 +19,23 @@ export function ConfirmModal({
   open,
   title,
   message,
-  confirmLabel = 'Confirm',
-  cancelLabel = 'Cancel',
+  confirmLabel,
+  cancelLabel,
   tone = 'primary',
   requireReason = false,
-  reasonPlaceholder = 'Enter audit reason...',
+  reasonPlaceholder,
   onConfirm,
   onCancel,
 }: ConfirmModalProps) {
+  const { t } = useI18n();
   const [reason, setReason] = useState('');
 
   if (!open) return null;
 
   const canConfirm = !requireReason || reason.trim().length > 0;
+  const resolvedConfirmLabel = confirmLabel ?? t('common.confirm');
+  const resolvedCancelLabel = cancelLabel ?? t('common.cancel');
+  const resolvedPlaceholder = reasonPlaceholder ?? t('confirmModal.reasonPlaceholder');
 
   return (
     <div
@@ -54,7 +59,7 @@ export function ConfirmModal({
           <button
             type="button"
             className="fde-btn fde-btn-ghost fde-btn-sm"
-            aria-label="Close modal"
+            aria-label={t('confirmModal.closeAria')}
             onClick={onCancel}
           >
             <X size={15} />
@@ -64,11 +69,11 @@ export function ConfirmModal({
           <p style={{ margin: 0, fontSize: 13, color: 'var(--fde-text-secondary)' }}>{message}</p>
           {requireReason && (
             <label className="fde-stack" style={{ gap: 4 }}>
-              <span style={{ fontSize: 12, fontWeight: 600 }}>Audit Reason (required)</span>
+              <span style={{ fontSize: 12, fontWeight: 600 }}>{t('confirmModal.reasonLabel')}</span>
               <textarea
                 className="fde-textarea"
                 rows={3}
-                placeholder={reasonPlaceholder}
+                placeholder={resolvedPlaceholder}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
               />
@@ -85,7 +90,7 @@ export function ConfirmModal({
           }}
         >
           <button type="button" className="fde-btn" onClick={onCancel}>
-            {cancelLabel}
+            {resolvedCancelLabel}
           </button>
           <button
             type="button"
@@ -96,7 +101,7 @@ export function ConfirmModal({
               setReason('');
             }}
           >
-            {confirmLabel}
+            {resolvedConfirmLabel}
           </button>
         </div>
       </div>

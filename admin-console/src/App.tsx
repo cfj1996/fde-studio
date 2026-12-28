@@ -7,7 +7,6 @@ import {
   PackageCheck,
   PowerOff,
   Server,
-  Shield,
   Users,
 } from 'lucide-react';
 import {
@@ -16,6 +15,7 @@ import {
 } from './api/controlClient';
 import type { HubStatusSummaryDTO } from './api/types';
 import { EnvBadge } from './components/StatusBadges';
+import { LanguageSwitcher, useI18n } from './i18n';
 import { ConnectorsPage } from './pages/ConnectorsPage';
 import { PacksPage } from './pages/PacksPage';
 import { IdentityOpsPage } from './pages/IdentityOpsPage';
@@ -37,6 +37,7 @@ export interface AppProps {
 }
 
 export function App({ client: injectedClient, initialTab = 'connectors' }: AppProps) {
+  const { t } = useI18n();
   const client = useMemo(
     () =>
       injectedClient ??
@@ -77,14 +78,18 @@ export function App({ client: injectedClient, initialTab = 'connectors' }: AppPr
   return (
     <div className="console-shell">
       {/* Left Sidebar Navigation */}
-      <aside className="sidebar" aria-label="Admin Console Navigation">
+      <aside className="sidebar" aria-label={t('app.nav.aria')}>
         <div className="sidebar-brand">
-          <div className="sidebar-brand-icon">
-            <Shield size={18} />
-          </div>
+          <img
+            src="/icon.svg"
+            alt=""
+            width={34}
+            height={34}
+            style={{ display: 'block', borderRadius: 8, flexShrink: 0 }}
+          />
           <div>
-            <div className="sidebar-brand-title">Enterprise Hub</div>
-            <div className="sidebar-brand-sub">IT &amp; Security Admin Console</div>
+            <div className="sidebar-brand-title">{t('app.brand.title')}</div>
+            <div className="sidebar-brand-sub">{t('app.brand.subtitle')}</div>
           </div>
         </div>
 
@@ -96,10 +101,10 @@ export function App({ client: injectedClient, initialTab = 'connectors' }: AppPr
             aria-current={activeTab === 'connectors' ? 'page' : undefined}
           >
             <Cable size={16} />
-            <span>Connectors &amp; Secrets</span>
+            <span>{t('app.nav.connectors')}</span>
             {status && status.openCircuitBreakers > 0 && (
-              <span className="nav-badge danger" title="Open circuit breakers">
-                {status.openCircuitBreakers} CB
+              <span className="nav-badge danger" title={t('app.nav.connectors.cbTooltip')}>
+                {t('app.nav.connectors.cbBadge', { count: status.openCircuitBreakers })}
               </span>
             )}
           </button>
@@ -111,9 +116,9 @@ export function App({ client: injectedClient, initialTab = 'connectors' }: AppPr
             aria-current={activeTab === 'submissions' ? 'page' : undefined}
           >
             <ClipboardCheck size={16} />
-            <span>Submissions Review</span>
+            <span>{t('app.nav.submissions')}</span>
             {status && (status.pendingSubmissions ?? 0) > 0 && (
-              <span className="nav-badge warn" title="Pending FDE submissions">
+              <span className="nav-badge warn" title={t('app.nav.submissions.pendingTooltip')}>
                 {status.pendingSubmissions}
               </span>
             )}
@@ -126,7 +131,7 @@ export function App({ client: injectedClient, initialTab = 'connectors' }: AppPr
             aria-current={activeTab === 'packs' ? 'page' : undefined}
           >
             <PackageCheck size={16} />
-            <span>Packs &amp; Releases</span>
+            <span>{t('app.nav.packs')}</span>
           </button>
 
           <button
@@ -136,7 +141,7 @@ export function App({ client: injectedClient, initialTab = 'connectors' }: AppPr
             aria-current={activeTab === 'knowledge' ? 'page' : undefined}
           >
             <BookOpen size={16} />
-            <span>Rule Knowledge Base</span>
+            <span>{t('app.nav.knowledge')}</span>
           </button>
 
           <button
@@ -146,7 +151,7 @@ export function App({ client: injectedClient, initialTab = 'connectors' }: AppPr
             aria-current={activeTab === 'identity' ? 'page' : undefined}
           >
             <Users size={16} />
-            <span>Identity &amp; Platform Ops</span>
+            <span>{t('app.nav.identity')}</span>
           </button>
 
           <button
@@ -156,7 +161,7 @@ export function App({ client: injectedClient, initialTab = 'connectors' }: AppPr
             aria-current={activeTab === 'audit' ? 'page' : undefined}
           >
             <PowerOff size={16} />
-            <span>Audit, Locks &amp; Kill-Switch</span>
+            <span>{t('app.nav.audit')}</span>
             {status && (status.lockedManualReviews > 0 || status.activeKillSwitches > 0) && (
               <span className="nav-badge danger">
                 {status.lockedManualReviews + status.activeKillSwitches}
@@ -167,12 +172,12 @@ export function App({ client: injectedClient, initialTab = 'connectors' }: AppPr
 
         <div className="sidebar-footer">
           <div>
-            <strong>Boundary Isolation (§3.1)</strong>
+            <strong>{t('app.footer.boundaryTitle')}</strong>
           </div>
-          <div>Zero LLM Loop · Zero Code Sandbox · Zero Business RBAC Table</div>
+          <div>{t('app.footer.boundaryDesc')}</div>
           {status && (
             <div className="mono">
-              {status.hubVersion} · {status.replicaCount} replicas
+              {t('app.footer.replicas', { version: status.hubVersion, count: status.replicaCount })}
             </div>
           )}
         </div>
@@ -180,11 +185,11 @@ export function App({ client: injectedClient, initialTab = 'connectors' }: AppPr
 
       {/* Main Workspace Area */}
       <div className="main-area">
-        <header className="topbar" aria-label="Hub Runtime Health">
+        <header className="topbar" aria-label={t('app.topbar.aria')}>
           <div className="topbar-left">
             {status ? (
               <>
-                <EnvBadge env={status.hubEnv} labelPrefix="ENV" />
+                <EnvBadge env={status.hubEnv} labelPrefix={t('app.topbar.envPrefix')} />
 
                 <span
                   className={`badge ${
@@ -195,8 +200,10 @@ export function App({ client: injectedClient, initialTab = 'connectors' }: AppPr
                   data-testid="topbar-perm-health"
                 >
                   <Activity size={12} />
-                  Fail-Closed Perms: {status.healthyPermissionProviders}/
-                  {status.totalPermissionProviders} Healthy
+                  {t('app.topbar.permHealth', {
+                    healthy: status.healthyPermissionProviders,
+                    total: status.totalPermissionProviders,
+                  })}
                 </span>
 
                 <span
@@ -207,32 +214,33 @@ export function App({ client: injectedClient, initialTab = 'connectors' }: AppPr
                 >
                   <Server size={12} />
                   {status.openCircuitBreakers > 0
-                    ? `Circuit Breakers: ${status.openCircuitBreakers} OPEN`
-                    : 'Circuit Breakers: All Closed'}
+                    ? t('app.topbar.cbOpen', { count: status.openCircuitBreakers })
+                    : t('app.topbar.cbClosed')}
                 </span>
 
                 {status.activeKillSwitches > 0 && (
                   <span className="badge badge-danger" data-testid="topbar-active-killswitches">
                     <PowerOff size={12} />
-                    {status.activeKillSwitches} Kill-Switch Active
+                    {t('app.topbar.killSwitchActive', { count: status.activeKillSwitches })}
                   </span>
                 )}
               </>
             ) : (
-              <span className="muted">Connecting to Control Plane...</span>
+              <span className="muted">{t('app.topbar.connecting')}</span>
             )}
           </div>
 
           <div className="topbar-right">
+            <LanguageSwitcher />
             <span className="badge badge-neutral" data-testid="topbar-connection-mode">
-              API: {mode === 'live' ? 'Live /control/v1' : 'Demo Fallback'}
+              {mode === 'live' ? t('app.topbar.apiLive') : t('app.topbar.apiDemo')}
             </span>
             <button
               type="button"
               className="btn btn-sm"
               onClick={handleToggleConnectionMode}
             >
-              Switch to {mode === 'demo' ? 'Live Hub' : 'Demo Mode'}
+              {mode === 'demo' ? t('app.topbar.switchToLive') : t('app.topbar.switchToDemo')}
             </button>
           </div>
         </header>

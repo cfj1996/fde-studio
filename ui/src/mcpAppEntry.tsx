@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import './styles/tokens.css';
 import type { AtomicAction, WorkspaceState } from './types/a2ui';
 import { StateBusClient, type TransportMode } from './bus/stateBusClient';
+import { I18nProvider, useI18n } from './i18n';
 import { CollaborativeWorkspaceView } from './views/CollaborativeWorkspaceView';
 import { Badge } from './catalog';
 import { createDemoWorkspaces } from './data/demoFixtures';
@@ -63,6 +64,7 @@ export interface McpAppRootProps {
  * Shares the exact same React 19 A2UI renderer & StateBusClient as Hosted H5 and Studio.
  */
 export function McpAppRoot({ config, stateBus }: McpAppRootProps) {
+  const { t } = useI18n();
   const resolved = useMemo(() => resolveMcpAppConfig(config), [config]);
 
   const bus = useMemo(() => {
@@ -138,7 +140,7 @@ export function McpAppRoot({ config, stateBus }: McpAppRootProps) {
           <span className="fde-mono fde-muted">{resolved.resourceUri}</span>
         </div>
         <Badge tone={hostConnected ? 'success' : 'info'}>
-          {hostConnected ? 'Host Handshake Active' : 'Standalone / Embedded Ready'}
+          {hostConnected ? t('mcpApp.hostActive') : t('mcpApp.standaloneReady')}
         </Badge>
       </div>
 
@@ -168,7 +170,9 @@ export function bootstrapMcpApp(
   const root = ReactDOM.createRoot(container);
   root.render(
     <React.StrictMode>
-      <McpAppRoot config={config} />
+      <I18nProvider>
+        <McpAppRoot config={config} />
+      </I18nProvider>
     </React.StrictMode>,
   );
   return root;

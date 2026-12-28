@@ -12,6 +12,7 @@ import {
   importOpenApiSpec,
   type ImportedConnectorEndpoints,
 } from '../../utils/openapiImporter';
+import { useI18n } from '../../i18n';
 
 export interface PermissionsKnowledgeTabProps {
   pack: BusinessPack;
@@ -59,6 +60,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
   onImportOpenApiEndpoints,
   syncingHub = false,
 }) => {
+  const { t } = useI18n();
   const connectorIds = useMemo(() => Object.keys(pack.connectors ?? {}).sort(), [pack.connectors]);
   const knowledgeDocs = pack.knowledge_docs ?? {};
   const knowledgeDocIds = useMemo(() => Object.keys(knowledgeDocs).sort(), [knowledgeDocs]);
@@ -350,13 +352,13 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
       <div className="card">
         <div className="card-header-row">
           <div>
-            <h3>Federated Permission Keys (Fail-Closed)</h3>
+            <h3>{t('perm.title')}</h3>
             <div className="muted small">
-              Zero business RBAC table in Hub — bind directly to <code>&lt;connector_id&gt;::&lt;perm_key&gt;</code>.
+              {t('perm.desc')}
             </div>
           </div>
           <label style={{ width: 'auto', minWidth: 160 }}>
-            <span className="small muted">Connector Prefix</span>
+            <span className="small muted">{t('perm.connectorPrefix')}</span>
             <select
               aria-label="Permission Connector Prefix"
               value={selectedConnectorForPerm}
@@ -376,7 +378,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
           {/* Required Permissions */}
           <div className="sub-card">
             <div className="inline-header">
-              <strong>Execution Required Permissions</strong>
+              <strong>{t('perm.requiredTitle')}</strong>
               <select
                 aria-label="Required Permissions Match Mode"
                 style={{ width: 96 }}
@@ -422,7 +424,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
               })}
               {(reqPerms.keys ?? []).length === 0 && (
                 <span className="inline-error">
-                  At least 1 required permission key is mandatory (Fail-Closed).
+                  {t('perm.requiredEmpty')}
                 </span>
               )}
             </div>
@@ -441,7 +443,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
                 }}
               />
               <button type="button" className="btn-sm" onClick={addRequiredPerm}>
-                + Add
+                {t('common.add')}
               </button>
             </div>
           </div>
@@ -449,7 +451,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
           {/* Approval Permissions */}
           <div className="sub-card">
             <div className="inline-header">
-              <strong>Approval Permissions</strong>
+              <strong>{t('perm.approvalTitle')}</strong>
               <select
                 aria-label="Approval Permissions Match Mode"
                 style={{ width: 96 }}
@@ -489,7 +491,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
                 );
               })}
               {(approvalPerms.keys ?? []).length === 0 && (
-                <span className="muted small">Optional: required when routed to human approval.</span>
+                <span className="muted small">{t('perm.approvalEmpty')}</span>
               )}
             </div>
             <div className="input-row">
@@ -507,7 +509,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
                 }}
               />
               <button type="button" className="btn-sm btn-secondary" onClick={addApprovalPerm}>
-                + Add
+                {t('common.add')}
               </button>
             </div>
           </div>
@@ -518,21 +520,20 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
       <div className="card">
         <div className="card-header-row">
           <div>
-            <h3>Business Entities &amp; Handoff Edges (suggested_next_nodes[])</h3>
+            <h3>{t('perm.handoff.title')}</h3>
             <div className="muted small">
-              Declare semantic entities and explicit follow-up edges with CEL <code>when_expr</code>,{' '}
-              <code>param_mapping</code>, and AI <code>intent_hints</code>.
+              {t('perm.handoff.desc')}
             </div>
           </div>
           <button type="button" className="btn-sm" onClick={addHandoffEdge}>
-            + Add Handoff Edge
+            {t('perm.handoff.addBtn')}
           </button>
         </div>
 
         {/* Entities */}
         <div className="sub-card" style={{ marginBottom: 12 }}>
           <div className="inline-header">
-            <strong>Entities (entities[])</strong>
+            <strong>{t('perm.entities.title')}</strong>
             <div className="button-strip">
               {['order', 'sku', 'store', 'refund'].map((preset) => (
                 <button
@@ -565,7 +566,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
             <input
               type="text"
               aria-label="Add Business Entity"
-              placeholder="e.g. order, sku, shipment"
+              placeholder={t('perm.entities.placeholder')}
               value={newEntity}
               onChange={(e) => setNewEntity(e.target.value)}
               onKeyDown={(e) => {
@@ -576,7 +577,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
               }}
             />
             <button type="button" className="btn-sm" onClick={() => addEntity()}>
-              + Add Entity
+              {t('perm.entities.addBtn')}
             </button>
           </div>
         </div>
@@ -585,7 +586,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
         <div className="pipeline-list" data-testid="handoff-edges-list">
           {handoffEdges.length === 0 && (
             <div className="muted small">
-              No explicit handoff edges declared yet. Add one to suggest pre-parameterized follow-up actions after commit.
+              {t('perm.handoff.empty')}
             </div>
           )}
           {handoffEdges.map((edge, idx) => {
@@ -597,19 +598,19 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
                 data-testid={`handoff-edge-${idx}`}
               >
                 <div className="inline-header">
-                  <span className="pill pill-warn">Handoff Edge #{idx + 1}</span>
+                  <span className="pill pill-warn">{t('perm.handoff.badge', { idx: idx + 1 })}</span>
                   <button
                     type="button"
                     className="btn-sm btn-danger-ghost"
                     onClick={() => removeHandoffEdge(idx)}
                   >
-                    Remove Edge
+                    {t('perm.handoff.removeBtn')}
                   </button>
                 </div>
 
                 <div className="form-grid-3">
                   <label>
-                    <span>Target Capability / Cross-Pack Export</span>
+                    <span>{t('perm.handoff.target')}</span>
                     <input
                       type="text"
                       list={`handoff-targets-${idx}`}
@@ -627,7 +628,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
                     </datalist>
                   </label>
                   <label>
-                    <span>Display Title</span>
+                    <span>{t('perm.handoff.displayTitle')}</span>
                     <input
                       type="text"
                       aria-label={`Handoff ${idx + 1} Title`}
@@ -637,7 +638,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
                     />
                   </label>
                   <label>
-                    <span>When Condition (CEL bool)</span>
+                    <span>{t('perm.handoff.whenExpr')}</span>
                     <input
                       type="text"
                       className="mono"
@@ -652,7 +653,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
                 <div className="form-grid-2 top-gap">
                   <div>
                     <div className="inline-header">
-                      <span className="small">Param Mapping (CEL expressions)</span>
+                      <span className="small">{t('perm.handoff.paramMapping')}</span>
                       <button
                         type="button"
                         className="btn-sm btn-secondary"
@@ -664,7 +665,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
                           updateHandoffEdge(idx, { param_mapping: nextMap });
                         }}
                       >
-                        + Param
+                        {t('perm.handoff.addParam')}
                       </button>
                     </div>
                     {paramEntries.map(([pKey, pVal]) => (
@@ -710,7 +711,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
                   </div>
 
                   <label>
-                    <span>Intent Hints (comma-separated for AI re-ranking)</span>
+                    <span>{t('perm.handoff.intentHints')}</span>
                     <input
                       type="text"
                       aria-label={`Handoff ${idx + 1} Intent Hints`}
@@ -737,10 +738,9 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
       <div className="card" data-testid="rule-kb-editor-card">
         <div className="card-header-row">
           <div>
-            <h3>Governed Rule KB Markdown Editor (knowledge/*.md)</h3>
+            <h3>{t('perm.kb.title')}</h3>
             <div className="muted small">
-              Every Rule KB doc MUST declare <code>required_permissions</code> (Fail-Closed). Online
-              Admin Console hot-edits take precedence on revision conflict.
+              {t('perm.kb.desc')}
             </div>
           </div>
           <div className="button-strip">
@@ -752,11 +752,11 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
                 onClick={() => void onSyncKnowledgeFromHub()}
                 data-testid="sync-rule-kb-hub-btn"
               >
-                {syncingHub ? 'Syncing Hub Rule KB...' : 'Sync Rule KB from Hub'}
+                {syncingHub ? t('perm.kb.syncingBtn') : t('perm.kb.syncBtn')}
               </button>
             )}
             <button type="button" className="btn-sm" onClick={createNewKnowledgeDoc}>
-              + New Rule Doc
+              {t('perm.kb.newDocBtn')}
             </button>
           </div>
         </div>
@@ -764,7 +764,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
         <div className="dual-view-grid" style={{ gridTemplateColumns: '220px 1fr' }}>
           {/* Doc list */}
           <div className="sub-card">
-            <strong className="small">Pack Rule Docs ({knowledgeDocIds.length})</strong>
+            <strong className="small">{t('perm.kb.listTitle', { count: knowledgeDocIds.length })}</strong>
             <div className="catalog-list top-gap">
               {knowledgeDocIds.map((docId) => {
                 const doc = knowledgeDocs[docId];
@@ -778,13 +778,13 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
                   >
                     <span className="mono small">{docId}</span>
                     <span className="muted small">
-                      rev {doc.base_revision ?? 1} · {missingPerms ? '⚠ No perms' : 'Protected'}
+                      rev {doc.base_revision ?? 1} · {missingPerms ? t('perm.kb.noPerms') : t('perm.kb.protected')}
                     </span>
                   </button>
                 );
               })}
               {knowledgeDocIds.length === 0 && (
-                <span className="muted small">No Rule KB docs yet.</span>
+                <span className="muted small">{t('perm.kb.emptyList')}</span>
               )}
             </div>
           </div>
@@ -805,29 +805,27 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
                     className="btn-sm btn-secondary"
                     onClick={() => setShowFrontmatterPreview((v) => !v)}
                   >
-                    {showFrontmatterPreview ? 'Hide Frontmatter' : 'Preview YAML Frontmatter'}
+                    {showFrontmatterPreview ? t('perm.kb.hideFrontmatter') : t('perm.kb.showFrontmatter')}
                   </button>
                   <button
                     type="button"
                     className="btn-sm btn-danger-ghost"
                     onClick={deleteActiveDoc}
                   >
-                    Delete Doc
+                    {t('perm.kb.deleteDoc')}
                   </button>
                 </div>
               </div>
 
               {(activeDoc.required_permissions.keys ?? []).length === 0 && (
                 <div className="notice-danger" role="alert" style={{ marginBottom: 10 }}>
-                  Mandatory Gate: Rule KB doc <code>{activeDoc.doc_id}</code> has empty{' '}
-                  <code>required_permissions</code>. Packaging and Hub approval will reject public
-                  unprotected rule documents.
+                  {t('perm.kb.missingPermGate', { docId: activeDoc.doc_id })}
                 </div>
               )}
 
               <div className="form-grid-2">
                 <label>
-                  <span>Title</span>
+                  <span>{t('perm.kb.docTitle')}</span>
                   <input
                     type="text"
                     aria-label="Rule Doc Title"
@@ -836,7 +834,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
                   />
                 </label>
                 <label>
-                  <span>Anchors (auto-detected from ## headings)</span>
+                  <span>{t('perm.kb.anchors')}</span>
                   <input
                     type="text"
                     className="mono"
@@ -858,7 +856,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
               <div className="bound-box top-gap">
                 <div className="inline-header">
                   <span className="small">
-                    <strong>Mandatory Document Required Permissions</strong>
+                    <strong>{t('perm.kb.docPermsTitle')}</strong>
                   </span>
                   <select
                     aria-label="Rule Doc Permission Match"
@@ -907,13 +905,13 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
                     }}
                   />
                   <button type="button" className="btn-sm" onClick={addActiveDocPerm}>
-                    + Add Perm
+                    {t('perm.kb.addPermBtn')}
                   </button>
                 </div>
               </div>
 
               <label className="top-gap">
-                <span>Markdown Policy Body (supports ## section anchors for source_doc_ref)</span>
+                <span>{t('perm.kb.bodyLabel')}</span>
                 <textarea
                   rows={6}
                   className="mono code-area"
@@ -931,8 +929,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
             </div>
           ) : (
             <div className="sub-card muted small">
-              Select or create a Rule KB document to link deterministic CEL guardrails via{' '}
-              <code>source_doc_ref</code>.
+              {t('perm.kb.emptyEditor')}
             </div>
           )}
         </div>
@@ -942,10 +939,9 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
       <div className="card">
         <div className="card-header-row">
           <div>
-            <h3>Deterministic OpenAPI 3 / Swagger Importer (Zero AI Required)</h3>
+            <h3>{t('perm.openapi.title')}</h3>
             <div className="muted small">
-              Extract connector endpoints (<code>query</code> vs <code>mutation</code>,{' '}
-              <code>idempotent</code>, input/output schemas) with zero raw URL override fields.
+              {t('perm.openapi.desc')}
             </div>
           </div>
           <button
@@ -953,7 +949,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
             className="btn-sm btn-secondary"
             onClick={() => setShowOpenApiImporter((v) => !v)}
           >
-            {showOpenApiImporter ? 'Hide Importer' : 'Import OpenAPI / Swagger'}
+            {showOpenApiImporter ? t('perm.openapi.hideBtn') : t('perm.openapi.showBtn')}
           </button>
         </div>
 
@@ -961,7 +957,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
           <div className="sub-card" data-testid="openapi-importer-panel">
             <div className="form-grid-2">
               <label>
-                <span>Target Connector</span>
+                <span>{t('perm.openapi.targetConnector')}</span>
                 <select
                   aria-label="OpenAPI Target Connector"
                   value={openApiConnectorId}
@@ -977,7 +973,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
               </label>
               <div className="align-bottom button-strip">
                 <button type="button" className="btn-sm" onClick={handleParseOpenApi}>
-                  Parse OpenAPI JSON/YAML
+                  {t('perm.openapi.parseBtn')}
                 </button>
                 {openApiPreview && onImportOpenApiEndpoints && (
                   <button
@@ -986,19 +982,19 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
                     onClick={handleApplyOpenApi}
                     data-testid="apply-openapi-btn"
                   >
-                    Apply {openApiPreview.endpointDetails.length} Endpoints
+                    {t('perm.openapi.applyBtn', { count: openApiPreview.endpointDetails.length })}
                   </button>
                 )}
               </div>
             </div>
 
             <label className="top-gap">
-              <span>OpenAPI 3 / Swagger 2 Spec (JSON or YAML)</span>
+              <span>{t('perm.openapi.specLabel')}</span>
               <textarea
                 rows={6}
                 className="mono code-area"
                 aria-label="OpenAPI Spec Input"
-                placeholder="Paste OpenAPI 3 JSON or YAML..."
+                placeholder={t('perm.openapi.specPlaceholder')}
                 value={openApiText}
                 onChange={(e) => setOpenApiText(e.target.value)}
               />
@@ -1017,7 +1013,7 @@ export const PermissionsKnowledgeTab: React.FC<PermissionsKnowledgeTabProps> = (
                     {openApiPreview.title} ({openApiPreview.version}) · {openApiPreview.specFormat}
                   </strong>
                   <span className="pill pill-ok">
-                    {openApiPreview.endpointDetails.length} endpoints parsed (zero raw URLs)
+                    {t('perm.openapi.parsedCount', { count: openApiPreview.endpointDetails.length })}
                   </span>
                 </div>
                 {openApiPreview.endpointDetails.map((ep) => (

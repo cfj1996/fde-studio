@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import { Badge } from './Badge';
 
 export interface FooterAction {
@@ -23,6 +24,7 @@ export function ActionFooter({
   blockedReason,
   actions,
 }: ActionFooterProps) {
+  const { t } = useI18n();
   return (
     <div
       className="fde-card"
@@ -38,9 +40,9 @@ export function ActionFooter({
         <div className="fde-row">
           {typeof version === 'number' && <Badge tone="neutral">v{version}</Badge>}
           {dirtyCount > 0 ? (
-            <Badge tone="warning">{dirtyCount} unsaved changes</Badge>
+            <Badge tone="warning">{t('actionFooter.unsavedChanges', { count: dirtyCount })}</Badge>
           ) : (
-            <Badge tone="success">In sync with baseline</Badge>
+            <Badge tone="success">{t('actionFooter.inSync')}</Badge>
           )}
           {blockedReason && <Badge tone="danger">{blockedReason}</Badge>}
           {statusNote && <span className="fde-muted">{statusNote}</span>}

@@ -1,4 +1,5 @@
 import { Building2, Cpu, Gauge, PackageCheck } from 'lucide-react';
+import { useI18n } from '../i18n';
 import type { NavTab } from '../types/platform';
 
 interface SidebarProps {
@@ -18,6 +19,7 @@ export function Sidebar({
   trippedCount,
   packCount,
 }: SidebarProps) {
+  const { t } = useI18n();
   const items: Array<{
     id: NavTab;
     label: string;
@@ -28,38 +30,38 @@ export function Sidebar({
   }> = [
     {
       id: 'tenants',
-      label: '租户与开通管理',
-      sub: 'Tenants & Provisioning',
+      label: t('sidebar.tenants.label'),
+      sub: t('sidebar.tenants.sub'),
       icon: Building2,
       badge: tenantCount,
     },
     {
       id: 'gateway',
-      label: '模型密钥池与路由',
-      sub: 'LLM Pool & Failover',
+      label: t('sidebar.gateway.label'),
+      sub: t('sidebar.gateway.sub'),
       icon: Cpu,
       badge: providerCount,
     },
     {
       id: 'billing',
-      label: 'Token 计量与熔断',
-      sub: 'Metering & Circuit-Breaker',
+      label: t('sidebar.billing.label'),
+      sub: t('sidebar.billing.sub'),
       icon: Gauge,
       badge: trippedCount,
       alert: trippedCount > 0,
     },
     {
       id: 'distribution',
-      label: '能力包分发与审计',
-      sub: 'Packs & Vendor Audit',
+      label: t('sidebar.distribution.label'),
+      sub: t('sidebar.distribution.sub'),
       icon: PackageCheck,
       badge: packCount,
     },
   ];
 
   return (
-    <nav className="vendor-sidebar" aria-label="平台运维导航">
-      <div className="sidebar-section-label">Vendor Control Plane</div>
+    <nav className="vendor-sidebar" aria-label={t('sidebar.navAria')}>
+      <div className="sidebar-section-label">{t('sidebar.sectionLabel')}</div>
       {items.map((item) => {
         const Icon = item.icon;
         return (
@@ -86,9 +88,9 @@ export function Sidebar({
 
       <div className="sidebar-footer">
         <div style={{ fontWeight: 700, color: '#e2e8f0', marginBottom: 4 }}>
-          边界隔离声明
+          {t('sidebar.footerTitle')}
         </div>
-        独立运行于 <code>platform-ops</code> 控制面，与客户侧 <code>admin-console</code> 物理隔离，无客户业务库连接权限。
+        {t('sidebar.footerBodyPrefix')}<code>platform-ops</code>{t('sidebar.footerBodyMid')}<code>admin-console</code>{t('sidebar.footerBodySuffix')}
       </div>
     </nav>
   );

@@ -30,6 +30,7 @@ import type {
 } from '../../types/packContract';
 import { DEFAULT_PROD_DOMAIN_BLOCKLIST } from './LocalOverrideModal';
 import { StepInspectorPanel } from './StepInspectorPanel';
+import { useI18n } from '../../i18n';
 
 export type SimulatorViewTier = 'L3' | 'L2' | 'APPROVAL_READONLY' | 'L0';
 
@@ -269,6 +270,7 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
   onSimulationSummaryChange,
   bridge = fdeCliV2Bridge,
 }) => {
+  const { t } = useI18n();
   const capability = pack.capabilities[capabilityId];
   const surface = capability?.surface_id ? pack.surfaces?.[capability.surface_id] : undefined;
 
@@ -560,8 +562,8 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
   if (!capability) {
     return (
       <section className="card" data-testid="simulator-missing-capability">
-        <h3>Local Override Simulator</h3>
-        <p className="small muted">Select a capability from the left Asset Tree to simulate.</p>
+        <h3>{t('sim.missingCapTitle')}</h3>
+        <p className="small muted">{t('sim.missingCapDesc')}</p>
       </section>
     );
   }
@@ -656,11 +658,10 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
         <div className="card-header-row" style={{ marginBottom: 8 }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 16 }}>
-              Local Override Simulator — <code className="mono">{capabilityId}</code>
+              {t('sim.title')} <code className="mono">{capabilityId}</code>
             </h2>
             <div className="small muted">
-              Left: Real <code className="mono">@fde-studio/ui</code> multi-tier preview (L3 / L2 /
-              Approval Read-Only / L0) · Right: X-Ray Step Inspector
+              {t('sim.subtitle')}
             </div>
           </div>
           <div className="button-strip">
@@ -668,8 +669,8 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
               className={`env-lock-badge env-${effectiveConnectorEnv}`}
               data-testid="simulator-env-badge"
             >
-              WRITE ENV: {effectiveConnectorEnv.toUpperCase()}
-              {isProdWriteLocked ? ' · WRITE LOCKED' : ''}
+              {t('sim.writeEnv', { env: effectiveConnectorEnv.toUpperCase() })}
+              {isProdWriteLocked ? t('sim.writeLockedSuffix') : ''}
             </span>
             {onOpenLocalOverrides && (
               <button
@@ -678,7 +679,7 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
                 data-testid="simulator-open-overrides-btn"
                 onClick={onOpenLocalOverrides}
               >
-                Edit .fde-local.json Overrides
+                {t('sim.editOverridesBtn')}
               </button>
             )}
           </div>
@@ -691,7 +692,7 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
             role="alert"
             data-testid="prod-mutation-lock-banner"
           >
-            <strong>LOCAL PROD WRITE LOCKED ({ERR_PROD_WRITE_FORBIDDEN})</strong>
+            <strong>{t('sim.prodLockedTitle', { code: ERR_PROD_WRITE_FORBIDDEN })}</strong>
             <p>{prodLockReason}</p>
             {effectiveConnectorEnv === 'prod' && (
               <label className="checkbox-row top-gap" style={{ color: '#fde68a' }}>
@@ -701,23 +702,21 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
                   onChange={(e) => setAllowProdReadonly(e.target.checked)}
                 />
                 <span>
-                  Confirm explicit <code className="mono">--allow-prod-readonly</code> for read-only
-                  queries only (writes remain physically disabled)
+                  {t('sim.allowProdReadonly')}
                 </span>
               </label>
             )}
           </div>
         ) : (
           <div className="env-safe-banner">
-            Local write simulation unlocked for <code className="mono">{effectiveConnectorEnv}</code>{' '}
-            connector <code className="mono">{saveConnId ?? 'none'}</code>
-            {saveOverrideUrl ? ` (overridden → ${saveOverrideUrl})` : ''}.
+            {t('sim.safeBanner', { env: effectiveConnectorEnv, connId: saveConnId ?? t('common.none') })}
+            {saveOverrideUrl ? ` (→ ${saveOverrideUrl})` : ''}.
           </div>
         )}
 
         {/* Quick Scenario Presets + Manual Run Controls */}
         <div className="button-strip top-gap" data-testid="simulator-scenario-presets">
-          <span className="small muted">Quick Scenarios:</span>
+          <span className="small muted">{t('sim.quickScenarios')}</span>
           {quickPresets.map((preset) => (
             <button
               key={preset.id}
@@ -734,7 +733,7 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
 
         <div className="form-grid-3 top-gap">
           <label>
-            <span>Order ID / Target Entity</span>
+            <span>{t('sim.orderIdLabel')}</span>
             <input
               type="text"
               aria-label="Simulation order_id"
@@ -743,7 +742,7 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
             />
           </label>
           <label>
-            <span>Refund Amount (¥)</span>
+            <span>{t('sim.refundAmountLabel')}</span>
             <input
               type="number"
               aria-label="Simulation refund_amount"
@@ -766,7 +765,7 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
               }
               onClick={() => void executeRun({ input: inputState, save: false })}
             >
-              Run Query (--trace)
+              {t('sim.runQueryBtn')}
             </button>
             <button
               type="button"
@@ -775,14 +774,14 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
               disabled={isProdWriteLocked || running || Boolean(inputJsonError)}
               onClick={() => void executeRun({ input: inputState, save: true })}
             >
-              Submit Write (--save)
+              {t('sim.submitWriteBtn')}
             </button>
           </div>
         </div>
 
         <details className="top-gap">
           <summary className="small muted" style={{ cursor: 'pointer' }}>
-            Raw Input Payload JSON
+            {t('sim.rawJsonSummary')}
           </summary>
           <textarea
             rows={3}
@@ -801,22 +800,22 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
           <div role="tablist" aria-label="Multi-tier preview switcher" className="button-strip">
             {(
               [
-                { id: 'L3', label: 'L3 Desktop (420px)' },
-                { id: 'L2', label: 'L2 WeCom + 375px H5' },
-                { id: 'APPROVAL_READONLY', label: 'Approval Read-Only' },
-                { id: 'L0', label: 'L0 Plain Text (<=16KB)' },
+                { id: 'L3', label: t('sim.tier.L3') },
+                { id: 'L2', label: t('sim.tier.L2') },
+                { id: 'APPROVAL_READONLY', label: t('sim.tier.APPROVAL_READONLY') },
+                { id: 'L0', label: t('sim.tier.L0') },
               ] as Array<{ id: SimulatorViewTier; label: string }>
-            ).map((t) => (
+            ).map((tItem) => (
               <button
-                key={t.id}
+                key={tItem.id}
                 type="button"
                 role="tab"
-                aria-selected={tier === t.id}
-                data-testid={`tier-tab-${t.id}`}
-                className={tier === t.id ? 'btn-sm' : 'btn-secondary btn-sm'}
-                onClick={() => setTier(t.id)}
+                aria-selected={tier === tItem.id}
+                data-testid={`tier-tab-${tItem.id}`}
+                className={tier === tItem.id ? 'btn-sm' : 'btn-secondary btn-sm'}
+                onClick={() => setTier(tItem.id)}
               >
-                {t.label}
+                {tItem.label}
               </button>
             ))}
           </div>
@@ -829,7 +828,7 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
                 checked={simulateEmptyState}
                 onChange={(e) => setSimulateEmptyState(e.target.checked)}
               />
-              <span>Empty State</span>
+              <span>{t('sim.toggleEmpty')}</span>
             </label>
             <label className="checkbox-row small">
               <input
@@ -838,7 +837,7 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
                 checked={simulateWidgetCrash}
                 onChange={(e) => setSimulateWidgetCrash(e.target.checked)}
               />
-              <span>Widget Crash Fallback</span>
+              <span>{t('sim.toggleCrash')}</span>
             </label>
           </div>
         </div>
@@ -846,7 +845,7 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
         {/* Approval routing status chip */}
         <div className="inline-header" data-testid="approval-route-indicator">
           <span className="small muted">
-            Approval Route:{' '}
+            {t('sim.approvalRoute')}{' '}
             <strong className="mono" style={{ color: approvalRoute === 'finance_approver' ? '#fcd34d' : '#6ee7b7' }}>
               {approvalRoute}
             </strong>
@@ -858,7 +857,7 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
               data-testid="jump-approval-readonly-btn"
               onClick={() => setTier('APPROVAL_READONLY')}
             >
-              Inspect Approval Read-Only Snapshot →
+              {t('sim.inspectApprovalBtn')}
             </button>
           )}
         </div>
@@ -866,9 +865,9 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
         {/* Active Handoff Jump Banner */}
         {activeHandoffBanner && (
           <div className="notice-ok" role="status" data-testid="handoff-jump-banner">
-            <strong>Handoff Jumped →</strong>{' '}
+            <strong>{t('sim.handoffJumped')}</strong>{' '}
             <code className="mono">{activeHandoffBanner.target}</code> ({activeHandoffBanner.title}) ·
-            Pre-filled params:{' '}
+            {t('sim.prefilledParams')}{' '}
             <code className="mono">{JSON.stringify(activeHandoffBanner.params)}</code>
           </div>
         )}
@@ -877,8 +876,8 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
         {simulateEmptyState ? (
           <div className="tier-preview-box top-gap" data-testid="empty-state-fallback-preview">
             <EmptyState
-              title="No matching business records"
-              description="Simulated empty query result to verify graceful L3/L2 degradation."
+              title={t('sim.emptyTitle')}
+              description={t('sim.emptyDesc')}
             />
           </div>
         ) : simulateWidgetCrash ? (
@@ -914,8 +913,8 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
                 data-testid="l3-preview"
               >
                 <div className="inline-header">
-                  <strong className="small">L3 Desktop Sidebar (420px)</strong>
-                  <span className="pill pill-ok">Interactive</span>
+                  <strong className="small">{t('sim.l3Title')}</strong>
+                  <span className="pill pill-ok">{t('sim.interactive')}</span>
                 </div>
                 <A2UISurfaceRenderer
                   surface={surfaceTemplate}
@@ -937,7 +936,7 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
                 {suggestedNextNodes.length > 0 && (
                   <div className="top-gap" data-testid="l3-handoff-banner">
                     <NextNodesBanner
-                      title="Post-Commit Handoff (Click to Pre-fill Next Node)"
+                      title={t('sim.l3HandoffTitle')}
                       nodes={suggestedNextNodes}
                       onSelectNode={handleSelectNextNode}
                     />
@@ -951,7 +950,7 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
               <div className="tier-preview-box top-gap" data-testid="l2-preview">
                 <div className="sub-card" style={{ marginBottom: 12 }} data-testid="wecom-card-preview">
                   <div className="inline-header">
-                    <strong>WeCom Interactive Card (L2)</strong>
+                    <strong>{t('sim.wecomCardTitle')}</strong>
                     <span className="pill pill-info">{approvalRoute}</span>
                   </div>
                   <div className="small">
@@ -969,7 +968,7 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
                   data-testid="mobile-h5-375-frame"
                 >
                   <div className="inline-header">
-                    <strong className="small">375px Mobile H5 Preview</strong>
+                    <strong className="small">{t('sim.mobileFrameTitle')}</strong>
                     <span className="pill pill-info">375px</span>
                   </div>
                   <A2UISurfaceRenderer
@@ -993,8 +992,8 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
                 data-testid="approval-readonly-preview"
               >
                 <div className="notice-warn">
-                  <strong>Approval Read-Only Frozen Snapshot (readOnly=true)</strong> — Approver
-                  route: <code className="mono">{approvalRoute}</code> · Approver confirm flag:{' '}
+                  <strong>{t('sim.approvalSnapshotNotice')}</strong> — route:{' '}
+                  <code className="mono">{approvalRoute}</code> · confirm:{' '}
                   <code className="mono">{String(Boolean(overrides.simulate_approver_confirm))}</code>
                 </div>
                 <A2UISurfaceRenderer
@@ -1014,7 +1013,7 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
             {tier === 'L0' && (
               <div className="tier-preview-box top-gap" data-testid="l0-preview">
                 <div className="inline-header">
-                  <strong>L0 Plain Text Degradation (MCP Text-Only)</strong>
+                  <strong>{t('sim.l0Title')}</strong>
                   <span
                     className={`pill ${l0OverBudget ? 'pill-danger' : 'pill-ok'} mono`}
                     data-testid="l0-payload-budget-badge"
@@ -1040,7 +1039,7 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
         <div className="sub-card top-gap" data-testid="fixture-regression-suite">
           <div className="inline-header">
             <div>
-              <strong>Fixture Regression Suite</strong>{' '}
+              <strong>{t('sim.fixturesTitle')}</strong>{' '}
               <code className="mono small muted">fixtures/{capabilityId}.json</code>
             </div>
             <div className="button-strip">
@@ -1050,7 +1049,7 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
                 data-testid="save-fixture-btn"
                 onClick={() => void handleSaveCurrentFixture()}
               >
-                + Save Scenario to Fixture
+                {t('sim.saveFixtureBtn')}
               </button>
               <button
                 type="button"
@@ -1059,7 +1058,7 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
                 disabled={runningRegression || running || isProdWriteLocked}
                 onClick={() => void handleRunAllRegression()}
               >
-                {runningRegression ? 'Running Suite...' : `Run All Regression Cases (${fixtures.length})`}
+                {runningRegression ? t('sim.runningSuite') : t('sim.runAllBtn', { count: fixtures.length })}
               </button>
             </div>
           </div>
@@ -1076,7 +1075,7 @@ export const MultiTierSimulator: React.FC<MultiTierSimulatorProps> = ({
               data-testid="regression-summary-card"
             >
               <strong>
-                Regression Summary: {regressionSummary.passed}/{regressionSummary.total} passed
+                {t('sim.regressionSummary', { passed: regressionSummary.passed, total: regressionSummary.total })}
               </strong>
               <ul className="issue-list">
                 {regressionSummary.results.map((r) => (

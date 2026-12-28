@@ -8,6 +8,7 @@ import {
   validateFileAgainstPolicy,
 } from '../bus/assetClient';
 import { assertNoRawBase64Media, isBase64DataUri, RawMediaBlobForbiddenError } from '../bus/base64Guard';
+import { useI18n } from '../i18n';
 import { AlertBanner } from './AlertBanner';
 import { Badge } from './Badge';
 
@@ -26,7 +27,7 @@ export interface AssetUploaderProps {
 }
 
 export function AssetUploader({
-  title = 'Asset Attachments',
+  title,
   policy,
   workspaceId,
   namespace,
@@ -37,6 +38,8 @@ export function AssetUploader({
   onChange,
   onBase64Rejected,
 }: AssetUploaderProps) {
+  const { t } = useI18n();
+  const resolvedTitle = title ?? t('assetUploader.defaultTitle');
   const inputRef = useRef<HTMLInputElement | null>(null);
   const clientRef = useRef<AssetClientLike>(assetClient ?? new AssetClient());
   if (assetClient && clientRef.current !== assetClient) {
@@ -93,7 +96,7 @@ export function AssetUploader({
       if (err instanceof RawMediaBlobForbiddenError) {
         onBase64Rejected?.(err);
       }
-      setErrorMsg(err instanceof Error ? err.message : 'Asset upload failed');
+      setErrorMsg(err instanceof Error ? err.message : t('assetUploader.uploadFailedFallback'));
     } finally {
       setUploading(false);
       if (inputRef.current) {
@@ -109,7 +112,7 @@ export function AssetUploader({
       setPreviews((prev) => ({ ...prev, [assetId]: result }));
       setNowMs(Date.now());
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to sign 60s preview URL');
+      setErrorMsg(err instanceof Error ? err.message : t('assetUploader.previewFailedFallback'));
     }
   };
 
@@ -122,9 +125,9 @@ export function AssetUploader({
     <div className="fde-card fde-stack" data-testid="asset-uploader">
       <div className="fde-row-between">
         <div className="fde-row">
-          <h4 className="fde-card-title">{title}</h4>
+          <h4 className="fde-card-title">{resolvedTitle}</h4>
           <Badge tone={policy.mode === 'r1_direct_oss' ? 'info' : 'purple'}>
-            {policy.mode === 'r1_direct_oss' ? 'Mode R1 · Direct-to-OSS' : 'Mode R2 · Hub Staging (60s Preview)'}
+            {policy.mode === 'r1_direct_oss' ? t('assetUploader.modeR1') : t('assetUploader.modeR2')}
           </Badge>
           <Badge tone="neutral">
             {safeAssets.length}/{policy.maxCount}
@@ -136,7 +139,7 @@ export function AssetUploader({
             <input
               ref={inputRef}
               type="file"
-              aria-label={`Upload asset for ${title}`}
+              aria-label={t('assetUploader.uploadAria', { title: resolvedTitle })}
               accept={policy.allowedMimes.join(',')}
               style={{ display: 'none' }}
               onChange={(e) => void handleFileChange(e.target.files?.[0] ?? null)}
@@ -148,7 +151,7 @@ export function AssetUploader({
               onClick={() => inputRef.current?.click()}
             >
               <UploadCloud size={14} />
-              {uploading ? 'Uploading...' : 'Upload File'}
+              {uploading ? t('assetUploader.uploading') : t('assetUploader.uploadFile')}
             </button>
           </div>
         )}
@@ -157,25 +160,27 @@ export function AssetUploader({
       {policy.mode === 'r1_direct_oss' && policy.directFinalBucket && (
         <AlertBanner
           tone="warning"
-          title="Direct Final Bucket Policy (direct_final_bucket)"
-          description="Legacy OSS target does not support staging promotion; cancelled drafts may leave orphan objects until bucket lifecycle cleanup."
+          title={t('assetUploader.directFinalBucketTitle')}
+          description={t('assetUploader.directFinalBucketDesc')}
         />
       )}
 
       {base64Violation && (
         <AlertBanner
           tone="danger"
-          title="Raw Base64 Media Blob Rejected"
+          title={t('assetUploader.base64RejectedTitle')}
           description={base64Violation.message}
         />
       )}
 
-      {errorMsg && <AlertBanner tone="danger" title="Upload Error" description={errorMsg} />}
+      {errorMsg && <AlertBanner tone="danger" title={t('assetUploader.uploadErrorTitle')} description={errorMsg} />}
 
       {safeAssets.length === 0 ? (
         <div className="fde-muted" style={{ padding: '6px 0' }}>
-          No AssetRefs attached. Allowed MIME: {policy.allowedMimes.join(', ')} · Max{' '}
-          {(policy.maxSizeBytes / (1024 * 1024)).toFixed(1)} MB. Raw Base64 data URIs are strictly rejected.
+          {t('assetUploader.emptyHint', {
+            mimes: policy.allowedMimes.join(', '),
+            maxMb: (policy.maxSizeBytes / (1024 * 1024)).toFixed(1),
+          })}
         </div>
       ) : (
         <div className="fde-stack" style={{ gap: 8 }}>
@@ -221,14 +226,14 @@ export function AssetUploader({
                         onClick={() => void handleLoadPreview(asset.assetId)}
                       >
                         <Eye size={13} />
-                        60s Preview
+                        {t('assetUploader.preview60s')}
                       </button>
                     )}
                     {!readOnly && (
                       <button
                         type="button"
                         className="fde-btn fde-btn-ghost fde-btn-sm"
-                        aria-label={`Remove asset ${asset.assetId}`}
+                        aria-label={t('assetUploader.removeAria', { assetId: asset.assetId })}
                         onClick={() => handleRemove(asset.assetId)}
                       >
                         <Trash2 size={13} />
@@ -256,7 +261,7 @@ export function AssetUploader({
                       {preview.previewUrl}
                     </a>
                     <Badge tone={remainingSec > 10 ? 'success' : 'warning'}>
-                      Expires in {remainingSec}s (≤60s signed)
+                      {t('assetUploader.expiresIn', { seconds: remainingSec })}
                     </Badge>
                   </div>
                 )}

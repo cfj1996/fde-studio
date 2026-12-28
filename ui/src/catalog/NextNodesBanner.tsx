@@ -1,5 +1,6 @@
 import { ArrowRight, Compass } from 'lucide-react';
 import type { SuggestedNextNode } from '../types/a2ui';
+import { useI18n } from '../i18n';
 import { Badge, Tag } from './Badge';
 
 export interface NextNodesBannerProps {
@@ -112,16 +113,19 @@ function formatParamValue(value: unknown): string {
 export function NextNodesBanner({
   nodes,
   onSelectNode,
-  title = 'Recommended Next Steps',
+  title,
   description,
-  emptyText = 'No eligible follow-up actions for current context and permissions.',
+  emptyText,
   disabled = false,
 }: NextNodesBannerProps) {
+  const { t } = useI18n();
+  const resolvedTitle = title ?? t('nextNodesBanner.defaultTitle');
+  const resolvedEmpty = emptyText ?? t('nextNodesBanner.defaultEmpty');
   return (
     <section
       className="fde-card fde-stack"
       data-testid="next-nodes-banner"
-      aria-label={title}
+      aria-label={resolvedTitle}
       style={{
         background: 'var(--fde-primary-soft)',
         borderColor: '#bfdbfe',
@@ -131,16 +135,16 @@ export function NextNodesBanner({
         <div className="fde-row">
           <Compass size={16} color="var(--fde-primary)" aria-hidden="true" />
           <div>
-            <div style={{ fontWeight: 600, fontSize: 14, color: 'var(--fde-text)' }}>{title}</div>
+            <div style={{ fontWeight: 600, fontSize: 14, color: 'var(--fde-text)' }}>{resolvedTitle}</div>
             {description && <div className="fde-muted">{description}</div>}
           </div>
         </div>
-        <Badge tone="info">{nodes.length} ready</Badge>
+        <Badge tone="info">{t('nextNodesBanner.readyCount', { count: nodes.length })}</Badge>
       </div>
 
       {nodes.length === 0 ? (
         <div className="fde-muted" style={{ fontSize: 12 }}>
-          {emptyText}
+          {resolvedEmpty}
         </div>
       ) : (
         <div className="fde-stack" style={{ gap: 8 }}>
@@ -184,7 +188,7 @@ export function NextNodesBanner({
                       gap: 4,
                     }}
                   >
-                    Open
+                    {t('common.open')}
                     <ArrowRight size={13} aria-hidden="true" />
                   </span>
                 </div>

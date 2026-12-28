@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { PlatformApiClient } from '../api/platformClient';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { useI18n } from '../i18n';
 import type {
   LLMProvider,
   LLMVendor,
@@ -35,28 +36,16 @@ interface ModelGatewayPageProps {
   onNotify: (kind: 'info' | 'error', text: string) => void;
 }
 
-const TIER_META: Record<ModelTier, { label: string; desc: string; badge: string }> = {
-  strong: {
-    label: 'strong · 主力强脑',
-    desc: '复杂推理、代码生成与高价值业务分析',
-    badge: 'badge-indigo',
-  },
-  fast: {
-    label: 'fast · 极速小脑',
-    desc: '低延迟摘要、分类、意图路由与高频交互',
-    badge: 'badge-green',
-  },
-  private: {
-    label: 'private · 内网隐私脑',
-    desc: '私有化 vLLM 集群，敏感数据不出专属 VPC',
-    badge: 'badge-amber',
-  },
+const TIER_BADGE: Record<ModelTier, string> = {
+  strong: 'badge-indigo',
+  fast: 'badge-green',
+  private: 'badge-amber',
 };
 
-const VENDOR_LABELS: Record<LLMVendor, string> = {
+const VENDOR_KEYS: Record<LLMVendor, string> = {
   openai: 'OpenAI',
   gemini: 'Google Gemini',
-  qwen: '通义千问 Qwen',
+  qwen: 'Qwen',
   deepseek: 'DeepSeek',
   vllm_private: 'Private vLLM',
 };
@@ -71,7 +60,29 @@ export function ModelGatewayPage({
   onRefresh,
   onNotify,
 }: ModelGatewayPageProps) {
+  const { t } = useI18n();
   const perms = getRolePermissions(role);
+
+  const tierMeta: Record<ModelTier, { label: string; desc: string; badge: string }> = {
+    strong: {
+      label: t('gateway.tier.strong.label'),
+      desc: t('gateway.tier.strong.desc'),
+      badge: TIER_BADGE.strong,
+    },
+    fast: {
+      label: t('gateway.tier.fast.label'),
+      desc: t('gateway.tier.fast.desc'),
+      badge: TIER_BADGE.fast,
+    },
+    private: {
+      label: t('gateway.tier.private.label'),
+      desc: t('gateway.tier.private.desc'),
+      badge: TIER_BADGE.private,
+    },
+  };
+
+  const vendorLabel = (v: LLMVendor) =>
+    v === 'qwen' ? t('gateway.vendor.qwen') : VENDOR_KEYS[v];
 
   const [tierFilter, setTierFilter] = useState<'all' | ModelTier>('all');
   const [showAddForm, setShowAddForm] = useState(false);
@@ -121,11 +132,11 @@ export function ModelGatewayPage({
   async function handleCreateProvider(e: FormEvent) {
     e.preventDefault();
     if (!perms.canManageProviders) {
-      onNotify('error', `当前角色 (${role}) 无权新增或修改上游模型密钥`);
+      onNotify('error', t('gateway.msg.noProviderPerm', { role }));
       return;
     }
     if (!name.trim() || !apiKey.trim()) {
-      onNotify('error', '请填写提供商名称与上游 API 密钥');
+      onNotify('error', t('gateway.msg.providerRequired'));
       return;
     }
 
@@ -153,10 +164,14 @@ export function ModelGatewayPage({
       await onRefresh();
       onNotify(
         'info',
-        `已接入上游模型「${created.name}」，密钥已通过 KMS v${created.key_version} 信封加密并脱敏展示 (${created.masked_api_key})`,
+        t('gateway.msg.providerCreated', {
+          name: created.name,
+          version: created.key_version,
+          masked: created.masked_api_key,
+        }),
       );
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : '接入上游模型失败');
+      onNotify('error', err instanceof Error ? err.message : t('gateway.msg.providerFailed'));
     } finally {
       setCreating(false);
     }
@@ -170,10 +185,14 @@ export function ModelGatewayPage({
       await onRefresh();
       onNotify(
         'info',
-        `KMS 主密钥已轮换：v${res.previous_version} → v${res.current_version}，成功重封装 ${res.rewrapped_count} 组上游加密密钥`,
+        t('gateway.msg.rotated', {
+          prev: res.previous_version,
+          curr: res.current_version,
+          count: res.rewrapped_count,
+        }),
       );
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'KMS 密钥轮换失败');
+      onNotify('error', err instanceof Error ? err.message : t('gateway.msg.rotateFailed'));
     } finally {
       setRotating(false);
     }
@@ -205,28 +224,28 @@ export function ModelGatewayPage({
 
   async function handleSavePolicy(policy: RoutingPolicy) {
     if (!perms.canEditRoutingPolicies) {
-      onNotify('error', `当前角色 (${role}) 无权修改模型故障切换路由策略`);
+      onNotify('error', t('gateway.msg.noPolicyPerm', { role }));
       return;
     }
     setSavingTier(policy.tier);
     try {
       await client.updateRoutingPolicy(policy);
       await onRefresh();
-      onNotify('info', `已保存 ${policy.tier} 层故障切换路由策略`);
+      onNotify('info', t('gateway.msg.policySaved', { tier: policy.tier }));
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : '保存路由策略失败');
+      onNotify('error', err instanceof Error ? err.message : t('gateway.msg.policyFailed'));
     } finally {
       setSavingTier(null);
     }
   }
 
   return (
-    <section aria-label="模型密钥池与分级路由">
+    <section aria-label={t('gateway.sectionAria')}>
       <div className="page-header">
         <div>
-          <h2 className="page-title">LLM 密钥池与分级路由 (Model Gateway)</h2>
+          <h2 className="page-title">{t('gateway.title')}</h2>
           <p className="page-desc">
-            集中管控 OpenAI / Gemini / Qwen / DeepSeek / Private vLLM 上游通道，支持三层大脑路由与 429/5xx 自动故障切换。
+            {t('gateway.desc')}
           </p>
         </div>
         <button
@@ -237,7 +256,7 @@ export function ModelGatewayPage({
           data-testid="toggle-add-provider-btn"
         >
           <Plus size={15} />
-          <span>{showAddForm ? '收起接入表单' : '接入上游模型密钥'}</span>
+          <span>{showAddForm ? t('gateway.toggleFormOpen') : t('gateway.toggleFormClose')}</span>
         </button>
       </div>
 
@@ -245,7 +264,7 @@ export function ModelGatewayPage({
         <div className="rbac-readonly-banner" role="alert" data-testid="gateway-rbac-guard">
           <Lock size={16} />
           <span>
-            当前厂商角色为 <strong>{role}</strong>（只读受限）：禁止执行 KMS 主密钥轮换、新增上游模型密钥或修改故障切换路由策略。
+            {t('gateway.rbacGuardPrefix')}<strong>{role}</strong>{t('gateway.rbacGuardSuffix')}
           </span>
         </div>
       )}
@@ -255,13 +274,13 @@ export function ModelGatewayPage({
           <Shield size={22} color="#fbbf24" />
           <div>
             <div style={{ fontWeight: 700, fontSize: 14 }}>
-              AES-256-GCM 信封加密密钥池 · 当前 KMS 版本{' '}
+              {t('gateway.kms.title')}
               <span className="badge badge-amber" data-testid="kms-key-version">
                 v{currentKeyVersion}
               </span>
             </div>
             <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 2 }}>
-              所有上游 LLM API Key 均以密文落库，控制面与前端列表永不回显明文（仅展示脱敏尾号如 <code>sk-...9a2f</code>）。
+              {t('gateway.kms.descPrefix')}<code>sk-...9a2f</code>{t('gateway.kms.descSuffix')}
             </div>
           </div>
         </div>
@@ -273,7 +292,7 @@ export function ModelGatewayPage({
           data-testid="rotate-kms-btn"
         >
           <RefreshCw size={15} />
-          <span>轮换 KMS 主密钥 (Rotate Key)</span>
+          <span>{t('gateway.kms.rotateBtn')}</span>
         </button>
       </div>
 
@@ -282,24 +301,24 @@ export function ModelGatewayPage({
           <div className="card-header">
             <h3 className="card-title">
               <KeyRound size={16} />
-              <span>新增上游 LLM 提供商（API Key 提交后立即信封加密脱敏）</span>
+              <span>{t('gateway.form.title')}</span>
             </h3>
           </div>
           <form className="card-body" onSubmit={handleCreateProvider}>
             <div className="form-grid">
               <div className="form-field">
-                <label htmlFor="prov-name">通道名称 *</label>
+                <label htmlFor="prov-name">{t('gateway.form.name')}</label>
                 <input
                   id="prov-name"
                   type="text"
                   required
-                  placeholder="例如：DeepSeek-R1 主力备份"
+                  placeholder={t('gateway.form.namePlaceholder')}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                 />
               </div>
               <div className="form-field">
-                <label htmlFor="prov-vendor">上游厂商 (Vendor)</label>
+                <label htmlFor="prov-vendor">{t('gateway.form.vendor')}</label>
                 <select
                   id="prov-vendor"
                   value={vendor}
@@ -307,25 +326,25 @@ export function ModelGatewayPage({
                 >
                   <option value="openai">OpenAI</option>
                   <option value="gemini">Google Gemini</option>
-                  <option value="qwen">通义千问 Qwen</option>
+                  <option value="qwen">{t('gateway.vendor.qwen')}</option>
                   <option value="deepseek">DeepSeek</option>
                   <option value="vllm_private">Private vLLM</option>
                 </select>
               </div>
               <div className="form-field">
-                <label htmlFor="prov-tier">模型层级 (Tier)</label>
+                <label htmlFor="prov-tier">{t('gateway.form.tier')}</label>
                 <select
                   id="prov-tier"
                   value={tier}
                   onChange={(e) => setTier(e.target.value as ModelTier)}
                 >
-                  <option value="strong">strong (主力强脑)</option>
-                  <option value="fast">fast (极速小脑)</option>
-                  <option value="private">private (内网隐私脑)</option>
+                  <option value="strong">{t('gateway.form.tierStrong')}</option>
+                  <option value="fast">{t('gateway.form.tierFast')}</option>
+                  <option value="private">{t('gateway.form.tierPrivate')}</option>
                 </select>
               </div>
               <div className="form-field">
-                <label htmlFor="prov-model">模型标识 (Model) *</label>
+                <label htmlFor="prov-model">{t('gateway.form.model')}</label>
                 <input
                   id="prov-model"
                   type="text"
@@ -335,7 +354,7 @@ export function ModelGatewayPage({
                 />
               </div>
               <div className="form-field">
-                <label htmlFor="prov-baseurl">Base URL *</label>
+                <label htmlFor="prov-baseurl">{t('gateway.form.baseUrl')}</label>
                 <input
                   id="prov-baseurl"
                   type="url"
@@ -345,7 +364,7 @@ export function ModelGatewayPage({
                 />
               </div>
               <div className="form-field">
-                <label htmlFor="prov-apikey">上游 API Key（仅写入加密，永不回显）*</label>
+                <label htmlFor="prov-apikey">{t('gateway.form.apiKey')}</label>
                 <input
                   id="prov-apikey"
                   type="password"
@@ -357,7 +376,7 @@ export function ModelGatewayPage({
                 />
               </div>
               <div className="form-field">
-                <label htmlFor="prov-input-cost">输入单价 (USD / 1K tokens)</label>
+                <label htmlFor="prov-input-cost">{t('gateway.form.inputCost')}</label>
                 <input
                   id="prov-input-cost"
                   type="number"
@@ -368,7 +387,7 @@ export function ModelGatewayPage({
                 />
               </div>
               <div className="form-field">
-                <label htmlFor="prov-output-cost">输出单价 (USD / 1K tokens)</label>
+                <label htmlFor="prov-output-cost">{t('gateway.form.outputCost')}</label>
                 <input
                   id="prov-output-cost"
                   type="number"
@@ -379,7 +398,7 @@ export function ModelGatewayPage({
                 />
               </div>
               <div className="form-field">
-                <label htmlFor="prov-priority">优先级 (数字越小越优先)</label>
+                <label htmlFor="prov-priority">{t('gateway.form.priority')}</label>
                 <input
                   id="prov-priority"
                   type="number"
@@ -389,16 +408,16 @@ export function ModelGatewayPage({
                 />
               </div>
               <div className="form-field">
-                <label htmlFor="prov-tenant-owner">归属范围（留空=平台共享池 / 选择=BYO-Key）</label>
+                <label htmlFor="prov-tenant-owner">{t('gateway.form.tenantOwner')}</label>
                 <select
                   id="prov-tenant-owner"
                   value={tenantOwnerId}
                   onChange={(e) => setTenantOwnerId(e.target.value)}
                 >
-                  <option value="">平台共享密钥池 (Platform Pool)</option>
-                  {tenants.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      BYO-Key 专属：{t.name} ({t.id})
+                  <option value="">{t('gateway.form.platformPool')}</option>
+                  {tenants.map((ten) => (
+                    <option key={ten.id} value={ten.id}>
+                      {t('gateway.form.byoOption', { name: ten.name, id: ten.id })}
                     </option>
                   ))}
                 </select>
@@ -413,14 +432,14 @@ export function ModelGatewayPage({
                   setShowAddForm(false);
                 }}
               >
-                取消
+                {t('common.cancel')}
               </button>
               <button
                 type="submit"
                 className="btn btn-primary"
                 disabled={creating || !perms.canManageProviders}
               >
-                {creating ? '加密入库中...' : '加密保存上游密钥'}
+                {creating ? t('gateway.form.submitting') : t('gateway.form.submit')}
               </button>
             </div>
           </form>
@@ -431,17 +450,17 @@ export function ModelGatewayPage({
         <div className="card-header">
           <h3 className="card-title">
             <Cpu size={16} />
-            <span>上游模型密钥池与实时健康监控</span>
+            <span>{t('gateway.providers.title')}</span>
           </h3>
-          <div className="filter-row" role="group" aria-label="按模型层级筛选">
-            {(['all', 'strong', 'fast', 'private'] as const).map((t) => (
+          <div className="filter-row" role="group" aria-label={t('gateway.providers.filterAria')}>
+            {(['all', 'strong', 'fast', 'private'] as const).map((tierKey) => (
               <button
-                key={t}
+                key={tierKey}
                 type="button"
-                className={`chip-btn ${tierFilter === t ? 'active' : ''}`}
-                onClick={() => setTierFilter(t)}
+                className={`chip-btn ${tierFilter === tierKey ? 'active' : ''}`}
+                onClick={() => setTierFilter(tierKey)}
               >
-                {t === 'all' ? '全部层级' : TIER_META[t].label}
+                {tierKey === 'all' ? t('gateway.providers.filterAll') : tierMeta[tierKey].label}
               </button>
             ))}
           </div>
@@ -450,13 +469,13 @@ export function ModelGatewayPage({
           <table data-testid="providers-table">
             <thead>
               <tr>
-                <th>提供商 / 模型</th>
-                <th>层级 (Tier)</th>
-                <th>脱敏密钥 (Masked Only)</th>
-                <th>KMS 版本</th>
-                <th>归属</th>
-                <th>实时健康 &amp; 延迟</th>
-                <th>429 / 5xx / 切换次数</th>
+                <th>{t('gateway.providers.colProvider')}</th>
+                <th>{t('gateway.providers.colTier')}</th>
+                <th>{t('gateway.providers.colMasked')}</th>
+                <th>{t('gateway.providers.colKmsVersion')}</th>
+                <th>{t('gateway.providers.colOwner')}</th>
+                <th>{t('gateway.providers.colHealth')}</th>
+                <th>{t('gateway.providers.colErrors')}</th>
               </tr>
             </thead>
             <tbody>
@@ -467,12 +486,12 @@ export function ModelGatewayPage({
                     <td>
                       <div style={{ fontWeight: 600 }}>{prov.name}</div>
                       <div className="mono" style={{ color: '#64748b', fontSize: 11 }}>
-                        {VENDOR_LABELS[prov.vendor]} · {prov.model}
+                        {vendorLabel(prov.vendor)} · {prov.model}
                       </div>
                     </td>
                     <td>
-                      <span className={`badge ${TIER_META[prov.tier].badge}`}>
-                        {TIER_META[prov.tier].label}
+                      <span className={`badge ${tierMeta[prov.tier].badge}`}>
+                        {tierMeta[prov.tier].label}
                       </span>
                     </td>
                     <td>
@@ -489,7 +508,7 @@ export function ModelGatewayPage({
                           BYO: {prov.tenant_owner_id}
                         </span>
                       ) : (
-                        <span className="badge badge-slate">Platform Pool</span>
+                        <span className="badge badge-slate">{t('gateway.providers.ownerPool')}</span>
                       )}
                     </td>
                     <td>
@@ -524,9 +543,9 @@ export function ModelGatewayPage({
         <div className="card-header">
           <h3 className="card-title">
             <Route size={16} />
-            <span>三层模型自动故障切换路由策略 (Failover / Fallback Policies)</span>
+            <span>{t('gateway.policy.title')}</span>
           </h3>
-          <span className="badge badge-slate">429 / 5xx 自动沿序切换</span>
+          <span className="badge badge-slate">{t('gateway.policy.badge')}</span>
         </div>
         <div className="card-body">
           <div className="policy-grid">
@@ -544,20 +563,20 @@ export function ModelGatewayPage({
                     gap: 8,
                   }}
                 >
-                  <span className={`badge ${TIER_META[policy.tier].badge}`}>
-                    {TIER_META[policy.tier].label}
+                  <span className={`badge ${tierMeta[policy.tier].badge}`}>
+                    {tierMeta[policy.tier].label}
                   </span>
                   <span className="mono" style={{ color: '#64748b', fontSize: 11 }}>
                     {policy.id}
                   </span>
                 </div>
                 <div style={{ fontSize: 12, color: '#475569' }}>
-                  {TIER_META[policy.tier].desc}
+                  {tierMeta[policy.tier].desc}
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }}>
-                    有序调度链路（主 → 备）
+                    {t('gateway.policy.orderLabel')}
                   </div>
                   {policy.provider_order.map((pid, idx) => {
                     const p = providerById.get(pid);
@@ -573,7 +592,7 @@ export function ModelGatewayPage({
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
-                            aria-label={`上移 ${pid}`}
+                            aria-label={t('gateway.policy.moveUpAria', { id: pid })}
                             disabled={!perms.canEditRoutingPolicies || idx === 0}
                             onClick={() => moveProvider(policy.tier, idx, -1)}
                           >
@@ -582,7 +601,7 @@ export function ModelGatewayPage({
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
-                            aria-label={`下移 ${pid}`}
+                            aria-label={t('gateway.policy.moveDownAria', { id: pid })}
                             disabled={
                               !perms.canEditRoutingPolicies ||
                               idx === policy.provider_order.length - 1
@@ -598,7 +617,7 @@ export function ModelGatewayPage({
                 </div>
 
                 <div className="form-field">
-                  <label htmlFor={`timeout-${policy.tier}`}>上游超时阈值 (ms)</label>
+                  <label htmlFor={`timeout-${policy.tier}`}>{t('gateway.policy.timeoutLabel')}</label>
                   <input
                     id={`timeout-${policy.tier}`}
                     type="number"
@@ -626,7 +645,7 @@ export function ModelGatewayPage({
                         })
                       }
                     />
-                    <span>遇到 HTTP 429 限流时自动切换至下一顺位</span>
+                    <span>{t('gateway.policy.failover429')}</span>
                   </label>
                   <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <input
@@ -639,7 +658,7 @@ export function ModelGatewayPage({
                         })
                       }
                     />
-                    <span>遇到 HTTP 5xx / 网络异常时自动故障转移</span>
+                    <span>{t('gateway.policy.failover5xx')}</span>
                   </label>
                 </div>
 
@@ -652,7 +671,9 @@ export function ModelGatewayPage({
                 >
                   <Save size={13} />
                   <span>
-                    {savingTier === policy.tier ? '保存中...' : `保存 ${policy.tier} 路由策略`}
+                    {savingTier === policy.tier
+                      ? t('gateway.policy.saving')
+                      : t('gateway.policy.save', { tier: policy.tier })}
                   </span>
                 </button>
               </div>
@@ -663,9 +684,13 @@ export function ModelGatewayPage({
 
       <ConfirmModal
         open={showRotateConfirm}
-        title="确认执行 KMS 信封主密钥轮换？"
-        description={`将把当前 AES-256-GCM 主密钥从 v${currentKeyVersion} 升级至 v${currentKeyVersion + 1}，并立即重封装全部 ${providers.length} 个上游 LLM 密文密钥。整个过程业务无中断，并写入不可篡改审计日志。`}
-        confirmLabel="立即轮换主密钥"
+        title={t('gateway.modal.rotateTitle')}
+        description={t('gateway.modal.rotateDesc', {
+          current: currentKeyVersion,
+          next: currentKeyVersion + 1,
+          count: providers.length,
+        })}
+        confirmLabel={t('gateway.modal.rotateConfirm')}
         tone="warning"
         busy={rotating}
         onConfirm={handleRotateKey}

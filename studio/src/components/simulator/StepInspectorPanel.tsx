@@ -5,6 +5,7 @@ import type {
   KnowledgeDocSpec,
   RunPipelineReport,
 } from '../../types/packContract';
+import { useI18n } from '../../i18n';
 
 export interface StepInspectorPanelProps {
   report: RunPipelineReport | null;
@@ -61,6 +62,7 @@ const TraceNodeItem: React.FC<TraceNodeItemProps> = ({
   onToggle,
   pathKey,
 }) => {
+  const { t } = useI18n();
   const hasChildren = Boolean(trace.children && trace.children.length > 0);
   const expanded = expandedMap[pathKey] ?? depth === 0;
   const statusClass = trace.error
@@ -86,12 +88,12 @@ const TraceNodeItem: React.FC<TraceNodeItemProps> = ({
         <div className="trace-step-summary">
           <span className="op-badge">{trace.op}</span>
           <strong className="mono">{trace.step_id}</strong>
-          {depth > 0 && <span className="pill pill-info">Cross-Pack / Child</span>}
+          {depth > 0 && <span className="pill pill-info">{t('inspector.childBadge')}</span>}
           {hasChildren && (
-            <span className="pill pill-info">{trace.children!.length} child trace(s)</span>
+            <span className="pill pill-info">{t('inspector.childTraces', { count: trace.children!.length })}</span>
           )}
-          {trace.fallback_used && <span className="pill pill-warn">FALLBACK USED</span>}
-          {trace.error && <span className="pill pill-danger">ERROR</span>}
+          {trace.fallback_used && <span className="pill pill-warn">{t('inspector.fallbackUsed')}</span>}
+          {trace.error && <span className="pill pill-danger">{t('common.error')}</span>}
         </div>
         <div className="trace-step-metrics">
           {trace.authorization_stripped && (
@@ -99,12 +101,12 @@ const TraceNodeItem: React.FC<TraceNodeItemProps> = ({
               className="pill pill-ok"
               data-testid={`auth-stripped-badge-${trace.step_id}`}
             >
-              Authorization: STRIPPED (No Token Passthrough)
+              {t('inspector.authStripped')}
             </span>
           )}
           {trace.null_fields && trace.null_fields.length > 0 && (
             <span className="pill pill-warn" data-testid={`null-fields-count-${trace.step_id}`}>
-              {trace.null_fields.length} null field(s)
+              {t('inspector.nullFieldsCount', { count: trace.null_fields.length })}
             </span>
           )}
           <span className="small muted mono">{trace.duration_ms}ms</span>
@@ -117,7 +119,7 @@ const TraceNodeItem: React.FC<TraceNodeItemProps> = ({
           {trace.request_url && (
             <div className="trace-meta-row">
               <span>
-                <strong>Request URL:</strong>{' '}
+                <strong>{t('inspector.requestUrl')}</strong>{' '}
                 <code className="mono" data-testid={`trace-url-${trace.step_id}`}>
                   {trace.request_url}
                 </code>
@@ -127,15 +129,14 @@ const TraceNodeItem: React.FC<TraceNodeItemProps> = ({
 
           {trace.authorization_stripped && (
             <div className="notice-ok" style={{ padding: '6px 10px', fontSize: 12 }}>
-              <strong>Security Check:</strong>{' '}
-              <code className="mono">Authorization: STRIPPED (No Token Passthrough)</code> verified
-              on outbound connector request.
+              <strong>{t('inspector.securityCheck')}</strong>{' '}
+              <code className="mono">{t('inspector.authStripped')}</code>
             </div>
           )}
 
           {trace.sanitized_headers && Object.keys(trace.sanitized_headers).length > 0 && (
             <div>
-              <div className="small muted">Sanitized Outbound Headers</div>
+              <div className="small muted">{t('inspector.sanitizedHeaders')}</div>
               <pre className="mono trace-json" data-testid={`trace-headers-${trace.step_id}`}>
                 {JSON.stringify(trace.sanitized_headers, null, 2)}
               </pre>
@@ -148,7 +149,7 @@ const TraceNodeItem: React.FC<TraceNodeItemProps> = ({
               style={{ marginBottom: 0 }}
               data-testid={`trace-null-fields-${trace.step_id}`}
             >
-              <strong>Null / Missing Fields:</strong>{' '}
+              <strong>{t('inspector.nullFieldsLabel')}</strong>{' '}
               {trace.null_fields.map((field) => (
                 <span key={field} className="null-field-badge mono">
                   {field}
@@ -159,19 +160,19 @@ const TraceNodeItem: React.FC<TraceNodeItemProps> = ({
 
           {trace.error && (
             <div className="notice-danger" role="alert">
-              <strong>Step Error:</strong> {trace.error}
+              <strong>{t('inspector.stepError')}</strong> {trace.error}
             </div>
           )}
 
           <div className="dual-view-grid">
             <div>
-              <div className="small muted">Step Input</div>
+              <div className="small muted">{t('inspector.stepInput')}</div>
               <pre className="mono trace-json">
                 {JSON.stringify(trace.input ?? {}, null, 2)}
               </pre>
             </div>
             <div>
-              <div className="small muted">Step Output</div>
+              <div className="small muted">{t('inspector.stepOutput')}</div>
               <pre className="mono trace-json">
                 {JSON.stringify(trace.output ?? {}, null, 2)}
               </pre>
@@ -184,7 +185,7 @@ const TraceNodeItem: React.FC<TraceNodeItemProps> = ({
               data-testid={`trace-children-${trace.step_id}`}
             >
               <div className="small muted" style={{ marginBottom: 6 }}>
-                Nested Child / Cross-Pack Traces ({trace.children!.length})
+                {t('inspector.nestedTraces', { count: trace.children!.length })}
               </div>
               <div className="trace-step-list">
                 {trace.children!.map((child, idx) => (
@@ -213,6 +214,7 @@ export const StepInspectorPanel: React.FC<StepInspectorPanelProps> = ({
   running = false,
   sidecarError = null,
 }) => {
+  const { t } = useI18n();
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
 
   const toggleNode = (key: string, currentExpanded: boolean) => {
@@ -240,9 +242,9 @@ export const StepInspectorPanel: React.FC<StepInspectorPanelProps> = ({
     >
       <div className="card-header-row">
         <div>
-          <h3 style={{ margin: 0 }}>Step Inspector (X-Ray Pipeline Trace)</h3>
+          <h3 style={{ margin: 0 }}>{t('inspector.title')}</h3>
           <div className="small muted">
-            Real <code className="mono">fde-cli run-pipeline --trace</code> diagnostics
+            {t('inspector.subtitle')}
           </div>
         </div>
         {report && (
@@ -258,10 +260,10 @@ export const StepInspectorPanel: React.FC<StepInspectorPanelProps> = ({
               data-testid="inspector-status-pill"
             >
               {report.manual_review_lock?.locked
-                ? 'MANUAL REVIEW LOCK'
+                ? t('inspector.status.lock')
                 : report.ok
-                  ? 'SIMULATION PASSED'
-                  : 'SIMULATION BLOCKED'}
+                  ? t('inspector.status.passed')
+                  : t('inspector.status.blocked')}
             </span>
             <span className="pill pill-info mono">{totalDurationMs}ms</span>
           </div>
@@ -270,21 +272,19 @@ export const StepInspectorPanel: React.FC<StepInspectorPanelProps> = ({
 
       {sidecarError && (
         <div className="notice-danger" role="alert" data-testid="sidecar-error-banner">
-          <strong>Sidecar Execution Error:</strong> {sidecarError}
+          <strong>{t('inspector.sidecarError')}</strong> {sidecarError}
         </div>
       )}
 
       {running && (
         <div className="notice-warn" role="status">
-          Executing local <code className="mono">fde-cli run-pipeline --trace</code>...
+          {t('inspector.running')}
         </div>
       )}
 
       {!report && !running && !sidecarError && (
         <div className="sub-card small muted" data-testid="inspector-empty-state">
-          Run a local query or commit scenario on the left to inspect outbound URLs, stripped{' '}
-          <code className="mono">Authorization</code> headers, nested cross-pack traces, yellow{' '}
-          <code className="mono">null_fields</code>, and CEL guardrail citations.
+          {t('inspector.empty')}
         </div>
       )}
 
@@ -298,11 +298,11 @@ export const StepInspectorPanel: React.FC<StepInspectorPanelProps> = ({
               </code>
             </span>
             <span>
-              <strong>Steps:</strong> {report.traces.length}
+              <strong>{t('inspector.steps')}</strong> {report.traces.length}
             </span>
             {report.error_code && (
               <span>
-                <strong>Error Code:</strong>{' '}
+                <strong>{t('inspector.errorCode')}</strong>{' '}
                 <code className="mono" style={{ color: '#fca5a5' }}>
                   {report.error_code}
                 </code>
@@ -324,13 +324,13 @@ export const StepInspectorPanel: React.FC<StepInspectorPanelProps> = ({
               data-testid="manual-review-lock-card"
             >
               <div className="inline-header" style={{ marginBottom: 4 }}>
-                <strong>Anti-Duplicate Write Lock: {report.manual_review_lock.status}</strong>
+                <strong>{t('inspector.lockTitle', { status: report.manual_review_lock.status })}</strong>
                 <span className="pill pill-warn mono">
                   retry_count: {report.manual_review_lock.retry_count}
                 </span>
               </div>
               <div className="small">
-                Business Object Key:{' '}
+                {t('inspector.bizKey')}{' '}
                 <code className="mono">
                   {report.manual_review_lock.business_object_key || 'unknown'}
                 </code>
@@ -343,10 +343,10 @@ export const StepInspectorPanel: React.FC<StepInspectorPanelProps> = ({
           {report.guardrail_results.length > 0 && (
             <div className="sub-card" data-testid="guardrail-results-card">
               <div className="inline-header">
-                <strong>CEL Guardrail Evaluations ({report.guardrail_results.length})</strong>
+                <strong>{t('inspector.guardrailsTitle', { count: report.guardrail_results.length })}</strong>
                 {anyGuardrailBlocked && (
                   <span className="pill pill-danger" data-testid="zero-downstream-write-badge">
-                    0 downstream write calls executed
+                    {t('inspector.zeroWrites')}
                   </span>
                 )}
               </div>
@@ -362,7 +362,7 @@ export const StepInspectorPanel: React.FC<StepInspectorPanelProps> = ({
                     >
                       <div className="inline-header" style={{ marginBottom: 0 }}>
                         <span>
-                          <strong>{g.passed ? 'PASS' : 'BLOCKED'}</strong> ·{' '}
+                          <strong>{g.passed ? t('common.pass') : t('common.blocked')}</strong> ·{' '}
                           <code className="mono">{g.rule_id}</code>
                         </span>
                         {g.source_doc_ref && (
@@ -370,7 +370,7 @@ export const StepInspectorPanel: React.FC<StepInspectorPanelProps> = ({
                             className="pill pill-info mono"
                             data-testid={`guardrail-citation-${g.rule_id}`}
                           >
-                            Rule Ref: {g.source_doc_ref}
+                            {t('inspector.ruleRef', { ref: g.source_doc_ref })}
                           </span>
                         )}
                       </div>
@@ -394,8 +394,8 @@ export const StepInspectorPanel: React.FC<StepInspectorPanelProps> = ({
           {dlpRules.length > 0 && (
             <div className="sub-card" data-testid="dlp-redaction-card">
               <div className="inline-header">
-                <strong>DLP Redaction Preview ({dlpRules.length} rule(s))</strong>
-                <span className="pill pill-info">Output Sanitized</span>
+                <strong>{t('inspector.dlpTitle', { count: dlpRules.length })}</strong>
+                <span className="pill pill-info">{t('inspector.outputSanitized')}</span>
               </div>
               {dlpRules.map((rule, idx) => (
                 <div key={rule.id ?? idx} className="small mono">
@@ -427,7 +427,7 @@ export const StepInspectorPanel: React.FC<StepInspectorPanelProps> = ({
             <div className="sub-card" data-testid="inspector-handoff-candidates">
               <div className="inline-header">
                 <strong>
-                  Permission-Filtered Handoff Candidates ({report.handoff_candidates.length})
+                  {t('inspector.handoffsTitle', { count: report.handoff_candidates.length })}
                 </strong>
               </div>
               {report.handoff_candidates.map((cand, idx) => (

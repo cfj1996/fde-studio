@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { ControlPlaneClient } from '../api/controlClient';
 import type { RuleDocumentDTO, RuleDocumentRevisionDTO } from '../api/types';
+import { useI18n } from '../i18n';
 
 interface KnowledgeBasePageProps {
   client: ControlPlaneClient;
@@ -28,6 +29,7 @@ function parseCsvTags(raw: string): string[] {
 }
 
 export function KnowledgeBasePage({ client, onDataMutated }: KnowledgeBasePageProps) {
+  const { t } = useI18n();
   const [docs, setDocs] = useState<RuleDocumentDTO[]>([]);
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
   const [revisions, setRevisions] = useState<RuleDocumentRevisionDTO[]>([]);
@@ -91,12 +93,12 @@ export function KnowledgeBasePage({ client, onDataMutated }: KnowledgeBasePagePr
           setRevisions([]);
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load Rule KB documents');
+        setError(err instanceof Error ? err.message : t('kb.err.load'));
       } finally {
         setLoading(false);
       }
     },
-    [client, loadRevisions, populateEditor],
+    [client, loadRevisions, populateEditor, t],
   );
 
   useEffect(() => {
@@ -115,13 +117,13 @@ export function KnowledgeBasePage({ client, onDataMutated }: KnowledgeBasePagePr
     setSelectedDocId(null);
     setDocIdInput('');
     setTitle('');
-    setContentMd('# New Business Rule\n\n## Section 1\n');
+    setContentMd(t('kb.defaultContent'));
     setRequiredPermissions([]);
     setPermInput('');
     setDataScopesInput('');
     setLinkedEntitiesInput('');
     setLinkedCapabilitiesInput('');
-    setChangeNote('Initial creation in Admin Console');
+    setChangeNote(t('kb.defaultChangeNote'));
     setRevisions([]);
     setError(null);
     setNotice(null);
@@ -164,18 +166,18 @@ export function KnowledgeBasePage({ client, onDataMutated }: KnowledgeBasePagePr
       populateEditor(saved);
       await loadRevisions(saved.doc_id);
       setNotice(
-        `Saved ${saved.doc_id} hot-edit revision v${saved.revision}. Pack rollbacks will not revert this document.`,
+        t('kb.notice.saved', { docId: saved.doc_id, revision: saved.revision }),
       );
       onDataMutated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save Rule KB document');
+      setError(err instanceof Error ? err.message : t('kb.err.save'));
     } finally {
       setSaving(false);
     }
   };
 
   if (loading && docs.length === 0) {
-    return <div className="muted">Loading Governed Rule Knowledge Base...</div>;
+    return <div className="muted">{t('kb.loading')}</div>;
   }
 
   const contentBytes = new TextEncoder().encode(contentMd).length;
@@ -190,11 +192,10 @@ export function KnowledgeBasePage({ client, onDataMutated }: KnowledgeBasePagePr
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <div className="page-header">
         <div>
-          <h1>Governed Rule Knowledge Base</h1>
+          <h1>{t('kb.title')}</h1>
           <p className="page-subtitle">
-            Independently versioned business rules &amp; SOPs with mandatory Fail-Closed{' '}
-            <code>&lt;connector_id&gt;::&lt;perm_key&gt;</code> isolation. Online hot-edits take
-            precedence over stale Git pack docs and remain untouched during pack code rollbacks.
+            {t('kb.subtitlePrefix')} <code>&lt;connector_id&gt;::&lt;perm_key&gt;</code>{' '}
+            {t('kb.subtitleSuffix')}
           </p>
         </div>
         <button
@@ -204,7 +205,7 @@ export function KnowledgeBasePage({ client, onDataMutated }: KnowledgeBasePagePr
           data-testid="new-kb-doc-btn"
         >
           <Plus size={15} />
-          New Rule Document
+          {t('kb.newBtn')}
         </button>
       </div>
 
@@ -224,16 +225,16 @@ export function KnowledgeBasePage({ client, onDataMutated }: KnowledgeBasePagePr
 
       <div className="master-detail">
         {/* Left Document List */}
-        <section className="card" aria-label="Rule Documents List">
+        <section className="card" aria-label={t('kb.list.aria')}>
           <div className="card-header">
             <h2 className="card-title">
               <BookOpen size={16} />
-              Rule Documents ({docs.length})
+              {t('kb.list.title', { count: docs.length })}
             </h2>
           </div>
           <div className="card-body list-stack">
             {docs.length === 0 ? (
-              <div className="muted">No governed rule documents yet.</div>
+              <div className="muted">{t('kb.list.empty')}</div>
             ) : (
               docs.map((doc) => (
                 <button
@@ -263,11 +264,14 @@ export function KnowledgeBasePage({ client, onDataMutated }: KnowledgeBasePagePr
                         doc.source === 'admin_hot_edit' ? 'badge-warn' : 'badge-neutral'
                       }`}
                     >
-                      {doc.source === 'admin_hot_edit' ? 'Hot-Edited' : 'Pack Import'}
+                      {doc.source === 'admin_hot_edit'
+                        ? t('kb.list.hotEdited')
+                        : t('kb.list.packImport')}
                     </span>
                     <span className="badge badge-ok">
-                      {doc.required_permissions.length} perm key
-                      {doc.required_permissions.length === 1 ? '' : 's'}
+                      {doc.required_permissions.length === 1
+                        ? t('kb.list.permCount', { count: 1 })
+                        : t('kb.list.permCountPlural', { count: doc.required_permissions.length })}
                     </span>
                   </div>
                 </button>
@@ -278,19 +282,19 @@ export function KnowledgeBasePage({ client, onDataMutated }: KnowledgeBasePagePr
 
         {/* Right Editor & Revision Timeline */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-          <section className="card" aria-label="Rule Document Editor">
+          <section className="card" aria-label={t('kb.editor.aria')}>
             <div className="card-header">
               <h2 className="card-title">
                 <BookOpen size={16} />
                 {isCreatingNew
-                  ? 'Create New Governed Rule Document'
-                  : `Online Hot-Edit: ${selectedDocId ?? ''}`}
+                  ? t('kb.editor.titleNew')
+                  : t('kb.editor.titleEdit', { docId: selectedDocId ?? '' })}
               </h2>
               <span
                 className={`badge ${contentBytes <= 16384 ? 'badge-ok' : 'badge-warn'}`}
-                title="MCP Payload Budget is 16KB"
+                title={t('kb.editor.budgetTitle')}
               >
-                {(contentBytes / 1024).toFixed(2)} KB / 16 KB MCP Budget
+                {t('kb.editor.budget', { kb: (contentBytes / 1024).toFixed(2) })}
               </span>
             </div>
 
@@ -301,26 +305,26 @@ export function KnowledgeBasePage({ client, onDataMutated }: KnowledgeBasePagePr
             >
               <div className="form-grid">
                 <div className="form-field">
-                  <label htmlFor="kb-doc-id-input">Document ID</label>
+                  <label htmlFor="kb-doc-id-input">{t('kb.editor.docId')}</label>
                   <input
                     id="kb-doc-id-input"
                     data-testid="kb-doc-id-input"
                     type="text"
                     className="input mono"
-                    placeholder="e.g. rule-refund-2026"
+                    placeholder={t('kb.editor.docIdPlaceholder')}
                     value={docIdInput}
                     readOnly={!isCreatingNew}
                     onChange={(e) => setDocIdInput(e.target.value)}
                   />
                 </div>
                 <div className="form-field">
-                  <label htmlFor="kb-title-input">Document Title</label>
+                  <label htmlFor="kb-title-input">{t('kb.editor.docTitle')}</label>
                   <input
                     id="kb-title-input"
                     data-testid="kb-title-input"
                     type="text"
                     className="input"
-                    placeholder="e.g. 2026 After-Sales Refund Policy"
+                    placeholder={t('kb.editor.docTitlePlaceholder')}
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                   />
@@ -331,7 +335,8 @@ export function KnowledgeBasePage({ client, onDataMutated }: KnowledgeBasePagePr
               <div className="form-field">
                 <label htmlFor="kb-permission-input">
                   <KeyRound size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                  Required Permission Keys (<code>required_permissions</code> · Cannot Be Empty)
+                  {t('kb.editor.permLabelPrefix')}
+                  <code>required_permissions</code> {t('kb.editor.permLabelSuffix')}
                 </label>
                 <div className="key-chip-list" data-testid="kb-permission-tags">
                   {requiredPermissions.map((perm) => (
@@ -340,7 +345,7 @@ export function KnowledgeBasePage({ client, onDataMutated }: KnowledgeBasePagePr
                       <button
                         type="button"
                         className="key-chip-remove"
-                        aria-label={`Remove permission ${perm}`}
+                        aria-label={t('kb.editor.permRemoveAria', { perm })}
                         onClick={() => handleRemovePermission(perm)}
                       >
                         ×
@@ -355,7 +360,7 @@ export function KnowledgeBasePage({ client, onDataMutated }: KnowledgeBasePagePr
                     type="text"
                     className="input mono"
                     style={{ flex: 1, minWidth: 220 }}
-                    placeholder="e.g. mall-api::order:refund:read"
+                    placeholder={t('kb.editor.permPlaceholder')}
                     value={permInput}
                     onChange={(e) => setPermInput(e.target.value)}
                     onKeyDown={(e) => {
@@ -372,7 +377,7 @@ export function KnowledgeBasePage({ client, onDataMutated }: KnowledgeBasePagePr
                     onClick={handleAddPermission}
                   >
                     <Plus size={14} />
-                    Add Key
+                    {t('kb.editor.permAddBtn')}
                   </button>
                 </div>
                 {requiredPermissions.length === 0 && (
@@ -384,9 +389,9 @@ export function KnowledgeBasePage({ client, onDataMutated }: KnowledgeBasePagePr
                   >
                     <ShieldAlert size={15} />
                     <div>
-                      At least one <code>required_permissions</code> key (
-                      <code>&lt;connector_id&gt;::&lt;perm_key&gt;</code>) is required to prevent
-                      unauthorized Rule KB exposure (Fail-Closed).
+                      {t('kb.editor.permEmptyErrPrefix')} <code>required_permissions</code>{' '}
+                      (<code>&lt;connector_id&gt;::&lt;perm_key&gt;</code>){' '}
+                      {t('kb.editor.permEmptyErrSuffix')}
                     </div>
                   </div>
                 )}
@@ -395,7 +400,7 @@ export function KnowledgeBasePage({ client, onDataMutated }: KnowledgeBasePagePr
               {/* Optional data_scopes, linked_entities, linked_capabilities */}
               <div className="grid-3">
                 <div className="form-field">
-                  <label htmlFor="kb-data-scopes-input">Optional data_scopes (CSV)</label>
+                  <label htmlFor="kb-data-scopes-input">{t('kb.editor.dataScopes')}</label>
                   <input
                     id="kb-data-scopes-input"
                     data-testid="kb-data-scopes-input"
@@ -407,7 +412,7 @@ export function KnowledgeBasePage({ client, onDataMutated }: KnowledgeBasePagePr
                   />
                 </div>
                 <div className="form-field">
-                  <label htmlFor="kb-linked-entities-input">Optional linked_entities (CSV)</label>
+                  <label htmlFor="kb-linked-entities-input">{t('kb.editor.linkedEntities')}</label>
                   <input
                     id="kb-linked-entities-input"
                     data-testid="kb-linked-entities-input"
@@ -420,7 +425,7 @@ export function KnowledgeBasePage({ client, onDataMutated }: KnowledgeBasePagePr
                 </div>
                 <div className="form-field">
                   <label htmlFor="kb-linked-capabilities-input">
-                    Optional linked_capabilities (CSV)
+                    {t('kb.editor.linkedCapabilities')}
                   </label>
                   <input
                     id="kb-linked-capabilities-input"
@@ -436,7 +441,7 @@ export function KnowledgeBasePage({ client, onDataMutated }: KnowledgeBasePagePr
 
               {/* Online Markdown Editor */}
               <div className="form-field">
-                <label htmlFor="kb-markdown-editor">Rule Markdown Content</label>
+                <label htmlFor="kb-markdown-editor">{t('kb.editor.markdown')}</label>
                 <textarea
                   id="kb-markdown-editor"
                   data-testid="kb-markdown-editor"
@@ -448,13 +453,13 @@ export function KnowledgeBasePage({ client, onDataMutated }: KnowledgeBasePagePr
               </div>
 
               <div className="form-field">
-                <label htmlFor="kb-change-note-input">Audit Revision Change Note</label>
+                <label htmlFor="kb-change-note-input">{t('kb.editor.changeNote')}</label>
                 <input
                   id="kb-change-note-input"
                   data-testid="kb-change-note-input"
                   type="text"
                   className="input"
-                  placeholder="Describe why this business rule was updated online..."
+                  placeholder={t('kb.editor.changeNotePlaceholder')}
                   value={changeNote}
                   onChange={(e) => setChangeNote(e.target.value)}
                 />
@@ -468,24 +473,24 @@ export function KnowledgeBasePage({ client, onDataMutated }: KnowledgeBasePagePr
                   disabled={!canSave}
                 >
                   <Save size={15} />
-                  {saving ? 'Saving Revision...' : 'Save Hot-Edit Revision'}
+                  {saving ? t('kb.editor.savingBtn') : t('kb.editor.saveBtn')}
                 </button>
               </div>
             </form>
           </section>
 
           {/* Audit Revision History Timeline */}
-          <section className="card" aria-label="Audit Revision History Timeline">
+          <section className="card" aria-label={t('kb.history.aria')}>
             <div className="card-header">
               <h2 className="card-title">
                 <History size={16} />
-                Audit Revision History Timeline ({revisions.length})
+                {t('kb.history.title', { count: revisions.length })}
               </h2>
-              <span className="muted">Immutable audit trail decoupled from pack code releases</span>
+              <span className="muted">{t('kb.history.subtitle')}</span>
             </div>
             <div className="card-body">
               {revisions.length === 0 ? (
-                <div className="muted">No revision history recorded yet.</div>
+                <div className="muted">{t('kb.history.empty')}</div>
               ) : (
                 <div className="timeline-list" data-testid="kb-revision-list">
                   {revisions.map((rev) => (

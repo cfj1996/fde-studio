@@ -16,6 +16,7 @@ import type {
   BusinessPack,
   Capability,
 } from '../../types/packContract';
+import { useI18n } from '../../i18n';
 
 export const OFFICIAL_CORE_CATALOG_COMPONENTS: readonly A2UICoreComponentType[] = [
   'Stack',
@@ -531,6 +532,7 @@ export const A2UITemplateEditor: React.FC<A2UITemplateEditorProps> = ({
   onChangeSurface,
   onChangeCapability,
 }) => {
+  const { t } = useI18n();
   const rootNode = useMemo(() => ensureRootNode(surface), [surface]);
   const [selectedNodeId, setSelectedNodeId] = useState<string>(rootNode.id);
   const [newCompType, setNewCompType] = useState<A2UICoreComponentType>('MetricKpiCard');
@@ -707,21 +709,20 @@ export const A2UITemplateEditor: React.FC<A2UITemplateEditorProps> = ({
     <div className="card" data-testid="a2ui-template-editor">
       <div className="card-header-row">
         <div>
-          <h3>A2UI Fixed Template Builder (Real @fde-studio/ui React 19 Renderer)</h3>
+          <h3>{t('a2ui.title')}</h3>
           <div className="muted small">
-            Zero free-form pixel drag: compose from 23 official Core Catalog components and bind
-            exclusively to declared <code>atomic_actions</code>.
+            {t('a2ui.desc')}
           </div>
         </div>
         <span className="pill pill-ok">
-          {OFFICIAL_CORE_CATALOG_COMPONENTS.length} Official Core Catalog Components
+          {t('a2ui.catalogCount', { count: OFFICIAL_CORE_CATALOG_COMPONENTS.length })}
         </span>
       </div>
 
       {/* 4 Enterprise Presets Strip */}
       <div className="sub-card" style={{ marginBottom: 12 }}>
         <div className="inline-header">
-          <strong className="small">Enterprise Scenario Presets (4)</strong>
+          <strong className="small">{t('a2ui.presetsTitle')}</strong>
           <div className="button-strip">
             {ENTERPRISE_SURFACE_PRESETS.map((preset) => (
               <button
@@ -750,14 +751,14 @@ export const A2UITemplateEditor: React.FC<A2UITemplateEditorProps> = ({
       >
         {/* Left: Official Core Catalog Component Tree */}
         <div className="sub-card" data-testid="a2ui-component-tree">
-          <strong className="small">Component Tree (root)</strong>
+          <strong className="small">{t('a2ui.treeTitle')}</strong>
           <div className="top-gap" style={{ marginBottom: 10 }}>
             {renderTreeItem(rootNode)}
           </div>
 
           <div className="bound-box">
             <label>
-              <span className="small">Add Official Core Catalog Component (23)</span>
+              <span className="small">{t('a2ui.addCatalogLabel')}</span>
               <select
                 aria-label="Core Catalog Component Selector"
                 data-testid="catalog-component-select"
@@ -778,7 +779,7 @@ export const A2UITemplateEditor: React.FC<A2UITemplateEditorProps> = ({
               onClick={addCatalogComponent}
               data-testid="add-catalog-component-btn"
             >
-              + Add to {CONTAINER_TYPES.has(selectedNode.type) ? selectedNode.id : rootNode.id}
+              {t('a2ui.addToBtn', { parentId: CONTAINER_TYPES.has(selectedNode.type) ? selectedNode.id : rootNode.id })}
             </button>
           </div>
         </div>
@@ -793,7 +794,7 @@ export const A2UITemplateEditor: React.FC<A2UITemplateEditorProps> = ({
                 onClick={() => setPreviewMode('edit')}
                 data-testid="preview-mode-edit-btn"
               >
-                Employee Edit
+                {t('a2ui.preview.edit')}
               </button>
               <button
                 type="button"
@@ -801,7 +802,7 @@ export const A2UITemplateEditor: React.FC<A2UITemplateEditorProps> = ({
                 onClick={() => setPreviewMode('approval-readonly')}
                 data-testid="preview-mode-readonly-btn"
               >
-                Approval Read-Only
+                {t('a2ui.preview.readonly')}
               </button>
             </div>
 
@@ -812,7 +813,7 @@ export const A2UITemplateEditor: React.FC<A2UITemplateEditorProps> = ({
                 onClick={() => setViewport('desktop-420')}
                 data-testid="viewport-desktop-420-btn"
               >
-                Desktop 420px
+                {t('a2ui.preview.desktop')}
               </button>
               <button
                 type="button"
@@ -820,7 +821,7 @@ export const A2UITemplateEditor: React.FC<A2UITemplateEditorProps> = ({
                 onClick={() => setViewport('mobile-375')}
                 data-testid="viewport-mobile-375-btn"
               >
-                Mobile 375px
+                {t('a2ui.preview.mobile')}
               </button>
             </div>
           </div>
@@ -856,7 +857,7 @@ export const A2UITemplateEditor: React.FC<A2UITemplateEditorProps> = ({
             {!hasNextNodesComponent && (
               <div style={{ marginTop: 12 }}>
                 <NextNodesBanner
-                  title="Handoff Preview (NextNodesBanner)"
+                  title={t('a2ui.preview.handoffTitle')}
                   nodes={defaultSamples.suggestedNodes}
                   onSelectNode={(node) =>
                     setLastPreviewEvent(`Handoff selected: ${node.title} (${node.capabilityId})`)
@@ -876,26 +877,26 @@ export const A2UITemplateEditor: React.FC<A2UITemplateEditorProps> = ({
         {/* Right: Schema Bind, Atomic Actions & Deep Link Inspector */}
         <div className="sub-card" data-testid="a2ui-inspector-pane">
           <div className="inline-header">
-            <strong className="small">Component Inspector</strong>
+            <strong className="small">{t('a2ui.inspector.title')}</strong>
             {selectedNode.id !== rootNode.id && (
               <button
                 type="button"
                 className="btn-sm btn-danger-ghost"
                 onClick={deleteSelectedNode}
               >
-                Delete
+                {t('common.delete')}
               </button>
             )}
           </div>
 
           <div className="bound-box" style={{ marginBottom: 10 }}>
             <div className="small">
-              Selected: <span className="pill pill-info">{selectedNode.type}</span>{' '}
+              {t('a2ui.inspector.selected')} <span className="pill pill-info">{selectedNode.type}</span>{' '}
               <span className="mono">{selectedNode.id}</span>
             </div>
 
             <label className="top-gap">
-              <span>DataModel Bind Path (Schema Dropdown)</span>
+              <span>{t('a2ui.inspector.bindLabel')}</span>
               <select
                 aria-label="Component Bind Path"
                 data-testid="inspector-bind-select"
@@ -904,7 +905,7 @@ export const A2UITemplateEditor: React.FC<A2UITemplateEditorProps> = ({
                   updateSelectedNode({ bind: e.target.value || undefined })
                 }
               >
-                <option value="">(Unbound)</option>
+                <option value="">{t('a2ui.inspector.unbound')}</option>
                 {bindPathOptions.map((p) => (
                   <option key={p} value={p}>
                     {p}
@@ -917,7 +918,7 @@ export const A2UITemplateEditor: React.FC<A2UITemplateEditorProps> = ({
             </label>
 
             <label className="top-gap">
-              <span>Title / Label Prop</span>
+              <span>{t('a2ui.inspector.titlePropLabel')}</span>
               <input
                 type="text"
                 aria-label="Component Title Prop"
@@ -938,7 +939,7 @@ export const A2UITemplateEditor: React.FC<A2UITemplateEditorProps> = ({
           {/* Declared Atomic Actions Binding */}
           <div className="bound-box" style={{ marginBottom: 10 }} data-testid="surface-actions-inspector">
             <div className="inline-header">
-              <strong className="small">Surface Actions (Declared Atomic Only)</strong>
+              <strong className="small">{t('a2ui.actions.title')}</strong>
               <button
                 type="button"
                 className="btn-sm"
@@ -946,14 +947,13 @@ export const A2UITemplateEditor: React.FC<A2UITemplateEditorProps> = ({
                 onClick={addSurfaceAction}
                 data-testid="add-surface-action-btn"
               >
-                + Action
+                {t('a2ui.actions.addBtn')}
               </button>
             </div>
 
             {declaredAtomicActions.length === 0 && (
               <div className="inline-error">
-                Declare at least 1 <code>atomic_action</code> in Step 2 before binding surface
-                actions.
+                {t('a2ui.actions.emptyErr')}
               </div>
             )}
 
@@ -972,7 +972,7 @@ export const A2UITemplateEditor: React.FC<A2UITemplateEditorProps> = ({
                     </button>
                   </div>
                   <label>
-                    <span>Label</span>
+                    <span>{t('a2ui.actions.label')}</span>
                     <input
                       type="text"
                       aria-label={`Surface Action ${idx + 1} Label`}
@@ -981,14 +981,14 @@ export const A2UITemplateEditor: React.FC<A2UITemplateEditorProps> = ({
                     />
                   </label>
                   <label className="top-gap">
-                    <span>Bound Atomic Action (atomic_actions[])</span>
+                    <span>{t('a2ui.actions.boundLabel')}</span>
                     <select
                       aria-label={`Surface Action ${idx + 1} Atomic Action`}
                       data-testid={`surface-action-bind-${idx}`}
                       value={declaredActionIds.has(act.action_type) ? act.action_type : ''}
                       onChange={(e) => updateSurfaceAction(idx, { action_type: e.target.value })}
                     >
-                      <option value="">-- Select declared atomic action --</option>
+                      <option value="">{t('a2ui.actions.selectPlaceholder')}</option>
                       {declaredAtomicActions.map((da) => (
                         <option key={da.id} value={da.id}>
                           {da.id}
@@ -999,8 +999,7 @@ export const A2UITemplateEditor: React.FC<A2UITemplateEditorProps> = ({
                   </label>
                   {undeclared && (
                     <div className="inline-error top-gap" role="alert">
-                      Undeclared action "{act.action_type}" is forbidden. Pick a declared atomic
-                      action.
+                      {t('a2ui.actions.undeclaredErr', { action: act.action_type })}
                     </div>
                   )}
                 </div>
@@ -1011,7 +1010,7 @@ export const A2UITemplateEditor: React.FC<A2UITemplateEditorProps> = ({
           {/* Stateful Deep Link URL */}
           <div className="bound-box">
             <label>
-              <span>Stateful Deep Link URL (deep_link_url)</span>
+              <span>{t('a2ui.deepLinkLabel')}</span>
               <input
                 type="text"
                 className="mono"

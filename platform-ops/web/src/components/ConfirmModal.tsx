@@ -1,4 +1,5 @@
 import { AlertTriangle } from 'lucide-react';
+import { useI18n } from '../i18n';
 
 interface ConfirmModalProps {
   open: boolean;
@@ -17,12 +18,13 @@ export function ConfirmModal({
   title,
   description,
   confirmLabel,
-  cancelLabel = '取消',
+  cancelLabel,
   tone = 'danger',
   busy = false,
   onConfirm,
   onCancel,
 }: ConfirmModalProps) {
+  const { t } = useI18n();
   if (!open) return null;
 
   const btnClass =
@@ -44,7 +46,7 @@ export function ConfirmModal({
         <div className="modal-body">{description}</div>
         <div className="modal-footer">
           <button type="button" className="btn btn-secondary" onClick={onCancel} disabled={busy}>
-            {cancelLabel}
+            {cancelLabel ?? t('common.cancel')}
           </button>
           <button
             type="button"
@@ -52,7 +54,7 @@ export function ConfirmModal({
             onClick={onConfirm}
             disabled={busy}
           >
-            {busy ? '执行中...' : confirmLabel}
+            {busy ? t('common.executing') : confirmLabel}
           </button>
         </div>
       </div>

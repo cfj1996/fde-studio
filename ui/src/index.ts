@@ -7,6 +7,15 @@
  */
 
 export * from './types/a2ui';
+export {
+  I18nProvider,
+  useI18n,
+  t,
+  type Locale,
+  type MessageKey,
+  type I18nProviderProps,
+  type I18nContextValue,
+} from './i18n';
 export * from './catalog';
 export {
   A2UISurfaceRenderer,

@@ -19,6 +19,7 @@ import type {
   PackSubmissionDTO,
 } from '../api/types';
 import { EnvBadge } from '../components/StatusBadges';
+import { useI18n } from '../i18n';
 
 interface SubmissionsReviewPageProps {
   client: ControlPlaneClient;
@@ -62,6 +63,7 @@ export function SubmissionsReviewPage({
   client,
   onDataMutated,
 }: SubmissionsReviewPageProps) {
+  const { t } = useI18n();
   const [submissions, setSubmissions] = useState<PackSubmissionDTO[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hubEnv, setHubEnv] = useState<HubEnvironment>('prod');
@@ -111,12 +113,12 @@ export function SubmissionsReviewPage({
           }));
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load submissions');
+        setError(err instanceof Error ? err.message : t('submissions.err.load'));
       } finally {
         setLoading(false);
       }
     },
-    [client],
+    [client, t],
   );
 
   useEffect(() => {
@@ -145,7 +147,7 @@ export function SubmissionsReviewPage({
   const handleApprove = async () => {
     if (!selected) return;
     if (!isValidFormalSemver(formalVersion)) {
-      setError('Formal Semver version (e.g. 1.2.0) is required before publishing.');
+      setError(t('submissions.err.semver'));
       return;
     }
 
@@ -166,12 +168,16 @@ export function SubmissionsReviewPage({
 
       setSubmissions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
       setNotice(
-        `Approved & published ${updated.pack_id} v${updated.formal_version} to ${targetEnv.toUpperCase()}.`,
+        t('submissions.notice.approved', {
+          packId: updated.pack_id,
+          version: updated.formal_version ?? '',
+          env: targetEnv.toUpperCase(),
+        }),
       );
       setFormalVersion('');
       onDataMutated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to approve submission');
+      setError(err instanceof Error ? err.message : t('submissions.err.approve'));
     } finally {
       setSubmitting(false);
     }
@@ -185,18 +191,18 @@ export function SubmissionsReviewPage({
     try {
       const updated = await client.rejectSubmission(selected.id, rejectReason.trim());
       setSubmissions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-      setNotice(`Rejected submission ${updated.id} (${updated.pack_id}).`);
+      setNotice(t('submissions.notice.rejected', { id: updated.id, packId: updated.pack_id }));
       setRejectReason('');
       onDataMutated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to reject submission');
+      setError(err instanceof Error ? err.message : t('submissions.err.reject'));
     } finally {
       setSubmitting(false);
     }
   };
 
   if (loading && submissions.length === 0) {
-    return <div className="muted">Loading FDE pack submissions review queue...</div>;
+    return <div className="muted">{t('submissions.loading')}</div>;
   }
 
   const pendingCount = submissions.filter((s) => s.status === 'pending_review').length;
@@ -207,16 +213,14 @@ export function SubmissionsReviewPage({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <div className="page-header">
         <div>
-          <h1>Pack Submissions Review Queue</h1>
-          <p className="page-subtitle">
-            Review draft Business Packs submitted by FDE Studio, inspect 5-gate validation &amp;
-            simulation reports, resolve Governed Rule KB hot-edit conflicts (defaulting to Keep
-            Live), and stamp formal Semver versions for publication.
-          </p>
+          <h1>{t('submissions.title')}</h1>
+          <p className="page-subtitle">{t('submissions.subtitle')}</p>
         </div>
         <div className="btn-row">
-          <EnvBadge env={hubEnv} labelPrefix="Hub Env" />
-          <span className="badge badge-warn">{pendingCount} Pending Review</span>
+          <EnvBadge env={hubEnv} labelPrefix={t('submissions.hubEnvPrefix')} />
+          <span className="badge badge-warn">
+            {t('submissions.pendingBadge', { count: pendingCount })}
+          </span>
         </div>
       </div>
 
@@ -236,16 +240,16 @@ export function SubmissionsReviewPage({
 
       <div className="master-detail">
         {/* Left Queue */}
-        <section className="card" aria-label="Submissions Queue">
+        <section className="card" aria-label={t('submissions.queue.aria')}>
           <div className="card-header">
             <h2 className="card-title">
               <ClipboardCheck size={16} />
-              Submissions ({submissions.length})
+              {t('submissions.queue.title', { count: submissions.length })}
             </h2>
           </div>
           <div className="card-body list-stack">
             {submissions.length === 0 ? (
-              <div className="muted">No FDE pack submissions received yet.</div>
+              <div className="muted">{t('submissions.queue.empty')}</div>
             ) : (
               submissions.map((sub) => (
                 <button
@@ -277,15 +281,18 @@ export function SubmissionsReviewPage({
                     </span>
                   </div>
                   <div className="mono muted">
-                    {sub.formal_version ? `v${sub.formal_version}` : sub.draft_version} · by{' '}
-                    {sub.submitted_by}
+                    {sub.formal_version ? `v${sub.formal_version}` : sub.draft_version} ·{' '}
+                    {t('submissions.queue.by', { author: sub.submitted_by })}
                   </div>
                   {sub.knowledge_conflicts.length > 0 && (
                     <div>
                       <span className="badge badge-warn">
                         <AlertTriangle size={11} />
-                        {sub.knowledge_conflicts.length} KB Conflict
-                        {sub.knowledge_conflicts.length > 1 ? 's' : ''}
+                        {sub.knowledge_conflicts.length === 1
+                          ? t('submissions.queue.conflictBadge', { count: 1 })
+                          : t('submissions.queue.conflictBadgePlural', {
+                              count: sub.knowledge_conflicts.length,
+                            })}
                       </span>
                     </div>
                   )}
@@ -299,7 +306,7 @@ export function SubmissionsReviewPage({
         {selected ? (
           <section
             className="card"
-            aria-label="Submission Review Details"
+            aria-label={t('submissions.detail.aria')}
             data-testid="submission-detail"
           >
             <div className="card-header">
@@ -311,9 +318,9 @@ export function SubmissionsReviewPage({
                   </span>
                 </h2>
                 <div className="muted" style={{ marginTop: 4 }}>
-                  Submission <span className="mono">{selected.id}</span> · ns:{' '}
-                  <span className="mono">{selected.namespace}</span> · submitted by{' '}
-                  <strong>{selected.submitted_by}</strong>
+                  {t('submissions.detail.metaSub')} <span className="mono">{selected.id}</span> · ns:{' '}
+                  <span className="mono">{selected.namespace}</span> ·{' '}
+                  {t('submissions.detail.metaBy')} <strong>{selected.submitted_by}</strong>
                 </div>
               </div>
               <SubmissionStatusBadge status={selected.status} />
@@ -322,11 +329,15 @@ export function SubmissionsReviewPage({
             <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
               {/* Summary & Archive Integrity */}
               <div>
-                <div style={{ fontWeight: 600, marginBottom: 4 }}>Change Summary</div>
+                <div style={{ fontWeight: 600, marginBottom: 4 }}>
+                  {t('submissions.detail.changeSummary')}
+                </div>
                 <div>{selected.change_summary}</div>
                 <div className="muted mono" style={{ marginTop: 6 }}>
-                  Archive SHA-256: {selected.archive_sha256.slice(0, 16)}... ·{' '}
-                  {(selected.archive_size_bytes / 1024).toFixed(1)} KB
+                  {t('submissions.detail.archiveHash', {
+                    hash: selected.archive_sha256.slice(0, 16),
+                    kb: (selected.archive_size_bytes / 1024).toFixed(1),
+                  })}
                 </div>
               </div>
 
@@ -340,13 +351,16 @@ export function SubmissionsReviewPage({
                     <AlertTriangle size={18} />
                     <div>
                       <strong>
-                        Rule KB Conflict Detected ({selected.knowledge_conflicts.length} doc
-                        {selected.knowledge_conflicts.length > 1 ? 's' : ''}):
+                        {selected.knowledge_conflicts.length === 1
+                          ? t('submissions.conflict.bannerTitle', { count: 1 })
+                          : t('submissions.conflict.bannerTitlePlural', {
+                              count: selected.knowledge_conflicts.length,
+                            })}
                       </strong>{' '}
-                      Online hot-edited Rule KB document(s) have a newer revision than the
-                      submitted pack&apos;s <code>base_revision</code>. Per governance policy,
-                      resolution defaults to <strong>Keep Live Hot-Edited Version</strong>; pack
-                      rollbacks never revert hot-edited rules.
+                      {t('submissions.conflict.bannerBodyBefore')} <code>base_revision</code>
+                      {t('submissions.conflict.bannerBodyMid')}{' '}
+                      <strong>{t('submissions.conflict.bannerKeepLiveStrong')}</strong>
+                      {t('submissions.conflict.bannerBodyAfter')}
                     </div>
                   </div>
 
@@ -386,20 +400,22 @@ export function SubmissionsReviewPage({
                         </div>
 
                         <div className="muted">
-                          Live hot-edit by <strong>{conflict.live_updated_by}</strong> at{' '}
+                          {t('submissions.conflict.liveUpdatedBy')}{' '}
+                          <strong>{conflict.live_updated_by}</strong>{' '}
+                          {t('submissions.conflict.liveUpdatedAt')}{' '}
                           <span className="mono">{conflict.live_updated_at}</span>
                         </div>
 
                         <div className="diff-grid">
                           <div className="diff-pane">
                             <div className="diff-pane-title">
-                              Live Hot-Edited Version (v{conflict.live_revision})
+                              {t('submissions.conflict.livePane', { rev: conflict.live_revision })}
                             </div>
                             <pre>{conflict.live_content_md}</pre>
                           </div>
                           <div className="diff-pane">
                             <div className="diff-pane-title">
-                              Submitted Pack Draft (base v{conflict.base_revision})
+                              {t('submissions.conflict.submittedPane', { rev: conflict.base_revision })}
                             </div>
                             <pre>{conflict.submitted_content_md}</pre>
                           </div>
@@ -409,7 +425,7 @@ export function SubmissionsReviewPage({
                           <div
                             className="radio-group-row"
                             role="radiogroup"
-                            aria-label={`Resolution for ${conflict.doc_id}`}
+                            aria-label={t('submissions.conflict.radioAria', { docId: conflict.doc_id })}
                           >
                             <label
                               className={`radio-option ${
@@ -425,7 +441,7 @@ export function SubmissionsReviewPage({
                                   handleResolutionChange(conflict.doc_id, 'keep_live')
                                 }
                               />
-                              Keep Live Hot-Edited Version (Recommended)
+                              {t('submissions.conflict.keepLive')}
                             </label>
                             <label
                               className={`radio-option ${
@@ -441,12 +457,12 @@ export function SubmissionsReviewPage({
                                   handleResolutionChange(conflict.doc_id, 'overwrite')
                                 }
                               />
-                              Overwrite with Submitted Doc
+                              {t('submissions.conflict.overwrite')}
                             </label>
                           </div>
                         ) : (
                           <div className="muted">
-                            Applied resolution:{' '}
+                            {t('submissions.conflict.applied')}{' '}
                             <strong className="mono">{currentChoice}</strong>
                           </div>
                         )}
@@ -468,11 +484,13 @@ export function SubmissionsReviewPage({
                 >
                   <h3 className="card-title" style={{ fontSize: 14 }}>
                     <ShieldCheck size={15} />
-                    5-Gate Pre-Submission Validation
+                    {t('submissions.checks.title')}
                   </h3>
                   <span className={`badge ${allChecksPassed ? 'badge-ok' : 'badge-danger'}`}>
-                    {selected.validation_checks.filter((c) => c.passed).length}/
-                    {selected.validation_checks.length} Passed
+                    {t('submissions.checks.passed', {
+                      passed: selected.validation_checks.filter((c) => c.passed).length,
+                      total: selected.validation_checks.length,
+                    })}
                   </span>
                 </div>
                 <div className="list-stack">
@@ -515,25 +533,27 @@ export function SubmissionsReviewPage({
                 >
                   <h3 className="card-title" style={{ fontSize: 14 }}>
                     <FlaskConical size={15} />
-                    Local Simulation Fixture Summary
+                    {t('submissions.sim.title')}
                   </h3>
                   <span
                     className={`badge ${
                       selected.simulation_summary.failed_cases === 0 ? 'badge-ok' : 'badge-danger'
                     }`}
                   >
-                    {selected.simulation_summary.passed_cases}/
-                    {selected.simulation_summary.total_cases} Passed
+                    {t('submissions.sim.passed', {
+                      passed: selected.simulation_summary.passed_cases,
+                      total: selected.simulation_summary.total_cases,
+                    })}
                   </span>
                 </div>
                 <div className="table-wrap">
                   <table className="data-table">
                     <thead>
                       <tr>
-                        <th>Scenario</th>
-                        <th>Capability</th>
-                        <th>Status</th>
-                        <th>Verification Note</th>
+                        <th>{t('submissions.sim.colScenario')}</th>
+                        <th>{t('submissions.sim.colCapability')}</th>
+                        <th>{t('submissions.sim.colStatus')}</th>
+                        <th>{t('submissions.sim.colNote')}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -562,11 +582,11 @@ export function SubmissionsReviewPage({
               <div data-testid="submission-pack-diff">
                 <h3 className="card-title" style={{ fontSize: 14, marginBottom: 8 }}>
                   <FileDiff size={15} />
-                  Structured Pack Diff (vs{' '}
+                  {t('submissions.diff.titlePrefix')}{' '}
                   <span className="mono">
                     {selected.pack_diff.previous_version
                       ? `v${selected.pack_diff.previous_version}`
-                      : 'initial'}
+                      : t('submissions.diff.initial')}
                   </span>
                   )
                 </h3>
@@ -579,24 +599,24 @@ export function SubmissionsReviewPage({
                     }}
                   >
                     <div style={{ fontWeight: 600, fontSize: 12.5, marginBottom: 6 }}>
-                      Capabilities &amp; Guardrails
+                      {t('submissions.diff.capTitle')}
                     </div>
                     <div className="muted">
-                      Added:{' '}
+                      {t('submissions.diff.added')}{' '}
                       <span className="mono">
-                        {selected.pack_diff.capabilities_added.join(', ') || 'none'}
+                        {selected.pack_diff.capabilities_added.join(', ') || t('common.none')}
                       </span>
                     </div>
                     <div className="muted">
-                      Modified:{' '}
+                      {t('submissions.diff.modified')}{' '}
                       <span className="mono">
-                        {selected.pack_diff.capabilities_modified.join(', ') || 'none'}
+                        {selected.pack_diff.capabilities_modified.join(', ') || t('common.none')}
                       </span>
                     </div>
                     <div className="muted">
-                      Removed:{' '}
+                      {t('submissions.diff.removed')}{' '}
                       <span className="mono">
-                        {selected.pack_diff.capabilities_removed.join(', ') || 'none'}
+                        {selected.pack_diff.capabilities_removed.join(', ') || t('common.none')}
                       </span>
                     </div>
                     {selected.pack_diff.guardrails_summary.length > 0 && (
@@ -617,24 +637,24 @@ export function SubmissionsReviewPage({
                     }}
                   >
                     <div style={{ fontWeight: 600, fontSize: 12.5, marginBottom: 6 }}>
-                      Bindings, Cross-Pack Refs &amp; Precompiled Widgets
+                      {t('submissions.diff.bindingsTitle')}
                     </div>
                     <div className="muted">
-                      Connector Refs:{' '}
+                      {t('submissions.diff.connectorRefs')}{' '}
                       <span className="mono">
-                        {selected.pack_diff.connector_refs.join(', ') || 'none'}
+                        {selected.pack_diff.connector_refs.join(', ') || t('common.none')}
                       </span>
                     </div>
                     <div className="muted">
-                      Cross-Pack Refs:{' '}
+                      {t('submissions.diff.packRefs')}{' '}
                       <span className="mono">
-                        {selected.pack_diff.pack_refs.join(', ') || 'none'}
+                        {selected.pack_diff.pack_refs.join(', ') || t('common.none')}
                       </span>
                     </div>
                     <div className="muted" style={{ marginTop: 6 }}>
-                      Widgets:{' '}
+                      {t('submissions.diff.widgets')}{' '}
                       {selected.pack_diff.widgets_bundled.length === 0 ? (
-                        <span>none</span>
+                        <span>{t('common.none')}</span>
                       ) : (
                         selected.pack_diff.widgets_bundled.map((w) => (
                           <div key={w.slot_id} className="mono">
@@ -661,26 +681,28 @@ export function SubmissionsReviewPage({
                   <div className="form-grid">
                     <div className="form-field">
                       <label htmlFor="formal-version-input">
-                        Formal Semver Version (Required to Publish)
+                        {t('submissions.action.versionLabel')}
                       </label>
                       <input
                         id="formal-version-input"
                         data-testid="formal-version-input"
                         type="text"
                         className="input mono"
-                        placeholder="e.g. 1.2.0"
+                        placeholder={t('submissions.action.versionPlaceholder')}
                         value={formalVersion}
                         onChange={(e) => setFormalVersion(e.target.value)}
                       />
                       {formalVersion.trim() && !semverValid && (
                         <span style={{ color: '#b91c1c', fontSize: 12 }}>
-                          Must be a valid formal Semver (e.g. 1.2.0); draft versions are rejected.
+                          {t('submissions.action.versionErr')}
                         </span>
                       )}
                     </div>
 
                     <div className="form-field">
-                      <label htmlFor="target-env-select">Target Environment</label>
+                      <label htmlFor="target-env-select">
+                        {t('submissions.action.targetEnvLabel')}
+                      </label>
                       <select
                         id="target-env-select"
                         data-testid="target-env-select"
@@ -704,7 +726,9 @@ export function SubmissionsReviewPage({
                       onClick={() => void handleApprove()}
                     >
                       <CheckCircle2 size={15} />
-                      {submitting ? 'Publishing...' : 'Approve & Publish'}
+                      {submitting
+                        ? t('submissions.action.publishingBtn')
+                        : t('submissions.action.approveBtn')}
                     </button>
                   </div>
 
@@ -718,13 +742,15 @@ export function SubmissionsReviewPage({
                     }}
                   >
                     <div className="form-field">
-                      <label htmlFor="reject-reason-input">Rejection Reason</label>
+                      <label htmlFor="reject-reason-input">
+                        {t('submissions.action.rejectLabel')}
+                      </label>
                       <input
                         id="reject-reason-input"
                         data-testid="reject-reason-input"
                         type="text"
                         className="input"
-                        placeholder="Explain required fixes before rejecting submission..."
+                        placeholder={t('submissions.action.rejectPlaceholder')}
                         value={rejectReason}
                         onChange={(e) => setRejectReason(e.target.value)}
                       />
@@ -738,7 +764,7 @@ export function SubmissionsReviewPage({
                         onClick={() => void handleReject()}
                       >
                         <XCircle size={15} />
-                        Reject Submission
+                        {t('submissions.action.rejectBtn')}
                       </button>
                     </div>
                   </div>
@@ -747,16 +773,22 @@ export function SubmissionsReviewPage({
                 <div className="callout callout-ok">
                   <CheckCircle2 size={16} />
                   <div>
-                    Published as <strong>v{selected.formal_version}</strong> to{' '}
-                    <strong>{(selected.target_env ?? hubEnv).toUpperCase()}</strong> by{' '}
-                    <strong>{selected.reviewed_by ?? 'admin'}</strong>.
+                    {t('submissions.status.approvedText', {
+                      version: `v${selected.formal_version ?? ''}`,
+                      env: (selected.target_env ?? hubEnv).toUpperCase(),
+                      by: selected.reviewed_by ?? 'admin',
+                    })}
                   </div>
                 </div>
               ) : (
                 <div className="callout callout-danger">
                   <XCircle size={16} />
                   <div>
-                    <strong>Rejected by {selected.reviewed_by ?? 'admin'}:</strong>{' '}
+                    <strong>
+                      {t('submissions.status.rejectedText', {
+                        by: selected.reviewed_by ?? 'admin',
+                      })}
+                    </strong>{' '}
                     {selected.rejection_reason}
                   </div>
                 </div>
@@ -765,7 +797,7 @@ export function SubmissionsReviewPage({
           </section>
         ) : (
           <section className="card">
-            <div className="card-body muted">Select a submission from the queue to inspect.</div>
+            <div className="card-body muted">{t('submissions.detail.empty')}</div>
           </section>
         )}
       </div>

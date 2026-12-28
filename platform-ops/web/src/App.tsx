@@ -5,6 +5,7 @@ import {
 } from './api/platformClient';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
+import { useI18n } from './i18n';
 import { BillingQuotaPage } from './pages/BillingQuotaPage';
 import { DistributionPage } from './pages/DistributionPage';
 import { ModelGatewayPage } from './pages/ModelGatewayPage';
@@ -36,6 +37,7 @@ export function App({
   initialMode = 'demo',
   initialTab = 'tenants',
 }: AppProps) {
+  const { t } = useI18n();
   const client = useMemo(
     () =>
       initialClient ??
@@ -99,12 +101,12 @@ export function App({
     } catch (err) {
       notify(
         'error',
-        err instanceof Error ? err.message : '加载平台控制面数据失败',
+        err instanceof Error ? err.message : t('app.loadError'),
       );
     } finally {
       setLoading(false);
     }
-  }, [client, notify]);
+  }, [client, notify, t]);
 
   useEffect(() => {
     client.setRole(role);
@@ -118,7 +120,7 @@ export function App({
   function handleRoleChange(nextRole: VendorRole) {
     client.setRole(nextRole);
     setRole(nextRole);
-    notify('info', `已切换厂商操作角色至 ${nextRole}`);
+    notify('info', t('app.roleSwitched', { role: nextRole }));
   }
 
   function handleApiModeChange(nextMode: ApiMode) {
@@ -127,8 +129,8 @@ export function App({
     notify(
       'info',
       nextMode === 'live'
-        ? '已切换至 Live API 模式（请求 /platform/v1/*）'
-        : '已切换至本地 Demo 演练模式（确定性离线数据）',
+        ? t('app.modeSwitchedLive')
+        : t('app.modeSwitchedDemo'),
     );
   }
 
@@ -164,14 +166,14 @@ export function App({
                 className="btn btn-secondary btn-sm"
                 onClick={() => setToast(null)}
               >
-                关闭
+                {t('common.close')}
               </button>
             </div>
           )}
 
           {loading ? (
             <div className="card">
-              <div className="card-body">正在加载平台厂商控制面数据...</div>
+              <div className="card-body">{t('common.loading')}</div>
             </div>
           ) : (
             <>

@@ -18,6 +18,7 @@ import {
 import type { AssetClientLike } from '../bus/assetClient';
 import type { CustomWidgetComponent } from '../sandbox/CustomWidgetSlot';
 import { Badge, computeStructuredDiff } from '../catalog';
+import { useI18n } from '../i18n';
 import { ChatIntentView } from '../views/ChatIntentView';
 import { CollaborativeWorkspaceView } from '../views/CollaborativeWorkspaceView';
 import { ActionableInboxView, type InboxTab } from '../views/ActionableInboxView';
@@ -59,6 +60,7 @@ export function FdeWorkspaceApp({
   initialExecutions,
   initialMessages,
 }: FdeWorkspaceAppProps) {
+  const { t } = useI18n();
   const bus = useMemo(() => {
     if (stateBus) return stateBus;
     const localBus = new StateBusClient({ transportMode: 'local' });
@@ -124,8 +126,8 @@ export function FdeWorkspaceApp({
         id: `a-${Date.now() + 1}`,
         role: 'assistant',
         text: targetWs
-          ? `Prepared workspace "${targetWs.title}" via scoped MCP domain discovery.`
-          : 'Intent logged. No active workspace available.',
+          ? t('app.intentPrepared', { title: targetWs.title })
+          : t('app.intentNoWorkspace'),
         linkedWorkspaceId: targetWs?.workspaceId,
         linkedWorkspaceTitle: targetWs?.title,
         timestamp: nowLabel,
@@ -144,8 +146,8 @@ export function FdeWorkspaceApp({
         text:
           handoff.transcript ??
           (handoff.barcodeValue
-            ? `Scanned barcode ${handoff.barcodeValue}`
-            : `Captured ${handoff.kind} structured input`),
+            ? t('app.scannedBarcode', { barcode: handoff.barcodeValue })
+            : t('app.capturedStructured', { kind: handoff.kind })),
         handoff,
         linkedWorkspaceId: targetWs?.workspaceId,
         linkedWorkspaceTitle: targetWs?.title,
@@ -211,14 +213,14 @@ export function FdeWorkspaceApp({
         approvalSteps: [
           {
             id: 'step-stage',
-            label: 'Staged & CEL Guardrails Passed',
+            label: t('app.stepStaged'),
             status: 'completed',
             actor: workspace.ownerId,
             timestamp: new Date().toISOString(),
           },
           {
             id: 'step-approve',
-            label: 'Awaiting Detached Human Approval',
+            label: t('app.stepAwaitingApproval'),
             status: 'active',
             actor: 'ROUTE_DOMAIN_APPROVER',
           },
@@ -266,9 +268,9 @@ export function FdeWorkspaceApp({
             baseSnapshot: target.baseSnapshot,
             finalSnapshot: target.frozenSnapshot,
             approvalSteps: [
-              { id: 'c1', label: 'CEL Guardrails Verified', status: 'completed' },
-              { id: 'c2', label: 'Human Approval Confirmed', status: 'completed' },
-              { id: 'c3', label: 'Single Write Executed & Readback Verified', status: 'completed' },
+              { id: 'c1', label: t('app.stepCelVerified'), status: 'completed' },
+              { id: 'c2', label: t('app.stepHumanConfirmed'), status: 'completed' },
+              { id: 'c3', label: t('app.stepSingleWriteDone'), status: 'completed' },
             ],
             createdAt: target.createdAt,
             updatedAt: new Date().toISOString(),
@@ -292,11 +294,20 @@ export function FdeWorkspaceApp({
 
   return (
     <div className="fde-app" data-testid="fde-workspace-app">
-      <aside className="fde-sidebar" aria-label="Primary Navigation">
+      <aside className="fde-sidebar" aria-label={t('app.navAria')}>
         <div className="fde-brand">
-          <div>
-            <div className="fde-brand-title">FDE Workspace</div>
-            <div className="fde-brand-sub">Unified A2UI Renderer</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <img
+              src="/icon.svg"
+              alt=""
+              width={30}
+              height={30}
+              style={{ display: 'block', borderRadius: 7, flexShrink: 0 }}
+            />
+            <div>
+              <div className="fde-brand-title">{t('app.brandTitle')}</div>
+              <div className="fde-brand-sub">{t('app.brandSub')}</div>
+            </div>
           </div>
           <Badge tone="info">{hostLevel}</Badge>
         </div>
@@ -310,7 +321,7 @@ export function FdeWorkspaceApp({
           >
             <span className="fde-nav-btn-left">
               <MessageSquare size={15} />
-              Chat &amp; Intent
+              {t('app.nav.chat')}
             </span>
           </button>
 
@@ -322,7 +333,7 @@ export function FdeWorkspaceApp({
           >
             <span className="fde-nav-btn-left">
               <LayoutPanelLeft size={15} />
-              Workspace
+              {t('app.nav.workspace')}
             </span>
             <Badge tone="neutral">{workspaces.length}</Badge>
           </button>
@@ -335,7 +346,7 @@ export function FdeWorkspaceApp({
           >
             <span className="fde-nav-btn-left">
               <Inbox size={15} />
-              Actionable Inbox
+              {t('app.nav.inbox')}
             </span>
             {pendingInboxCount > 0 && <Badge tone="warning">{pendingInboxCount}</Badge>}
           </button>
@@ -348,7 +359,7 @@ export function FdeWorkspaceApp({
           >
             <span className="fde-nav-btn-left">
               <History size={15} />
-              Execution &amp; Audit
+              {t('app.nav.audit')}
             </span>
             <Badge tone="neutral">{executions.length}</Badge>
           </button>

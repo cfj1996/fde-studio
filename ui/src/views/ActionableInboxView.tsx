@@ -9,6 +9,7 @@ import {
   computeStructuredDiff,
 } from '../catalog';
 import { A2UISurfaceRenderer } from '../renderer/A2UISurfaceRenderer';
+import { useI18n } from '../i18n';
 
 export type InboxTab = 'drafts' | 'approvals' | 'alerts';
 
@@ -33,6 +34,7 @@ export function ActionableInboxView({
   onRejectChange,
   onOpenAlertDraft,
 }: ActionableInboxViewProps) {
+  const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<InboxTab>(defaultTab);
   const [selectedApprovalId, setSelectedApprovalId] = useState<string | null>(
     approvals[0]?.changeId ?? null,
@@ -47,14 +49,14 @@ export function ActionableInboxView({
     <div className="fde-stack" data-testid="view-actionable-inbox">
       <div className="fde-row-between">
         <div>
-          <h2 style={{ margin: 0, fontSize: 18 }}>Actionable Inbox</h2>
+          <h2 style={{ margin: 0, fontSize: 18 }}>{t('inbox.title')}</h2>
           <div className="fde-muted">
-            Zero-chat entry point for unfinished drafts, frozen read-only approvals, and proactive patrol alerts.
+            {t('inbox.subtitle')}
           </div>
         </div>
       </div>
 
-      <div className="fde-tabs" role="tablist" aria-label="Actionable Inbox Tabs">
+      <div className="fde-tabs" role="tablist" aria-label={t('inbox.tabsAria')}>
         <button
           type="button"
           role="tab"
@@ -63,7 +65,7 @@ export function ActionableInboxView({
           onClick={() => setActiveTab('drafts')}
         >
           <FileEdit size={14} />
-          My Drafts
+          {t('inbox.tabDrafts')}
           <Badge tone="neutral">{drafts.length}</Badge>
         </button>
         <button
@@ -74,7 +76,7 @@ export function ActionableInboxView({
           onClick={() => setActiveTab('approvals')}
         >
           <ShieldCheck size={14} />
-          Pending My Approval
+          {t('inbox.tabApprovals')}
           <Badge tone={pendingApprovals.length > 0 ? 'warning' : 'neutral'}>
             {pendingApprovals.length}
           </Badge>
@@ -87,7 +89,7 @@ export function ActionableInboxView({
           onClick={() => setActiveTab('alerts')}
         >
           <BellRing size={14} />
-          Proactive Alert Inbox
+          {t('inbox.tabAlerts')}
           <Badge tone={alerts.length > 0 ? 'danger' : 'neutral'}>{alerts.length}</Badge>
         </button>
       </div>
@@ -97,8 +99,8 @@ export function ActionableInboxView({
         <div className="fde-stack" data-testid="inbox-tab-drafts">
           {drafts.length === 0 ? (
             <EmptyState
-              title="No active drafts"
-              description="Uncommitted workspaces will appear here automatically so you can resume across desktop and mobile."
+              title={t('inbox.draftsEmptyTitle')}
+              description={t('inbox.draftsEmptyDesc')}
             />
           ) : (
             drafts.map((ws) => {
@@ -110,10 +112,16 @@ export function ActionableInboxView({
                       <span style={{ fontWeight: 600 }}>{ws.title}</span>
                       <Badge tone="info">{ws.namespace}</Badge>
                       <Badge tone="neutral">v{ws.version}</Badge>
-                      {diffCount > 0 && <Badge tone="warning">{diffCount} pending changes</Badge>}
+                      {diffCount > 0 && (
+                        <Badge tone="warning">{t('inbox.pendingChanges', { count: diffCount })}</Badge>
+                      )}
                     </div>
                     <div className="fde-muted" style={{ marginTop: 3 }}>
-                      Workspace <span className="fde-mono">{ws.workspaceId}</span> · Pack {ws.packVersion} · Updated {ws.updatedAt}
+                      {t('inbox.draftMeta', {
+                        workspaceId: ws.workspaceId,
+                        packVersion: ws.packVersion,
+                        updatedAt: ws.updatedAt,
+                      })}
                     </div>
                   </div>
                   <button
@@ -121,7 +129,7 @@ export function ActionableInboxView({
                     className="fde-btn fde-btn-primary fde-btn-sm"
                     onClick={() => onResumeDraft(ws.workspaceId)}
                   >
-                    Resume Editing
+                    {t('inbox.resumeEditing')}
                   </button>
                 </div>
               );
@@ -135,8 +143,8 @@ export function ActionableInboxView({
         <div className="fde-stack" data-testid="inbox-tab-approvals">
           {approvals.length === 0 ? (
             <EmptyState
-              title="No pending approvals"
-              description="High-risk changes routed by CEL approval policies will appear here with frozen read-only snapshots."
+              title={t('inbox.approvalsEmptyTitle')}
+              description={t('inbox.approvalsEmptyDesc')}
             />
           ) : (
             <>
@@ -168,11 +176,11 @@ export function ActionableInboxView({
                   <div className="fde-card fde-stack">
                     <div className="fde-row-between">
                       <span style={{ fontWeight: 600, fontSize: 13 }}>
-                        Frozen Surface Visual Verification (Read-Only)
+                        {t('inbox.frozenVisualTitle')}
                       </span>
                       <Badge tone="purple">
                         <Lock size={11} />
-                        Immutable Snapshot · {activeApproval.packVersion}
+                        {t('inbox.immutableSnapshot', { packVersion: activeApproval.packVersion })}
                       </Badge>
                     </div>
                     <A2UISurfaceRenderer
@@ -196,8 +204,8 @@ export function ActionableInboxView({
         <div className="fde-stack" data-testid="inbox-tab-alerts">
           {alerts.length === 0 ? (
             <EmptyState
-              title="No proactive alerts"
-              description="Cron and Webhook patrol triggers will pre-open drafts and deliver actionable cards here."
+              title={t('inbox.alertsEmptyTitle')}
+              description={t('inbox.alertsEmptyDesc')}
             />
           ) : (
             alerts.map((alert) => (
@@ -220,7 +228,7 @@ export function ActionableInboxView({
                   </div>
                   <div style={{ fontSize: 13, color: 'var(--fde-text-secondary)' }}>{alert.summary}</div>
                   <div className="fde-muted">
-                    Trigger <span className="fde-mono">{alert.triggerId}</span> · {alert.createdAt}
+                    {t('inbox.triggerLabel', { triggerId: alert.triggerId, createdAt: alert.createdAt })}
                   </div>
                 </div>
                 <button
@@ -238,12 +246,12 @@ export function ActionableInboxView({
 
       <ConfirmModal
         open={Boolean(rejectTargetId)}
-        title="Reject Staged Change"
-        message="Rejecting this change cancels execution and records your audit reason in PostgreSQL."
+        title={t('inbox.rejectTitle')}
+        message={t('inbox.rejectMessage')}
         tone="danger"
-        confirmLabel="Reject Change"
+        confirmLabel={t('inbox.rejectConfirm')}
         requireReason
-        reasonPlaceholder="Explain why this change is rejected..."
+        reasonPlaceholder={t('inbox.rejectPlaceholder')}
         onConfirm={(reason) => {
           if (rejectTargetId) {
             onRejectChange(rejectTargetId, reason);

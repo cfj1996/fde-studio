@@ -14,6 +14,7 @@ import {
   type StepSpec,
 } from '../../types/packContract';
 import { serializeYaml } from '../../utils/packSerializer';
+import { useI18n } from '../../i18n';
 
 export interface NestedPipelineEditorProps {
   pack: BusinessPack;
@@ -192,6 +193,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
   onMoveUp,
   onMoveDown,
 }) => {
+  const { t } = useI18n();
   const firstQueryEp = endpointOptions.find((e) => e.kind === 'query');
   const effectiveInsideLoop = insideLoop || step.op === 'for_each' || step.op === 'paginate';
 
@@ -288,7 +290,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
           />
           {effectiveInsideLoop && (
             <span className="pill pill-warn" title="Mutations are physically disabled inside loops">
-              Read-Only Loop Scope
+              {t('pipe.readOnlyLoop')}
             </span>
           )}
         </div>
@@ -309,7 +311,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
             onClick={onDelete}
             aria-label={`Delete step ${step.id}`}
           >
-            Remove
+            {t('common.remove')}
           </button>
         </div>
       </div>
@@ -319,15 +321,15 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
         <div className="bound-box">
           <div className="form-grid-2">
             <label>
-              <span>Declared Endpoint or Cross-Pack Read-Only Export (Zero Raw URLs)</span>
+              <span>{t('pipe.callTarget')}</span>
               <select
                 aria-label={`Call Target for ${step.id}`}
                 data-testid={`call-target-${step.id}`}
                 value={selectedCallValue}
                 onChange={(e) => handleCallTargetChange(e.target.value)}
               >
-                <option value="">-- Select declared target --</option>
-                <optgroup label="Connector Endpoints (Read-Only Query Allowed)">
+                <option value="">{t('pipe.selectTarget')}</option>
+                <optgroup label={t('pipe.optgroupEndpoints')}>
                   {endpointOptions.map((ep) => (
                     <option
                       key={ep.key}
@@ -344,7 +346,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
                   ))}
                 </optgroup>
                 {exportOptions.length > 0 && (
-                  <optgroup label="Cross-Pack Read-Only Exports (pack_refs)">
+                  <optgroup label={t('pipe.optgroupExports')}>
                     {exportOptions.map((exp) => (
                       <option key={exp.key} value={exp.key}>
                         {exp.label}
@@ -357,7 +359,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
 
             <div className="form-grid-3">
               <label>
-                <span>Timeout (≤30s)</span>
+                <span>{t('pipe.stepTimeout')}</span>
                 <input
                   type="text"
                   className="mono"
@@ -367,7 +369,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
                 />
               </label>
               <label>
-                <span>Retry (0..{MAX_READ_ONLY_RETRIES})</span>
+                <span>{t('pipe.stepRetry', { max: MAX_READ_ONLY_RETRIES })}</span>
                 <input
                   type="number"
                   min={0}
@@ -383,7 +385,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
                 />
               </label>
               <label>
-                <span>On Error</span>
+                <span>{t('pipe.stepOnError')}</span>
                 <select
                   aria-label={`On Error for ${step.id}`}
                   value={step.on_error || 'fail'}
@@ -406,14 +408,14 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
 
           {mutationViolation && (
             <div className="inline-error top-gap" role="alert">
-              Mutation endpoint is forbidden inside query pipeline / loop. Select a read-only query endpoint.
+              {t('pipe.mutationViolation')}
             </div>
           )}
 
           {/* Params mapping with upstream autocomplete */}
           <div className="top-gap">
             <div className="inline-header">
-              <span className="small muted">Params (CEL expressions with upstream autocomplete)</span>
+              <span className="small muted">{t('pipe.paramsHint')}</span>
               <button
                 type="button"
                 className="btn-sm btn-secondary"
@@ -427,7 +429,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
                   })
                 }
               >
-                + Param
+                {t('pipe.addParam')}
               </button>
             </div>
             {paramEntries.map(([k, v]) => (
@@ -476,7 +478,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
 
           {step.on_error === 'fallback' && (
             <label className="top-gap">
-              <span>Fallback JSON Value</span>
+              <span>{t('pipe.fallbackJson')}</span>
               <textarea
                 rows={2}
                 className="mono code-area"
@@ -504,7 +506,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
         <div className="bound-box">
           <div className="form-grid-2">
             <label>
-              <span>Items Expression (CEL list)</span>
+              <span>{t('pipe.itemsExpr')}</span>
               <input
                 type="text"
                 className="mono"
@@ -515,7 +517,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
               />
             </label>
             <label>
-              <span>Item Variable Name</span>
+              <span>{t('pipe.itemVar')}</span>
               <input
                 type="text"
                 className="mono"
@@ -529,7 +531,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
           <div className="form-grid-2 top-gap">
             <label>
               <span>
-                Max Items Hard Cap (1..{MAX_FOR_EACH_ITEMS}):{' '}
+                {t('pipe.maxItemsCap', { max: MAX_FOR_EACH_ITEMS })}{' '}
                 <strong data-testid={`for-each-max-items-val-${step.id}`}>
                   {clampInt(step.max_items ?? 20, 1, MAX_FOR_EACH_ITEMS)}
                 </strong>
@@ -551,7 +553,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
             </label>
             <label>
               <span>
-                Concurrency Hard Cap (1..{MAX_FOR_EACH_CONCURRENCY}):{' '}
+                {t('pipe.concurrencyCap', { max: MAX_FOR_EACH_CONCURRENCY })}{' '}
                 <strong data-testid={`for-each-concurrency-val-${step.id}`}>
                   {clampInt(step.concurrency ?? 3, 1, MAX_FOR_EACH_CONCURRENCY)}
                 </strong>
@@ -575,7 +577,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
 
           <div className="top-gap">
             <div className="inline-header">
-              <span className="small muted">Loop Body Steps (mutations disabled)</span>
+              <span className="small muted">{t('pipe.loopBodyHint')}</span>
               <div className="button-strip">
                 {(['call', 'sequence', 'switch'] as StepOp[]).map((op) => (
                   <button
@@ -620,7 +622,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
         <div className="bound-box">
           <div className="form-grid-2">
             <label>
-              <span>Paginate Read-Only Endpoint (mutations disabled)</span>
+              <span>{t('pipe.paginateTarget')}</span>
               <select
                 aria-label={`Paginate Target for ${step.id}`}
                 data-testid={`paginate-target-${step.id}`}
@@ -631,7 +633,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
                 }
                 onChange={(e) => handleCallTargetChange(e.target.value)}
               >
-                <option value="">-- Select query endpoint --</option>
+                <option value="">{t('pipe.selectQueryEp')}</option>
                 {endpointOptions.map((ep) => (
                   <option
                     key={ep.key}
@@ -646,7 +648,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
             </label>
             <label>
               <span>
-                Max Pages Hard Cap (1..{MAX_PAGINATE_PAGES}):{' '}
+                {t('pipe.maxPagesCap', { max: MAX_PAGINATE_PAGES })}{' '}
                 <strong data-testid={`paginate-max-pages-val-${step.id}`}>
                   {clampInt(step.max_pages ?? 5, 1, MAX_PAGINATE_PAGES)}
                 </strong>
@@ -669,7 +671,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
           </div>
           <div className="form-grid-3 top-gap">
             <label>
-              <span>Cursor Expr</span>
+              <span>{t('pipe.cursorExpr')}</span>
               <input
                 type="text"
                 className="mono"
@@ -679,7 +681,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
               />
             </label>
             <label>
-              <span>Cursor Param</span>
+              <span>{t('pipe.cursorParam')}</span>
               <input
                 type="text"
                 className="mono"
@@ -689,7 +691,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
               />
             </label>
             <label>
-              <span>Items Path</span>
+              <span>{t('pipe.itemsPath')}</span>
               <input
                 type="text"
                 className="mono"
@@ -707,8 +709,8 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
           <div className="inline-header">
             <span className="small muted">
               {step.op === 'parallel'
-                ? 'Concurrent Parallel Branches'
-                : 'Sequential Child Steps'}
+                ? t('pipe.parallelBranches')
+                : t('pipe.seqChildren')}
             </span>
             <div className="button-strip">
               {ALL_STEP_OPS.map((op) => (
@@ -754,7 +756,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
       {step.op === 'switch' && (
         <div className="bound-box">
           <div className="inline-header">
-            <span className="small muted">Switch CEL Cases &amp; Default Slot</span>
+            <span className="small muted">{t('pipe.switchCasesHint')}</span>
             <button
               type="button"
               className="btn-sm btn-secondary"
@@ -765,7 +767,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
                 })
               }
             >
-              + Add Case
+              {t('pipe.addCase')}
             </button>
           </div>
 
@@ -774,7 +776,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
               <div key={`case_${cIdx}`} className="sub-card">
                 <div className="inline-header">
                   <label style={{ flex: 1 }}>
-                    <span>Case #{cIdx + 1} When (CEL bool)</span>
+                    <span>{t('pipe.caseWhen', { idx: cIdx + 1 })}</span>
                     <input
                       type="text"
                       className="mono"
@@ -800,7 +802,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
                       onChange({ ...step, cases: nextCases });
                     }}
                   >
-                    + Call Step
+                    {t('pipe.addCallStep')}
                   </button>
                   <button
                     type="button"
@@ -864,7 +866,7 @@ const StepBlockNode: React.FC<StepBlockProps> = ({
                     });
                   }}
                 >
-                  + Default Call
+                  {t('pipe.addDefaultCall')}
                 </button>
               </div>
               {(step.default ?? []).map((child, dIdx) => (
@@ -908,6 +910,7 @@ export const NestedPipelineEditor: React.FC<NestedPipelineEditorProps> = ({
   packDepsLock,
   onChangeCapability,
 }) => {
+  const { t } = useI18n();
   const pipeline: PipelineSpec = capability.query_pipeline ?? {
     timeout: '15s',
     steps: [],
@@ -1145,14 +1148,13 @@ export const NestedPipelineEditor: React.FC<NestedPipelineEditorProps> = ({
       <div className="card">
         <div className="card-header-row">
           <div>
-            <h3>6-Operator Read-Only Query Pipeline (1:1 Go StepSpec)</h3>
+            <h3>{t('pipe.title')}</h3>
             <div className="muted small">
-              Structured nested blocks eliminate graph cycles. Mutations are disabled inside query
-              pipelines and loops.
+              {t('pipe.desc')}
             </div>
           </div>
           <label style={{ width: 130 }}>
-            <span className="small muted">Pipeline Timeout</span>
+            <span className="small muted">{t('pipe.timeout')}</span>
             <input
               type="text"
               className="mono"
@@ -1183,9 +1185,7 @@ export const NestedPipelineEditor: React.FC<NestedPipelineEditorProps> = ({
             <div className="pipeline-list" data-testid="pipeline-steps-tree">
               {pipeline.steps.length === 0 && (
                 <div className="sub-card muted small">
-                  No pipeline steps yet. Add a <code>call</code>, <code>parallel</code>,{' '}
-                  <code>for_each</code>, <code>paginate</code>, <code>switch</code>, or{' '}
-                  <code>sequence</code> block above.
+                  {t('pipe.empty')}
                 </div>
               )}
               {pipeline.steps.map((step, idx) => (
@@ -1221,7 +1221,7 @@ export const NestedPipelineEditor: React.FC<NestedPipelineEditorProps> = ({
             {/* Pipeline Output Mapping */}
             <div className="sub-card top-gap">
               <div className="inline-header">
-                <strong className="small">Pipeline Output Mapping (output.*)</strong>
+                <strong className="small">{t('pipe.outputMapping')}</strong>
                 <button
                   type="button"
                   className="btn-sm btn-secondary"
@@ -1235,7 +1235,7 @@ export const NestedPipelineEditor: React.FC<NestedPipelineEditorProps> = ({
                     })
                   }
                 >
-                  + Output Field
+                  {t('pipe.addOutputField')}
                 </button>
               </div>
               {outputEntries.map(([k, v]) => (
@@ -1286,8 +1286,8 @@ export const NestedPipelineEditor: React.FC<NestedPipelineEditorProps> = ({
           {/* Right: Live Synced Standard YAML */}
           <div className="sub-card" style={{ position: 'sticky', top: 12 }}>
             <div className="inline-header">
-              <strong className="small">Live Synced Standard YAML (Go pack.yaml)</strong>
-              <span className="pill pill-ok">{allStepIds.size} steps</span>
+              <strong className="small">{t('pipe.liveYamlTitle')}</strong>
+              <span className="pill pill-ok">{t('pipe.stepsCount', { count: allStepIds.size })}</span>
             </div>
             <pre
               className="preview-code mono"
@@ -1304,27 +1304,26 @@ export const NestedPipelineEditor: React.FC<NestedPipelineEditorProps> = ({
       <div className="card single-write-card" data-testid="single-write-section">
         <div className="card-header-row">
           <div>
-            <h3>Single-Write Endpoint Contract (Physically Separated)</h3>
+            <h3>{t('pipe.singleWrite.title')}</h3>
             <div className="muted small">
-              Hard invariant: at most <strong>1 mutation endpoint</strong> per capability. Cross-pack
-              writes must use Handoff Edges with separate human approval.
+              {t('pipe.singleWrite.desc')}
             </div>
           </div>
           <span className="pill pill-warn" data-testid="single-write-cap-badge">
-            Max 1 Mutation Endpoint
+            {t('pipe.singleWrite.badge')}
           </span>
         </div>
 
         <div className="form-grid-2">
           <label>
-            <span>Single Mutation Endpoint (save_endpoint)</span>
+            <span>{t('pipe.singleWrite.saveLabel')}</span>
             <select
               aria-label="Single Write Mutation Endpoint"
               data-testid="save-endpoint-select"
               value={selectedSaveKey}
               onChange={(e) => handleSaveEndpointChange(e.target.value)}
             >
-              <option value="">(None — Read-Only Capability)</option>
+              <option value="">{t('pipe.singleWrite.saveNone')}</option>
               {mutationEndpoints.map((ep) => (
                 <option key={ep.key} value={ep.key}>
                   {ep.label}
@@ -1334,14 +1333,14 @@ export const NestedPipelineEditor: React.FC<NestedPipelineEditorProps> = ({
           </label>
 
           <label>
-            <span>Optional Readback Verification Endpoint (readback_endpoint)</span>
+            <span>{t('pipe.singleWrite.readbackLabel')}</span>
             <select
               aria-label="Readback Query Endpoint"
               data-testid="readback-endpoint-select"
               value={selectedReadbackKey}
               onChange={(e) => handleReadbackEndpointChange(e.target.value)}
             >
-              <option value="">(None)</option>
+              <option value="">({t('common.none')})</option>
               {queryEndpoints.map((ep) => (
                 <option key={ep.key} value={ep.key}>
                   {ep.label}
@@ -1353,7 +1352,7 @@ export const NestedPipelineEditor: React.FC<NestedPipelineEditorProps> = ({
 
         <div className="form-grid-2 top-gap">
           <label>
-            <span>Business Object Key Expression (CEL)</span>
+            <span>{t('pipe.singleWrite.bizKeyLabel')}</span>
             <input
               type="text"
               className="mono"
@@ -1383,8 +1382,7 @@ export const NestedPipelineEditor: React.FC<NestedPipelineEditorProps> = ({
               }
             />
             <span>
-              Idempotent write (if unchecked, timeout locks to <code>manual_review</code> with{' '}
-              <code>retry=0</code>)
+              {t('pipe.singleWrite.idempotentLabel')}
             </span>
           </label>
         </div>
@@ -1394,22 +1392,20 @@ export const NestedPipelineEditor: React.FC<NestedPipelineEditorProps> = ({
       <div className="card" data-testid="atomic-actions-section">
         <div className="card-header-row">
           <div>
-            <h3>Domain Atomic Actions (atomic_actions[])</h3>
+            <h3>{t('pipe.atomic.title')}</h3>
             <div className="muted small">
-              Bind UI actions by stable semantic entity ID — raw array-index patches (e.g.{' '}
-              <code>items[0]</code>) are forbidden.
+              {t('pipe.atomic.desc')}
             </div>
           </div>
           <button type="button" className="btn-sm" onClick={addAtomicAction}>
-            + Add Atomic Action
+            {t('pipe.atomic.addBtn')}
           </button>
         </div>
 
         <div className="action-list">
           {atomicActions.length === 0 && (
             <div className="muted small">
-              No atomic actions declared yet. A2UI Surface buttons can only bind to declared atomic
-              actions.
+              {t('pipe.atomic.empty')}
             </div>
           )}
           {atomicActions.map((act, idx) => {
@@ -1422,7 +1418,7 @@ export const NestedPipelineEditor: React.FC<NestedPipelineEditorProps> = ({
               >
                 <div className="form-grid-4">
                   <label>
-                    <span>Stable Semantic Action ID</span>
+                    <span>{t('pipe.atomic.idLabel')}</span>
                     <input
                       type="text"
                       className="mono"
@@ -1432,7 +1428,7 @@ export const NestedPipelineEditor: React.FC<NestedPipelineEditorProps> = ({
                     />
                   </label>
                   <label>
-                    <span>Target Path (No Array Index)</span>
+                    <span>{t('pipe.atomic.targetPathLabel')}</span>
                     <input
                       type="text"
                       className="mono"
@@ -1442,7 +1438,7 @@ export const NestedPipelineEditor: React.FC<NestedPipelineEditorProps> = ({
                     />
                   </label>
                   <label>
-                    <span>Update Expr (CEL)</span>
+                    <span>{t('pipe.atomic.updateExprLabel')}</span>
                     <input
                       type="text"
                       className="mono"
@@ -1458,12 +1454,12 @@ export const NestedPipelineEditor: React.FC<NestedPipelineEditorProps> = ({
                       className="btn-sm btn-danger-ghost"
                       onClick={() => removeAtomicAction(idx)}
                     >
-                      Remove
+                      {t('common.remove')}
                     </button>
                   </div>
                 </div>
                 <label className="top-gap">
-                  <span>Description</span>
+                  <span>{t('pipe.atomic.descLabel')}</span>
                   <input
                     type="text"
                     aria-label={`Atomic Action ${idx + 1} Description`}
@@ -1473,8 +1469,7 @@ export const NestedPipelineEditor: React.FC<NestedPipelineEditorProps> = ({
                 </label>
                 {hasIndexPatch && (
                   <div className="inline-error top-gap" role="alert">
-                    Array-index patch detected in <code>{act.target_path}</code>. Use a stable
-                    semantic entity ID (e.g. <code>skuId</code> / <code>order_id</code>) instead.
+                    {t('pipe.atomic.indexWarn', { path: act.target_path ?? '' })}
                   </div>
                 )}
               </div>

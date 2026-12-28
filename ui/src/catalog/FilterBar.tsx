@@ -1,4 +1,5 @@
 import { RotateCcw, Search } from 'lucide-react';
+import { useI18n } from '../i18n';
 
 export interface FilterOption {
   label: string;
@@ -23,12 +24,14 @@ export interface FilterBarProps {
 
 export function FilterBar({
   searchQuery,
-  searchPlaceholder = 'Search by ID, name, or trace...',
+  searchPlaceholder,
   onSearchChange,
   facets = [],
   onFacetChange,
   onReset,
 }: FilterBarProps) {
+  const { t } = useI18n();
+  const resolvedPlaceholder = searchPlaceholder ?? t('filterBar.defaultPlaceholder');
   const hasFilters = Boolean(searchQuery) || facets.some((f) => f.value !== '' && f.value !== 'all');
 
   return (
@@ -50,8 +53,8 @@ export function FilterBar({
             type="search"
             className="fde-input"
             style={{ paddingLeft: 30 }}
-            aria-label={searchPlaceholder}
-            placeholder={searchPlaceholder}
+            aria-label={resolvedPlaceholder}
+            placeholder={resolvedPlaceholder}
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
           />
@@ -82,7 +85,7 @@ export function FilterBar({
         {onReset && hasFilters && (
           <button type="button" className="fde-btn fde-btn-ghost fde-btn-sm" onClick={onReset}>
             <RotateCcw size={13} />
-            Reset
+            {t('common.reset')}
           </button>
         )}
       </div>

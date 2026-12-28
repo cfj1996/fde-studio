@@ -4,6 +4,7 @@ import type {
   PackDepsLock,
   PackValidationError,
 } from '../../types/packContract';
+import { useI18n } from '../../i18n';
 
 export type RightDrawerTab = 'inspector' | 'ai' | 'diagnostics' | 'git' | null;
 
@@ -177,13 +178,6 @@ export interface RightDynamicDrawerProps {
   renderGitDrawer?: () => React.ReactNode;
 }
 
-const DRAWER_TABS: Array<{ id: Exclude<RightDrawerTab, null>; label: string }> = [
-  { id: 'inspector', label: 'Inspector' },
-  { id: 'diagnostics', label: 'Diagnostics' },
-  { id: 'ai', label: 'AI Copilot' },
-  { id: 'git', label: 'Git & Submit' },
-];
-
 export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
   pack,
   depsLock,
@@ -199,16 +193,23 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
   renderAiDrawer,
   renderGitDrawer,
 }) => {
+  const { t } = useI18n();
   if (activeDrawer === null) {
     return null;
   }
+
+  const drawerTabs: Array<{ id: Exclude<RightDrawerTab, null>; label: string }> = [
+    { id: 'inspector', label: t('drawer.tab.inspector') },
+    { id: 'diagnostics', label: t('drawer.tab.diagnostics') },
+    { id: 'ai', label: t('drawer.tab.ai') },
+    { id: 'git', label: t('drawer.tab.git') },
+  ];
 
   const renderInspectorBody = () => {
     if (!selectedNodeRef) {
       return (
         <div className="sub-card muted small" data-testid="inspector-empty">
-          Select any node or edge in the L1 Topology Graph or Left Asset Tree to inspect its contract,
-          permissions, guardrails, and handoff edges.
+          {t('drawer.inspector.empty')}
         </div>
       );
     }
@@ -217,7 +218,7 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
       case 'capability': {
         const cap = pack.capabilities[selectedNodeRef.id];
         if (!cap) {
-          return <div className="notice-warn">Capability "{selectedNodeRef.id}" not found.</div>;
+          return <div className="notice-warn">{t('drawer.inspector.capNotFound', { id: selectedNodeRef.id })}</div>;
         }
         const capErrors = diagnostics.filter(
           (e) =>
@@ -228,9 +229,9 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="inspector-capability">
             <div className="sub-card">
               <div className="card-header-row" style={{ marginBottom: 6 }}>
-                <span className="pill pill-info">Capability</span>
+                <span className="pill pill-info">{t('drawer.inspector.capability')}</span>
                 <span className={capErrors.length === 0 ? 'pill pill-ok' : 'pill pill-danger'}>
-                  {capErrors.length === 0 ? 'Lint OK' : `${capErrors.length} Lint Issue(s)`}
+                  {capErrors.length === 0 ? t('drawer.inspector.lintOk') : t('drawer.inspector.lintIssues', { count: capErrors.length })}
                 </span>
               </div>
               <div style={{ fontWeight: 700, fontSize: 15 }}>{cap.name || selectedNodeRef.id}</div>
@@ -247,14 +248,14 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
                   data-testid="inspector-drill-down-btn"
                   onClick={() => onDrillDownCapability(selectedNodeRef.id)}
                 >
-                  Open in L2 Node Editor
+                  {t('drawer.inspector.openL2')}
                 </button>
               </div>
             </div>
 
             <div className="sub-card">
               <div className="small" style={{ fontWeight: 700, marginBottom: 6 }}>
-                Entities &amp; Permissions
+                {t('drawer.inspector.entitiesPerms')}
               </div>
               <div className="tag-list">
                 {(cap.entities ?? []).length > 0 ? (
@@ -264,11 +265,11 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
                     </span>
                   ))
                 ) : (
-                  <span className="muted small">No entities declared</span>
+                  <span className="muted small">{t('drawer.inspector.noEntities')}</span>
                 )}
               </div>
               <div className="small muted">
-                Required ({cap.required_permissions?.match ?? 'ALL'}):{' '}
+                {t('drawer.inspector.required', { match: cap.required_permissions?.match ?? 'ALL' })}{' '}
                 <span className="mono">
                   {(cap.required_permissions?.keys ?? [])
                     .map((k) =>
@@ -276,26 +277,26 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
                         ? `${cap.required_permissions.connector_id}::${k}`
                         : k,
                     )
-                    .join(', ') || 'None'}
+                    .join(', ') || t('common.none')}
                 </span>
               </div>
               {cap.approval_route_expr && (
                 <div className="small muted" style={{ marginTop: 6 }}>
-                  Approval Route: <code className="mono">{cap.approval_route_expr}</code>
+                  {t('drawer.inspector.approvalRoute')} <code className="mono">{cap.approval_route_expr}</code>
                 </div>
               )}
             </div>
 
             <div className="sub-card">
               <div className="small" style={{ fontWeight: 700, marginBottom: 6 }}>
-                Pipeline, Surface &amp; Single-Write
+                {t('drawer.inspector.pipelineSurfaceWrite')}
               </div>
               <div className="small">
-                Query Steps: <strong>{cap.query_pipeline?.steps.length ?? 0}</strong> (timeout{' '}
-                <code className="mono">{cap.query_pipeline?.timeout ?? 'unset'}</code>)
+                {t('drawer.inspector.querySteps')} <strong>{cap.query_pipeline?.steps.length ?? 0}</strong> ({t('drawer.inspector.timeout')}{' '}
+                <code className="mono">{cap.query_pipeline?.timeout ?? t('drawer.inspector.unset')}</code>)
               </div>
               <div className="small" style={{ marginTop: 4 }}>
-                Surface:{' '}
+                {t('drawer.inspector.surface')}{' '}
                 {cap.surface_id ? (
                   <button
                     type="button"
@@ -308,23 +309,26 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
                     {cap.surface_id}
                   </button>
                 ) : (
-                  <span className="muted">None</span>
+                  <span className="muted">{t('common.none')}</span>
                 )}
               </div>
               <div className="small" style={{ marginTop: 4 }}>
-                Single-Write Endpoint:{' '}
+                {t('drawer.inspector.singleWrite')}{' '}
                 <code className="mono">
                   {cap.save_endpoint
                     ? `${cap.save_endpoint.connector_id ?? ''}.${cap.save_endpoint.endpoint_id ?? cap.save_endpoint.call ?? ''}`
-                    : 'Read-only'}
+                    : t('drawer.inspector.readOnly')}
                 </code>{' '}
-                ({cap.idempotent ? 'idempotent' : 'non-idempotent lock'})
+                ({cap.idempotent ? t('drawer.inspector.idempotent') : t('drawer.inspector.nonIdempotent')})
               </div>
             </div>
 
             <div className="sub-card">
               <div className="small" style={{ fontWeight: 700, marginBottom: 6 }}>
-                Guardrails ({cap.guardrails?.length ?? 0}) &amp; Handoffs ({cap.handoff_edges?.length ?? 0})
+                {t('drawer.inspector.guardrailsHandoffs', {
+                  gCount: cap.guardrails?.length ?? 0,
+                  hCount: cap.handoff_edges?.length ?? 0,
+                })}
               </div>
               {(cap.guardrails ?? []).map((g) => (
                 <div key={g.id} style={{ marginBottom: 6 }} className="small">
@@ -336,7 +340,7 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
                   </div>
                   {g.source_doc_ref && (
                     <div className="muted" style={{ fontSize: 11 }}>
-                      Ref: <span className="mono">{g.source_doc_ref}</span>
+                      {t('drawer.inspector.ref')} <span className="mono">{g.source_doc_ref}</span>
                     </div>
                   )}
                 </div>
@@ -357,26 +361,26 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
       case 'connector': {
         const conn = pack.connectors?.[selectedNodeRef.id];
         if (!conn) {
-          return <div className="notice-warn">Connector "{selectedNodeRef.id}" is a catalog ref without local snapshot.</div>;
+          return <div className="notice-warn">{t('drawer.inspector.connNotFound', { id: selectedNodeRef.id })}</div>;
         }
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="inspector-connector">
             <div className="sub-card">
               <div className="card-header-row" style={{ marginBottom: 6 }}>
-                <span className="pill pill-info">Connector Snapshot</span>
+                <span className="pill pill-info">{t('drawer.inspector.connectorSnapshot')}</span>
                 <span className={`env-lock-badge env-${conn.env}`}>{conn.env.toUpperCase()}</span>
               </div>
               <div style={{ fontWeight: 700, fontSize: 15 }}>{conn.name || selectedNodeRef.id}</div>
               <div className="mono muted small">{selectedNodeRef.id}</div>
               <div className="small" style={{ marginTop: 8 }}>
-                Base URL: <code className="mono">{conn.base_url}</code>
+                {t('drawer.inspector.baseUrl')} <code className="mono">{conn.base_url}</code>
               </div>
               <div className="small" style={{ marginTop: 4 }}>
-                Auth Mode: <code className="mono">{conn.auth_mode}</code>
+                {t('drawer.inspector.authMode')} <code className="mono">{conn.auth_mode}</code>
               </div>
               {conn.permission_provider && (
                 <div className="small" style={{ marginTop: 4 }}>
-                  Permission Provider:{' '}
+                  {t('drawer.inspector.permProvider')}{' '}
                   <code className="mono">
                     {conn.permission_provider.endpoint_id} → {conn.permission_provider.permissions_expr}
                   </code>
@@ -385,7 +389,7 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
             </div>
             <div className="sub-card">
               <div className="small" style={{ fontWeight: 700, marginBottom: 6 }}>
-                Allowlisted Endpoints ({Object.keys(conn.endpoints ?? {}).length})
+                {t('drawer.inspector.allowlistedEndpoints', { count: Object.keys(conn.endpoints ?? {}).length })}
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {Object.entries(conn.endpoints ?? {}).map(([epId, ep]) => (
@@ -412,14 +416,14 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
       case 'knowledge_doc': {
         const doc = pack.knowledge_docs?.[selectedNodeRef.id];
         if (!doc) {
-          return <div className="notice-warn">Knowledge doc "{selectedNodeRef.id}" not found.</div>;
+          return <div className="notice-warn">{t('drawer.inspector.docNotFound', { id: selectedNodeRef.id })}</div>;
         }
         const permKeys = doc.required_permissions?.keys ?? [];
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="inspector-knowledge-doc">
             <div className="sub-card">
               <div className="card-header-row" style={{ marginBottom: 6 }}>
-                <span className="pill pill-info">Governed Rule KB</span>
+                <span className="pill pill-info">{t('drawer.inspector.governedRuleKb')}</span>
                 <span className="pill mono">base_rev: {doc.base_revision ?? 0}</span>
               </div>
               <div style={{ fontWeight: 700, fontSize: 15 }}>{doc.title || doc.doc_id}</div>
@@ -427,8 +431,8 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
               <div style={{ marginTop: 8 }} className="small">
                 <span className={permKeys.length > 0 ? 'pill pill-ok' : 'pill pill-danger'}>
                   {permKeys.length > 0
-                    ? `Permissions: ${permKeys.join(', ')}`
-                    : 'Missing required_permissions!'}
+                    ? t('drawer.inspector.docPerms', { keys: permKeys.join(', ') })
+                    : t('drawer.inspector.docMissingPerms')}
                 </span>
               </div>
               {(doc.anchors ?? []).length > 0 && (
@@ -443,10 +447,10 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
             </div>
             <div className="sub-card">
               <div className="small" style={{ fontWeight: 700, marginBottom: 6 }}>
-                Markdown Preview
+                {t('drawer.inspector.mdPreview')}
               </div>
               <pre className="preview-code" style={{ whiteSpace: 'pre-wrap', maxHeight: 280 }}>
-                {doc.content || '(empty document)'}
+                {doc.content || t('drawer.inspector.emptyDoc')}
               </pre>
             </div>
           </div>
@@ -462,23 +466,23 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="inspector-pack-ref">
             <div className="sub-card">
               <div className="card-header-row" style={{ marginBottom: 6 }}>
-                <span className="pill pill-info">Cross-Pack Ref</span>
+                <span className="pill pill-info">{t('drawer.inspector.crossPackRef')}</span>
                 <span className="pill mono">{ref?.semver_range || ref?.version || 'latest'}</span>
               </div>
               <div style={{ fontWeight: 700, fontSize: 15 }}>{ref?.pack_id ?? selectedNodeRef.id}</div>
               {ref?.alias && (
-                <div className="mono muted small">alias: {ref.alias}</div>
+                <div className="mono muted small">{t('drawer.inspector.alias')} {ref.alias}</div>
               )}
               {selectedNodeRef.exportId && (
                 <div className="small" style={{ marginTop: 6 }}>
-                  Focused Export: <code className="mono">{selectedNodeRef.exportId}</code>
+                  {t('drawer.inspector.focusedExport')} <code className="mono">{selectedNodeRef.exportId}</code>
                 </div>
               )}
             </div>
             {lockedPack?.exports && (
               <div className="sub-card">
                 <div className="small" style={{ fontWeight: 700, marginBottom: 6 }}>
-                  Locked Read-Only Exports ({Object.keys(lockedPack.exports).length})
+                  {t('drawer.inspector.lockedExports', { count: Object.keys(lockedPack.exports).length })}
                 </div>
                 {Object.entries(lockedPack.exports).map(([eid, exp]) => (
                   <div key={eid} className="bound-box small" style={{ marginBottom: 6 }}>
@@ -502,20 +506,20 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
       case 'surface': {
         const surf = pack.surfaces?.[selectedNodeRef.id];
         if (!surf) {
-          return <div className="notice-warn">Surface "{selectedNodeRef.id}" not found.</div>;
+          return <div className="notice-warn">{t('drawer.inspector.surfaceNotFound', { id: selectedNodeRef.id })}</div>;
         }
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="inspector-surface">
             <div className="sub-card">
               <div className="card-header-row" style={{ marginBottom: 6 }}>
-                <span className="pill pill-info">A2UI Surface</span>
+                <span className="pill pill-info">{t('drawer.inspector.a2uiSurface')}</span>
                 <span className="pill mono">v{surf.version ?? '1.0.0'}</span>
               </div>
               <div style={{ fontWeight: 700, fontSize: 15 }}>{surf.title || selectedNodeRef.id}</div>
               <div className="mono muted small">{selectedNodeRef.id}</div>
               <div className="small" style={{ marginTop: 8 }}>
-                Root Component: <code className="mono">{surf.root?.type ?? 'flat'}</code> (
-                {surf.root?.children?.length ?? surf.components?.length ?? 0} children)
+                {t('drawer.inspector.rootComponent')} <code className="mono">{surf.root?.type ?? 'flat'}</code>{' '}
+                {t('drawer.inspector.childrenCount', { count: surf.root?.children?.length ?? surf.components?.length ?? 0 })}
               </div>
               {surf.root?.children && (
                 <div className="tag-list" style={{ marginTop: 8, marginBottom: 0 }}>
@@ -533,7 +537,7 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
                     className="btn-sm"
                     onClick={() => onDrillDownCapability(selectedNodeRef.capabilityId!, 'surface_guardrails')}
                   >
-                    Edit Surface in L2
+                    {t('drawer.inspector.editSurfaceL2')}
                   </button>
                 </div>
               )}
@@ -546,27 +550,27 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
         const cap = pack.capabilities[selectedNodeRef.capabilityId];
         const rule = cap?.guardrails?.find((g) => g.id === selectedNodeRef.id);
         if (!rule) {
-          return <div className="notice-warn">Guardrail "{selectedNodeRef.id}" not found.</div>;
+          return <div className="notice-warn">{t('drawer.inspector.guardrailNotFound', { id: selectedNodeRef.id })}</div>;
         }
         const docId = rule.source_doc_ref?.split('#')[0];
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="inspector-guardrail">
             <div className="sub-card">
               <div className="card-header-row" style={{ marginBottom: 6 }}>
-                <span className="pill pill-danger">CEL Hard Guardrail</span>
+                <span className="pill pill-danger">{t('drawer.inspector.celHardGuardrail')}</span>
                 <span className="pill mono">{selectedNodeRef.capabilityId}</span>
               </div>
               <div style={{ fontWeight: 700 }}>{rule.id}</div>
               <div className="small" style={{ marginTop: 6 }}>
-                Expression:
+                {t('drawer.inspector.expression')}
                 <pre className="preview-code mono">{rule.expr}</pre>
               </div>
               <div className="small" style={{ marginTop: 8 }}>
-                Block Message: {rule.message}
+                {t('drawer.inspector.blockMessage')} {rule.message}
               </div>
               {rule.source_doc_ref && (
                 <div className="small" style={{ marginTop: 8 }}>
-                  Rule Citation:{' '}
+                  {t('drawer.inspector.ruleCitation')}{' '}
                   {docId && pack.knowledge_docs?.[docId] ? (
                     <button
                       type="button"
@@ -586,7 +590,7 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
                   className="btn-sm"
                   onClick={() => onDrillDownCapability(selectedNodeRef.capabilityId, 'surface_guardrails')}
                 >
-                  Edit Guardrail in L2
+                  {t('drawer.inspector.editGuardrailL2')}
                 </button>
               </div>
             </div>
@@ -600,23 +604,23 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="inspector-save-endpoint">
             <div className="sub-card">
               <div className="card-header-row" style={{ marginBottom: 6 }}>
-                <span className="pill pill-warn">Single-Write Endpoint</span>
+                <span className="pill pill-warn">{t('drawer.inspector.singleWriteBadge')}</span>
                 <span className="pill mono">{selectedNodeRef.capabilityId}</span>
               </div>
               <div className="mono" style={{ fontWeight: 700 }}>
                 {selectedNodeRef.id}
               </div>
               <div className="small" style={{ marginTop: 6 }}>
-                Idempotent: <strong>{cap?.idempotent ? 'Yes' : 'No (manual_review lock on timeout)'}</strong>
+                {t('drawer.inspector.idempotentLabel')} <strong>{cap?.idempotent ? t('common.yes') : t('drawer.inspector.idempotentNo')}</strong>
               </div>
               {cap?.business_object_key_expr && (
                 <div className="small" style={{ marginTop: 4 }}>
-                  Business Object Key: <code className="mono">{cap.business_object_key_expr}</code>
+                  {t('drawer.inspector.bizObjKey')} <code className="mono">{cap.business_object_key_expr}</code>
                 </div>
               )}
               {cap?.readback_endpoint && (
                 <div className="small" style={{ marginTop: 4 }}>
-                  Readback:{' '}
+                  {t('drawer.inspector.readback')}{' '}
                   <code className="mono">
                     {cap.readback_endpoint.connector_id}.{cap.readback_endpoint.endpoint_id}
                   </code>
@@ -628,7 +632,7 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
                   className="btn-sm"
                   onClick={() => onDrillDownCapability(selectedNodeRef.capabilityId, 'pipeline')}
                 >
-                  Configure Write Contract in L2
+                  {t('drawer.inspector.configWriteL2')}
                 </button>
               </div>
             </div>
@@ -642,28 +646,28 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
           (e, idx) => (e.id ?? `edge_${idx}`) === selectedNodeRef.id,
         );
         if (!edge) {
-          return <div className="notice-warn">Handoff edge "{selectedNodeRef.id}" not found.</div>;
+          return <div className="notice-warn">{t('drawer.inspector.handoffNotFound', { id: selectedNodeRef.id })}</div>;
         }
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="inspector-handoff-edge">
             <div className="sub-card" style={{ borderColor: 'var(--warn)' }}>
               <div className="card-header-row" style={{ marginBottom: 6 }}>
-                <span className="pill pill-warn">Handoff Edge</span>
+                <span className="pill pill-warn">{t('drawer.inspector.handoffEdge')}</span>
                 <span className="pill mono">{selectedNodeRef.capabilityId}</span>
               </div>
               <div style={{ fontWeight: 700, fontSize: 15 }}>{edge.title || edge.target}</div>
               <div className="mono small" style={{ color: '#fcd34d', marginTop: 4 }}>
-                Target: {edge.target}
+                {t('drawer.inspector.target')} {edge.target}
               </div>
               {edge.when_expr && (
                 <div className="small" style={{ marginTop: 8 }}>
-                  Condition (<code className="mono">when_expr</code>):
+                  {t('drawer.inspector.condition')}
                   <pre className="preview-code mono">{edge.when_expr}</pre>
                 </div>
               )}
               {edge.param_mapping && Object.keys(edge.param_mapping).length > 0 && (
                 <div className="small" style={{ marginTop: 8 }}>
-                  Param Mapping:
+                  {t('drawer.inspector.paramMapping')}
                   <pre className="preview-code mono">
                     {JSON.stringify(edge.param_mapping, null, 2)}
                   </pre>
@@ -686,13 +690,13 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
       case 'export': {
         const exp = pack.exports?.[selectedNodeRef.id];
         if (!exp) {
-          return <div className="notice-warn">Export "{selectedNodeRef.id}" not found.</div>;
+          return <div className="notice-warn">{t('drawer.inspector.exportNotFound', { id: selectedNodeRef.id })}</div>;
         }
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="inspector-export">
             <div className="sub-card">
               <div className="card-header-row" style={{ marginBottom: 6 }}>
-                <span className="pill pill-ok">Pack Export (Read-Only)</span>
+                <span className="pill pill-ok">{t('drawer.inspector.packExportRo')}</span>
               </div>
               <div style={{ fontWeight: 700, fontSize: 15 }}>{exp.name || selectedNodeRef.id}</div>
               <div className="mono muted small">{selectedNodeRef.id}</div>
@@ -703,7 +707,7 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
               )}
               {exp.required_permissions?.keys && (
                 <div className="small" style={{ marginTop: 6 }}>
-                  Joint Permission Keys:{' '}
+                  {t('drawer.inspector.jointPermKeys')}{' '}
                   <code className="mono">{exp.required_permissions.keys.join(', ')}</code>
                 </div>
               )}
@@ -718,15 +722,15 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
       }
 
       case 'trigger': {
-        const trig = (pack.triggers ?? []).find((t) => t.id === selectedNodeRef.id);
+        const trig = (pack.triggers ?? []).find((tItem) => tItem.id === selectedNodeRef.id);
         if (!trig) {
-          return <div className="notice-warn">Trigger "{selectedNodeRef.id}" not found.</div>;
+          return <div className="notice-warn">{t('drawer.inspector.triggerNotFound', { id: selectedNodeRef.id })}</div>;
         }
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="inspector-trigger">
             <div className="sub-card">
               <div className="card-header-row" style={{ marginBottom: 6 }}>
-                <span className="pill pill-info">Proactive Trigger</span>
+                <span className="pill pill-info">{t('drawer.inspector.proactiveTrigger')}</span>
                 <span className="pill mono">{trig.type}</span>
               </div>
               <div style={{ fontWeight: 700 }}>{trig.id}</div>
@@ -736,16 +740,16 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
                 </div>
               )}
               <div className="small" style={{ marginTop: 4 }}>
-                Alert Condition: <code className="mono">{trig.alert_condition}</code>
+                {t('drawer.inspector.alertCondition')} <code className="mono">{trig.alert_condition}</code>
               </div>
               {trig.capability_id && (
                 <div className="small" style={{ marginTop: 4 }}>
-                  Target Capability: <code className="mono">{trig.capability_id}</code>
+                  {t('drawer.inspector.targetCapability')} <code className="mono">{trig.capability_id}</code>
                 </div>
               )}
               {trig.channel && (
                 <div className="small" style={{ marginTop: 4 }}>
-                  Channel: <code className="mono">{trig.channel}</code>
+                  {t('drawer.inspector.channel')} <code className="mono">{trig.channel}</code>
                 </div>
               )}
             </div>
@@ -758,15 +762,15 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
         return (
           <div className="sub-card" data-testid={`inspector-${selectedNodeRef.kind}`}>
             <div className="pill pill-info" style={{ marginBottom: 6 }}>
-              {selectedNodeRef.kind === 'context' ? 'Context Source' : 'Business Entity'}
+              {selectedNodeRef.kind === 'context' ? t('drawer.inspector.contextSource') : t('drawer.inspector.businessEntity')}
             </div>
             <div className="mono" style={{ fontWeight: 700 }}>
               {selectedNodeRef.id}
             </div>
             <p className="small muted" style={{ marginTop: 6 }}>
               {selectedNodeRef.kind === 'context'
-                ? 'Mounted OpenAPI specs, Rule KB docs, and dev-time read-only MCP context.'
-                : 'Shared business entity linking capabilities and entity-driven handoff recommendations.'}
+                ? t('drawer.inspector.contextDesc')
+                : t('drawer.inspector.entityDesc')}
             </p>
           </div>
         );
@@ -776,11 +780,11 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
   const renderDiagnosticsBody = () => (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-testid="drawer-diagnostics-list">
       <div className="small muted">
-        Click any diagnostic item to jump directly to the offending capability or field.
+        {t('drawer.diagnostics.hint')}
       </div>
       {diagnostics.length === 0 ? (
         <div className="notice-ok" data-testid="diagnostics-empty-ok">
-          All static validation checks passed (0 errors).
+          {t('drawer.diagnostics.emptyOk')}
         </div>
       ) : (
         diagnostics.map((err, idx) => {
@@ -823,7 +827,7 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
 
   return (
     <aside
-      aria-label="Right Dynamic Drawer"
+      aria-label={t('drawer.aria')}
       data-testid="right-dynamic-drawer"
       data-drawer-mode={activeDrawer}
       style={{
@@ -851,7 +855,7 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
         }}
       >
         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-          {DRAWER_TABS.map((tab) => {
+          {drawerTabs.map((tab) => {
             const isActive = activeDrawer === tab.id;
             return (
               <button
@@ -873,7 +877,7 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
           className="btn-secondary btn-sm"
           data-testid="drawer-close-btn"
           onClick={() => onChangeDrawer(null)}
-          aria-label="Close drawer"
+          aria-label={t('drawer.closeAria')}
           style={{ padding: '4px 8px', fontSize: 12 }}
         >
           ×
@@ -899,11 +903,10 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
           ) : (
             <div className="sub-card" data-testid="drawer-ai-slot">
               <div className="pill pill-info" style={{ marginBottom: 8 }}>
-                AI Modeling Copilot (Pending Diff)
+                {t('drawer.ai.fallbackTitle')}
               </div>
               <p className="small muted" style={{ margin: 0 }}>
-                Optional dev-time AI assistant. Drafts remain isolated in Pending Diff and unlock Apply only
-                after <code className="mono">fde-cli validate</code> passes with 0 errors.
+                {t('drawer.ai.fallbackDesc')}
               </p>
             </div>
           ))}
@@ -914,13 +917,11 @@ export const RightDynamicDrawer: React.FC<RightDynamicDrawerProps> = ({
           ) : (
             <div className="sub-card" data-testid="drawer-git-slot">
               <div className="card-header-row" style={{ marginBottom: 8 }}>
-                <span className="pill pill-info">Git &amp; Pre-Submit</span>
+                <span className="pill pill-info">{t('drawer.git.fallbackTitle')}</span>
                 <span className="pill mono">branch: {gitBranch}</span>
               </div>
               <p className="small muted" style={{ margin: 0 }}>
-                Review modular Git diff, run 5-gate pre-submission checks, and submit{' '}
-                <code className="mono">.fdepack.tar.gz</code> draft to Hub Admin Console (version stamping
-                and release are managed in Admin Console).
+                {t('drawer.git.fallbackDesc')}
               </p>
             </div>
           ))}

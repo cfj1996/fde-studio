@@ -18,6 +18,7 @@ import {
 } from '../../types/packContract';
 import type { HubConnectionConfig } from '../shell/ProjectLauncher';
 import type { SimulationRegressionSummary } from '../simulator/MultiTierSimulator';
+import { useI18n } from '../../i18n';
 
 export interface GitSubmitPanelProps {
   pack: BusinessPack;
@@ -58,6 +59,7 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
   onJumpToSimulator,
   bridge = fdeCliV2Bridge,
 }) => {
+  const { t } = useI18n();
   const [diffMode, setDiffMode] = useState<'structured' | 'raw'>('structured');
   const [gitStatus, setGitStatus] = useState<GitStatusDiffReport | null>(null);
   const [gitError, setGitError] = useState<string | null>(null);
@@ -226,34 +228,34 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
           : `Attached (${simulationSummary!.passed}/${simulationSummary!.total} passed)`;
 
     return [
-      { id: 'validate', label: '1. fde-cli validate --draft (0 errors)', passed: g1Passed, detail: g1Detail },
+      { id: 'validate', label: t('git.gate1Label'), passed: g1Passed, detail: g1Detail },
       {
         id: 'widgets',
-        label: '2. CustomWidgetSlot Precompiled (SRI / <=300KB / AST)',
+        label: t('git.gate2Label'),
         passed: g2Passed,
         detail: g2Detail,
       },
       {
         id: 'secrets',
-        label: '3. Secret & Dirty-File Scan (.fde-local.json excluded)',
+        label: t('git.gate3Label'),
         passed: g3Passed,
         detail: g3Detail,
       },
       {
         id: 'knowledge',
-        label: '4. Rule KB Docs Declare required_permissions',
+        label: t('git.gate4Label'),
         passed: g4Passed,
         detail: g4Detail,
       },
       {
         id: 'simulation',
-        label: '5. Local Simulation Regression Summary Attached',
+        label: t('git.gate5Label'),
         passed: g5Passed,
         warning: !hasSimulation || hasUnreviewedAi,
         detail: g5Detail,
       },
     ];
-  }, [validateReport, secretReport, pack, widgetBuildResults, simulationSummary, aiDraftedNodes]);
+  }, [validateReport, secretReport, pack, widgetBuildResults, simulationSummary, aiDraftedNodes, t]);
 
   const allFiveGatesGreen = gates.every((g) => g.passed);
 
@@ -325,13 +327,11 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
       {/* Clear Authoring-Only Boundary Notice */}
       <div className="sub-card">
         <div className="inline-header" style={{ marginBottom: 4 }}>
-          <strong>Git &amp; Pre-Submission Handoff</strong>
+          <strong>{t('git.title')}</strong>
           <span className="pill pill-info mono">{DRAFT_VERSION_SENTINEL}</span>
         </div>
         <div className="small muted">
-          Studio performs authoring &amp; draft submission only. Formal Semver assignment, release,
-          canary, rollback, and multi-env distribution belong exclusively to Enterprise Hub Admin
-          Console.
+          {t('git.boundaryDesc')}
         </div>
       </div>
 
@@ -339,7 +339,7 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
       <section className="sub-card" data-testid="minimal-git-section">
         <div className="inline-header">
           <div>
-            <strong>Git Workspace</strong>{' '}
+            <strong>{t('git.workspaceTitle')}</strong>{' '}
             {gitStatus && <span className="pill pill-info mono">{gitStatus.branch}</span>}
           </div>
           <div className="button-strip">
@@ -349,7 +349,7 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
               data-testid="diff-mode-structured-btn"
               onClick={() => setDiffMode('structured')}
             >
-              Structured Diff
+              {t('git.diffStructured')}
             </button>
             <button
               type="button"
@@ -357,7 +357,7 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
               data-testid="diff-mode-raw-btn"
               onClick={() => setDiffMode('raw')}
             >
-              Raw Diff
+              {t('git.diffRaw')}
             </button>
             <button
               type="button"
@@ -365,14 +365,14 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
               disabled={gitBusy}
               onClick={() => void refreshGit()}
             >
-              Refresh
+              {t('common.refresh')}
             </button>
           </div>
         </div>
 
         {gitError && (
           <div className="notice-warn" role="status">
-            Git status unavailable: {gitError}
+            {t('git.unavailable', { err: gitError })}
           </div>
         )}
 
@@ -396,7 +396,7 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
             </div>
             {gitStatus && gitStatus.files.length > 0 && (
               <div className="top-gap">
-                <strong>Changed Files ({gitStatus.files.length}):</strong>
+                <strong>{t('git.changedFiles', { count: gitStatus.files.length })}</strong>
                 <ul className="issue-list">
                   {gitStatus.files.map((f) => (
                     <li key={f.path} className="mono">
@@ -409,12 +409,12 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
           </div>
         ) : (
           <pre className="mono trace-json" data-testid="raw-git-diff">
-            {gitStatus?.diff?.trim() || 'Working tree clean (no raw git diff).'}
+            {gitStatus?.diff?.trim() || t('git.cleanTree')}
           </pre>
         )}
 
         <label className="top-gap">
-          <span>Commit Message</span>
+          <span>{t('git.commitMsgLabel')}</span>
           <input
             type="text"
             aria-label="Git commit message"
@@ -431,7 +431,7 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
             disabled={gitBusy || !commitMessage.trim()}
             onClick={() => void handleCommit(false)}
           >
-            Commit
+            {t('git.commitBtn')}
           </button>
           <button
             type="button"
@@ -440,7 +440,7 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
             disabled={gitBusy || !commitMessage.trim()}
             onClick={() => void handleCommit(true)}
           >
-            Commit &amp; Push
+            {t('git.commitPushBtn')}
           </button>
         </div>
 
@@ -455,7 +455,7 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
       {/* 5-Gate Pre-Submission Health Check */}
       <section className="sub-card" data-testid="pre-submission-health-gates">
         <div className="inline-header">
-          <strong>5-Gate Pre-Submission Health Check</strong>
+          <strong>{t('git.gatesTitle')}</strong>
           <button
             type="button"
             className="btn-secondary btn-sm"
@@ -463,13 +463,13 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
             disabled={checkingHealth}
             onClick={() => void runHealthChecks()}
           >
-            {checkingHealth ? 'Checking...' : 'Re-Run Checks'}
+            {checkingHealth ? t('git.checkingBtn') : t('git.rerunBtn')}
           </button>
         </div>
 
         {healthError && (
           <div className="notice-danger" role="alert">
-            Health check error: {healthError}
+            {t('git.healthErr', { err: healthError })}
           </div>
         )}
 
@@ -494,7 +494,7 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
                       : 'pill-danger'
                   }`}
                 >
-                  {gate.passed ? (gate.warning ? 'PASS · REVIEW' : 'PASS') : 'BLOCKED'}
+                  {gate.passed ? (gate.warning ? t('git.gatePassReview') : t('common.pass')) : t('common.blocked')}
                 </span>
               </div>
               <div className="small muted">{gate.detail}</div>
@@ -504,13 +504,13 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
 
         {!simulationSummary && onJumpToSimulator && (
           <div className="notice-warn top-gap" data-testid="unrun-simulation-reminder">
-            Local simulation has not been run yet.{' '}
+            {t('git.unrunSimReminder')}{' '}
             <button
               type="button"
               className="btn-secondary btn-sm"
               onClick={onJumpToSimulator}
             >
-              Open Local Simulator
+              {t('git.openSimBtn')}
             </button>
           </div>
         )}
@@ -518,7 +518,7 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
         {aiDraftedNodes.length > 0 && (
           <div className="notice-warn top-gap" data-testid="ai-drafted-review-callout">
             <div className="inline-header" style={{ marginBottom: 4 }}>
-              <strong>AI-Drafted Nodes Pending Manual Review ({aiDraftedNodes.length})</strong>
+              <strong>{t('git.aiReviewTitle', { count: aiDraftedNodes.length })}</strong>
               {onMarkAiNodesReviewed && (
                 <button
                   type="button"
@@ -526,7 +526,7 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
                   data-testid="mark-ai-reviewed-btn"
                   onClick={onMarkAiNodesReviewed}
                 >
-                  Mark Reviewed
+                  {t('git.markReviewedBtn')}
                 </button>
               )}
             </div>
@@ -538,14 +538,14 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
       {/* Dual Submission Channels */}
       <section className="sub-card" data-testid="dual-submit-channels">
         <div className="inline-header">
-          <strong>Submit Draft Pack to Hub Admin Console</strong>
+          <strong>{t('git.submitTitle')}</strong>
           <span className={`pill ${allFiveGatesGreen ? 'pill-ok' : 'pill-danger'}`}>
-            {allFiveGatesGreen ? '5/5 Gates Green' : 'Gates Incomplete — Submit Locked'}
+            {allFiveGatesGreen ? t('git.gatesGreen') : t('git.gatesIncomplete')}
           </span>
         </div>
 
         <label>
-          <span>Submission Change Summary</span>
+          <span>{t('git.summaryLabel')}</span>
           <textarea
             rows={2}
             aria-label="Submission change summary"
@@ -555,7 +555,7 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
         </label>
 
         <div className="small muted top-gap">
-          Target Hub: <code className="mono">{hubConfig.hubUrl}</code> (role:{' '}
+          {t('git.targetHub')} <code className="mono">{hubConfig.hubUrl}</code> (role:{' '}
           <code className="mono">pack_submitter</code>)
         </div>
 
@@ -567,7 +567,7 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
             disabled={!allFiveGatesGreen || submitting}
             onClick={() => void handleOnlineSubmit()}
           >
-            {submitting ? 'Submitting...' : 'Submit Online (POST /control/v1/submissions)'}
+            {submitting ? t('git.submittingBtn') : t('git.submitOnlineBtn')}
           </button>
           <button
             type="button"
@@ -576,7 +576,7 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
             disabled={!allFiveGatesGreen || exporting}
             onClick={() => void handleOfflineExport()}
           >
-            {exporting ? 'Packaging...' : 'Export Offline .fdepack.tar.gz'}
+            {exporting ? t('git.packagingBtn') : t('git.exportOfflineBtn')}
           </button>
         </div>
 
@@ -593,14 +593,14 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
             data-testid="online-submission-receipt"
           >
             <div className="inline-header" style={{ marginBottom: 4 }}>
-              <strong>Submitted for Review ({submissionReceipt.status})</strong>
+              <strong>{t('git.submittedTitle', { status: submissionReceipt.status })}</strong>
               <span className="pill pill-info mono">{submissionReceipt.id}</span>
             </div>
             <div className="small">
               SHA-256: <code className="mono">{submissionReceipt.sha256}</code>
             </div>
             <div className="small">
-              Admin Console Review Link:{' '}
+              {t('git.reviewLinkLabel')}{' '}
               <a
                 href={submissionReceipt.review_url}
                 target="_blank"
@@ -613,8 +613,7 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
             </div>
             {submissionReceipt.knowledge_conflicts.length > 0 && (
               <div className="small" style={{ color: '#fde68a', marginTop: 4 }}>
-                Note: {submissionReceipt.knowledge_conflicts.length} Rule KB conflict(s) flagged for
-                Admin Console review (defaults to Keep Live).
+                {t('git.kbConflictNote', { count: submissionReceipt.knowledge_conflicts.length })}
               </div>
             )}
           </div>
@@ -626,7 +625,7 @@ export const GitSubmitPanel: React.FC<GitSubmitPanelProps> = ({
             role="status"
             data-testid="offline-package-receipt"
           >
-            <strong>Offline Bundle Exported:</strong>{' '}
+            <strong>{t('git.offlineExportedTitle')}</strong>{' '}
             <code className="mono">{packageReceipt.archive_path}</code> ({packageReceipt.files_count}{' '}
             files) · SHA-256: <code className="mono">{packageReceipt.sha256}</code>
           </div>

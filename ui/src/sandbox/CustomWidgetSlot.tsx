@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import type { DataModel, RestrictedWidgetSDK, SuggestedNextNode } from '../types/a2ui';
+import { useI18n } from '../i18n';
 import { AlertBanner } from '../catalog/AlertBanner';
 import { Badge } from '../catalog/Badge';
 import { DiffViewer } from '../catalog/DiffViewer';
@@ -226,22 +227,23 @@ function WidgetCrashFallback({
   baseSnapshot: DataModel;
   draftState: DataModel;
 }) {
+  const { t } = useI18n();
   return (
     <div className="fde-stack" data-testid={`widget-fallback-${widgetId}`}>
       <AlertBanner
         tone="warning"
-        title={`Custom widget "${widgetId}" crashed — degraded safely`}
-        description={`Runtime error: ${message}. Showing structured Diff & DataModel fallback so you can still review and submit.`}
+        title={t('widget.crashedTitle', { widgetId })}
+        description={t('widget.crashedDesc', { message })}
       />
       <DiffViewer
-        title="Fallback Diff Summary"
+        title={t('widget.fallbackDiffTitle')}
         baseSnapshot={baseSnapshot}
         draftState={draftState}
         compact
       />
       <JsonFallbackView
-        title={`Structured Fallback (${widgetId})`}
-        reason="Widget ErrorBoundary fallback active"
+        title={t('widget.structuredFallbackTitle', { widgetId })}
+        reason={t('widget.errorBoundaryReason')}
         data={draftState}
       />
     </div>
@@ -354,6 +356,7 @@ export function CustomWidgetSlot({
   iframeHeight = 320,
   simulateCrash = false,
 }: CustomWidgetSlotProps) {
+  const { t } = useI18n();
   const snapshot = sdk.getSnapshot();
   const effectiveBase = baseSnapshot ?? snapshot.baseSnapshot;
   const effectiveDraft = draftState ?? snapshot.draftState;
@@ -415,14 +418,14 @@ export function CustomWidgetSlot({
           if (!parsed) {
             setSriState({
               status: 'rejected',
-              reason: `Invalid logical widget URL "${trimmedUrl}" (must match widget://<slot_id>/<asset_path> without traversal)`,
+              reason: t('widget.invalidLogicalUrl', { url: trimmedUrl }),
             });
             return;
           }
           if (!resolveWidgetUrl) {
             setSriState({
               status: 'rejected',
-              reason: `Logical widget URL "${trimmedUrl}" requires a resolveWidgetUrl resolver`,
+              reason: t('widget.missingResolver', { url: trimmedUrl }),
             });
             return;
           }
@@ -436,7 +439,7 @@ export function CustomWidgetSlot({
         if (!isSafeResolvedBundleUrl(resolvedUrl)) {
           setSriState({
             status: 'rejected',
-            reason: `Disallowed resolved widget bundle URL "${resolvedUrl}"`,
+            reason: t('widget.disallowedUrl', { url: resolvedUrl }),
           });
           return;
         }
@@ -453,7 +456,7 @@ export function CustomWidgetSlot({
         if (typeof fetcher !== 'function') {
           setSriState({
             status: 'rejected',
-            reason: 'No fetch implementation available to load widget bundle URL',
+            reason: t('widget.noFetch'),
           });
           return;
         }
@@ -461,7 +464,10 @@ export function CustomWidgetSlot({
         if (!response.ok) {
           setSriState({
             status: 'rejected',
-            reason: `Failed to fetch widget bundle (${response.status} ${response.statusText || 'error'})`,
+            reason: t('widget.fetchFailed', {
+              status: response.status,
+              statusText: response.statusText || 'error',
+            }),
           });
           return;
         }
@@ -478,7 +484,7 @@ export function CustomWidgetSlot({
       if (contentToVerify === undefined) {
         setSriState({
           status: 'rejected',
-          reason: 'CustomWidgetSlot requires either bundleSource or bundleUrl',
+          reason: t('widget.missingSource'),
         });
         return;
       }
@@ -530,7 +536,7 @@ export function CustomWidgetSlot({
       if (cancelled) return;
       setSriState({
         status: 'rejected',
-        reason: err instanceof Error ? err.message : 'Widget bundle load/SRI verification failed',
+        reason: err instanceof Error ? err.message : t('widget.loadFailed'),
       });
     });
 
@@ -613,9 +619,7 @@ export function CustomWidgetSlot({
       timeoutHandle = setTimeout(() => {
         if (!handshakeReceived) {
           setRuntimeError(
-            new Error(
-              `Custom widget "${widgetId}" init handshake timed out after ${initTimeoutMs}ms`,
-            ),
+            new Error(t('widget.initTimeout', { widgetId, timeoutMs: initTimeoutMs })),
           );
         }
       }, initTimeoutMs);
@@ -650,7 +654,7 @@ export function CustomWidgetSlot({
             void Promise.resolve(restrictedSdk.dispatchAtomicAction(envelope.payload)).catch(
               (err) => {
                 setRuntimeError(
-                  err instanceof Error ? err : new Error('Widget atomic action rejected'),
+                  err instanceof Error ? err : new Error(t('widget.actionRejected')),
                 );
               },
             );
@@ -707,17 +711,17 @@ export function CustomWidgetSlot({
       >
         <AlertBanner
           tone="danger"
-          title={`CustomWidgetSlot "${widgetId}" blocked by sandbox policy`}
-          description={sriState.reason ?? initialSizeCheck.reason ?? 'Sandbox integrity check failed.'}
+          title={t('widget.blockedTitle', { widgetId })}
+          description={sriState.reason ?? initialSizeCheck.reason ?? t('widget.blockedFallbackDesc')}
         />
         <DiffViewer
-          title="Safe Fallback Diff"
+          title={t('widget.safeFallbackDiffTitle')}
           baseSnapshot={effectiveBase}
           draftState={effectiveDraft}
           compact
         />
         <JsonFallbackView
-          title={`Sandboxed Fallback (${widgetId})`}
+          title={t('widget.sandboxedFallbackTitle', { widgetId })}
           reason={sriState.reason ?? initialSizeCheck.reason}
           data={effectiveDraft}
         />
@@ -755,20 +759,23 @@ export function CustomWidgetSlot({
           <Badge tone="info">CSP connect-src: none</Badge>
           {sriState.status === 'verified' && (
             <Badge tone="success">
-              SRI Verified ({(displayedSizeBytes / 1024).toFixed(1)}KB / {(maxBundleBytes / 1024).toFixed(0)}KB)
+              {t('widget.sriVerified', {
+                sizeKb: (displayedSizeBytes / 1024).toFixed(1),
+                maxKb: (maxBundleBytes / 1024).toFixed(0),
+              })}
             </Badge>
           )}
           {isIframeMode && (
             <Badge tone={bridgeReady ? 'success' : 'neutral'}>
-              {bridgeReady ? 'Sandbox Bridge Ready' : 'iframe sandbox'}
+              {bridgeReady ? t('widget.bridgeReady') : t('widget.iframeSandbox')}
             </Badge>
           )}
         </div>
-        <Badge tone="neutral">Pack: {packId}</Badge>
+        <Badge tone="neutral">{t('widget.packLabel', { packId })}</Badge>
       </div>
 
       {sriState.status === 'verifying' ? (
-        <div className="fde-muted">Verifying widget SHA-256 SRI integrity...</div>
+        <div className="fde-muted">{t('widget.verifyingSri')}</div>
       ) : (
         <WidgetErrorBoundary
           widgetId={widgetId}

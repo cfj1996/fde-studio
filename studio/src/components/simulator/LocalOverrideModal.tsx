@@ -11,6 +11,7 @@ import type {
   StepOverride,
   StepSpec,
 } from '../../types/packContract';
+import { useI18n } from '../../i18n';
 
 export const DEFAULT_PROD_DOMAIN_BLOCKLIST = [
   '*.prod.internal',
@@ -89,6 +90,7 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
   onClose,
   bridge = fdeCliV2Bridge,
 }) => {
+  const { t } = useI18n();
   const [draft, setDraft] = useState<LocalOverrides>(() => ({
     connector_urls: { ...(overrides.connector_urls ?? {}) },
     connector_headers: structuredClone(overrides.connector_headers ?? {}),
@@ -395,11 +397,10 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
         <div className="card-header-row">
           <div>
             <h2 style={{ margin: 0, fontSize: 17 }}>
-              Local Debug Overrides (<code className="mono">.fde-local.json</code>)
+              {t('override.title')} (<code className="mono">.fde-local.json</code>)
             </h2>
             <div className="small muted">
-              Auto-maintained in <code className="mono">.gitignore</code> · Never written to
-              BusinessPack YAML · Physically excluded from Git &amp; <code className="mono">.fdepack.tar.gz</code>
+              {t('override.subtitle')}
             </div>
           </div>
           <button
@@ -408,18 +409,18 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
             data-testid="close-local-overrides-btn"
             onClick={onClose}
           >
-            Close
+            {t('common.close')}
           </button>
         </div>
 
         {/* 1. Connector Base URL & Prod Domain Blocklist */}
         <section className="sub-card">
           <div className="inline-header">
-            <strong>1. Connector Base URL Overrides &amp; Prod Domain Blocklist</strong>
-            <span className="pill pill-warn">Prod Write Lock Enforced</span>
+            <strong>{t('override.sec1.title')}</strong>
+            <span className="pill pill-warn">{t('override.sec1.badge')}</span>
           </div>
           <label style={{ marginBottom: 10 }}>
-            <span>Prod Domain Blocklist (comma-separated)</span>
+            <span>{t('override.blocklistLabel')}</span>
             <input
               type="text"
               aria-label="Prod domain blocklist"
@@ -450,10 +451,10 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
                       {(conn?.env ?? 'dev').toUpperCase()}
                     </span>
                   </div>
-                  <span className="small muted">Default: {conn?.base_url}</span>
+                  <span className="small muted">{t('override.defaultPrefix', { url: conn?.base_url ?? '' })}</span>
                 </div>
                 <label>
-                  <span>Local / Intranet Base URL Override</span>
+                  <span>{t('override.urlLabel')}</span>
                   <input
                     type="text"
                     aria-label={`Base URL override for ${connId}`}
@@ -469,7 +470,7 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
                     role="alert"
                     data-testid={`override-prod-warning-${connId}`}
                   >
-                    <strong>PROD WRITE LOCK ACTIVE:</strong>{' '}
+                    <strong>{t('override.prodWarningTitle')}</strong>{' '}
                     {blockedByDomain
                       ? `Override URL "${overrideUrl}" matches prod_domain_blocklist — local mutations are physically blocked (ErrProdWriteForbiddenInLocalMode).`
                       : `Connector "${connId}" is declared env="prod" — local mutations are physically blocked.`}
@@ -479,8 +480,7 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
                 {/* 2. Dev Test Headers / Token */}
                 <div className="top-gap">
                   <div className="small muted" style={{ marginBottom: 4 }}>
-                    Dev Test Headers / Token (Outbound MCP <code className="mono">Authorization</code>{' '}
-                    is still stripped)
+                    {t('override.headersHint')}
                   </div>
                   <div className="tag-list">
                     {Object.entries(draft.connector_headers?.[connId] ?? {}).map(([k, v]) => (
@@ -500,7 +500,7 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
                   <div className="input-row">
                     <input
                       type="text"
-                      placeholder="Header name (e.g. X-Act-As-User / X-Dev-Token)"
+                      placeholder={t('override.headerNamePlaceholder')}
                       aria-label={`Header key for ${connId}`}
                       value={headerKeyInputs[connId] ?? ''}
                       onChange={(e) =>
@@ -509,7 +509,7 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
                     />
                     <input
                       type="text"
-                      placeholder="Value"
+                      placeholder={t('override.headerValuePlaceholder')}
                       aria-label={`Header value for ${connId}`}
                       value={headerValInputs[connId] ?? ''}
                       onChange={(e) =>
@@ -521,7 +521,7 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
                       className="btn-secondary btn-sm"
                       onClick={() => addConnectorHeader(connId)}
                     >
-                      + Header
+                      {t('override.addHeaderBtn')}
                     </button>
                   </div>
                 </div>
@@ -533,11 +533,11 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
         {/* 3. Cross-Pack Local Mounts */}
         <section className="sub-card">
           <div className="inline-header">
-            <strong>2. Cross-Pack Dependency Mounts (Sibling Dir vs Lockfile Sample)</strong>
+            <strong>{t('override.sec2.title')}</strong>
             <span className="pill pill-info">{packRefs.length} pack_ref(s)</span>
           </div>
           {packRefs.length === 0 ? (
-            <div className="small muted">This pack declares no cross-pack references.</div>
+            <div className="small muted">{t('override.noRefs')}</div>
           ) : (
             packRefs.map((ref) => {
               const mountPath = draft.pack_mounts?.[ref.pack_id] ?? '';
@@ -548,7 +548,7 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
                       {ref.pack_id} ({ref.semver_range ?? ref.version ?? '*'})
                     </span>
                     <span className={`pill ${mountPath ? 'pill-ok' : 'pill-info'}`}>
-                      {mountPath ? 'Local Sibling Mount' : 'pack-deps.lock.yaml Sample'}
+                      {mountPath ? t('override.localSiblingMount') : t('override.lockfileSample')}
                     </span>
                   </div>
                   <div className="input-row">
@@ -556,7 +556,7 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
                       type="text"
                       aria-label={`Local mount path for ${ref.pack_id}`}
                       data-testid={`override-mount-${ref.pack_id}`}
-                      placeholder={`../${ref.pack_id} (leave blank to use lockfile sample)`}
+                      placeholder={`../${ref.pack_id}`}
                       value={mountPath}
                       onChange={(e) => setPackMount(ref.pack_id, e.target.value)}
                     />
@@ -565,14 +565,14 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
                       className="btn-secondary btn-sm"
                       onClick={() => setPackMount(ref.pack_id, `../${ref.pack_id}`)}
                     >
-                      Mount ../{ref.pack_id}
+                      ../{ref.pack_id}
                     </button>
                     <button
                       type="button"
                       className="btn-secondary btn-sm"
                       onClick={() => setPackMount(ref.pack_id, '')}
                     >
-                      Use Lock Sample
+                      {t('override.useLockSampleBtn')}
                     </button>
                   </div>
                 </div>
@@ -584,11 +584,11 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
         {/* 4. Per-Step Response / Status / Delay / Timeout Overrides */}
         <section className="sub-card">
           <div className="inline-header">
-            <strong>3. Per-Step Response, HTTP Status, Latency &amp; Timeout Injection</strong>
-            <span className="small muted">Capability: {capabilityId ?? 'none'}</span>
+            <strong>{t('override.sec3.title')}</strong>
+            <span className="small muted">{t('override.capLabel', { capId: capabilityId ?? t('common.none') })}</span>
           </div>
           {stepIds.length === 0 ? (
-            <div className="small muted">No pipeline steps in current capability.</div>
+            <div className="small muted">{t('override.noSteps')}</div>
           ) : (
             stepIds.map((stepId) => {
               const ov = draft.step_overrides?.[stepId] ?? {};
@@ -602,19 +602,19 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
                   <div className="inline-header" style={{ marginBottom: 6 }}>
                     <strong className="mono">
                       {stepId}
-                      {stepId === 'save_endpoint' ? ' (Single-Write Mutation)' : ''}
+                      {stepId === 'save_endpoint' ? t('override.singleWriteSuffix') : ''}
                     </strong>
                     <button
                       type="button"
                       className="btn-secondary btn-sm"
                       onClick={() => clearStepOverride(stepId)}
                     >
-                      Reset
+                      {t('common.reset')}
                     </button>
                   </div>
                   <div className="form-grid-3">
                     <label>
-                      <span>Status Code</span>
+                      <span>{t('override.statusCode')}</span>
                       <input
                         type="number"
                         aria-label={`Status code for ${stepId}`}
@@ -628,7 +628,7 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
                       />
                     </label>
                     <label>
-                      <span>Delay (ms)</span>
+                      <span>{t('override.delayMs')}</span>
                       <input
                         type="number"
                         aria-label={`Delay ms for ${stepId}`}
@@ -651,11 +651,11 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
                           updateStepOverride(stepId, { simulate_timeout: e.target.checked })
                         }
                       />
-                      <span>Simulate Timeout</span>
+                      <span>{t('override.simulateTimeout')}</span>
                     </label>
                   </div>
                   <label className="top-gap">
-                    <span>Override Response JSON (optional)</span>
+                    <span>{t('override.responseJson')}</span>
                     <textarea
                       rows={2}
                       className="mono"
@@ -679,7 +679,7 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
         {/* 5. Simulated Permissions, Data Scopes & Approver Confirm */}
         <section className="sub-card">
           <div className="inline-header">
-            <strong>4. Simulated Employee Permissions, Data Scopes &amp; Approval Perspective</strong>
+            <strong>{t('override.sec4.title')}</strong>
           </div>
           <div className="tag-list">
             {suggestedPerms.map((perm) => {
@@ -709,11 +709,11 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
               className="btn-secondary btn-sm"
               onClick={addCustomPermission}
             >
-              + Add Perm Key
+              {t('override.addPermBtn')}
             </button>
           </div>
           <label>
-            <span>Simulated data_scopes (JSON)</span>
+            <span>{t('override.dataScopesLabel')}</span>
             <textarea
               rows={2}
               className="mono"
@@ -738,8 +738,7 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
               }
             />
             <span>
-              <strong>simulate_approver_confirm</strong> — Simulate approver signing off frozen
-              snapshot to trigger post-approval write
+              <strong>simulate_approver_confirm</strong> — {t('override.approverConfirmDesc')}
             </span>
           </label>
         </section>
@@ -751,10 +750,10 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
         )}
 
         <div className="card-header-row" style={{ marginBottom: 0 }}>
-          <span className="small muted">Target file: {packDir}/.fde-local.json</span>
+          <span className="small muted">{t('override.targetFile', { path: `${packDir}/.fde-local.json` })}</span>
           <div className="button-strip">
             <button type="button" className="btn-secondary" onClick={onClose}>
-              Cancel
+              {t('common.cancel')}
             </button>
             <button
               type="button"
@@ -763,7 +762,7 @@ export const LocalOverrideModal: React.FC<LocalOverrideModalProps> = ({
               disabled={saving}
               onClick={handleSave}
             >
-              {saving ? 'Saving...' : 'Save .fde-local.json'}
+              {saving ? t('common.saving') : t('override.saveBtn')}
             </button>
           </div>
         </div>

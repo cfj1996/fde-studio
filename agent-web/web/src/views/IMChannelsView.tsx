@@ -10,6 +10,7 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react';
+import { useI18n } from '../i18n';
 import type {
   IMChannelBot,
   IMChannelType,
@@ -48,9 +49,10 @@ export function IMChannelsView({
   onChangeConnection,
   onSendTestMessage,
 }: IMChannelsViewProps) {
+  const { t } = useI18n();
   const [selectedChannel, setSelectedChannel] = useState<IMChannelType>('wecom_ws');
   const [chatMode, setChatMode] = useState<'dm' | 'group_mention'>('dm');
-  const [testText, setTestText] = useState('查一下华东旗舰店临期鲜奶库存和调价草稿状态');
+  const [testText, setTestText] = useState(() => t('im.sim.defaultText'));
   const [lastExchange, setLastExchange] = useState<IMTestExchange | null>(null);
   const [isSending, setIsSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -68,7 +70,7 @@ export function IMChannelsView({
       });
       setLastExchange(ex);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '双向长连接测试失败');
+      setErrorMsg(err instanceof Error ? err.message : t('im.errorTest'));
     } finally {
       setIsSending(false);
     }
@@ -81,16 +83,14 @@ export function IMChannelsView({
         <div>
           <div className="wb-row">
             <Radio size={16} />
-            <strong>国内 IM 双向 WebSocket 长连接机器人通道（出站 WSS · 零公网回调暴露）</strong>
+            <strong>{t('im.bannerTitle')}</strong>
             <span className="wb-badge wb-badge-success">
               <ShieldCheck size={12} />
-              仅限双向长连接 · 零单向通知 Webhook 机器人
+              {t('im.policyBadge')}
             </span>
           </div>
           <div style={{ marginTop: 4, fontSize: 12.5 }}>
-            统一对接企业微信智能机器人长连接（`aibot_subscribe`）、钉钉 Stream 长连接（`ticket` +
-            `SYSTEM/ping` + `CALLBACK`）、飞书官方长连接（Event v2 ACK + 卡片流式更新），支持私聊与群聊
-            `@` 双向流式交互，共用同一套 Enterprise Hub MCP（`read/stage` 封顶）。
+            {t('im.bannerDesc')}
           </div>
         </div>
       </div>
@@ -136,10 +136,11 @@ export function IMChannelsView({
             <div className="wb-row-between" style={{ fontSize: 12.5 }}>
               <span className="wb-row" style={{ gap: 5 }}>
                 <Activity size={13} color="#047857" />
-                心跳延迟：<strong>{bot.heartbeatLatencyMs} ms</strong>
+                {t('im.heartbeatLatency')}
+                <strong>{t('common.units.ms', { count: bot.heartbeatLatencyMs })}</strong>
               </span>
               <span className="wb-muted">
-                最近心跳 {bot.lastHeartbeatAt} · 重连 {bot.reconnectCount} 次
+                {t('im.heartbeatMeta', { time: bot.lastHeartbeatAt, count: bot.reconnectCount })}
               </span>
             </div>
 
@@ -147,11 +148,15 @@ export function IMChannelsView({
             <div className="wb-row">
               <span className="wb-badge wb-badge-success">
                 <CheckCircle2 size={11} />
-                私聊双向：{bot.dmBidirectional ? '已开启' : '未开启'}
+                {t('im.dmLabel', {
+                  state: bot.dmBidirectional ? t('im.enabled') : t('im.disabled'),
+                })}
               </span>
               <span className="wb-badge wb-badge-info">
                 <MessageSquare size={11} />
-                群聊 @机器人双向：{bot.groupMentionBidirectional ? '已开启' : '未开启'}
+                {t('im.groupLabel', {
+                  state: bot.groupMentionBidirectional ? t('im.enabled') : t('im.disabled'),
+                })}
               </span>
             </div>
 
@@ -167,10 +172,10 @@ export function IMChannelsView({
                 <input
                   type="checkbox"
                   checked={bot.streamingReplyEnabled}
-                  aria-label={`${bot.displayName} 流式输出开关`}
+                  aria-label={t('im.streamingToggleAria', { name: bot.displayName })}
                   onChange={(e) => void onToggleStreaming(bot.channelType, e.target.checked)}
                 />
-                流式输出回复
+                {t('im.streamingLabel')}
               </label>
 
               <div className="wb-row">
@@ -181,7 +186,7 @@ export function IMChannelsView({
                     onClick={() => void onChangeConnection(bot.channelType, 'CONNECTED')}
                   >
                     <RefreshCw size={12} />
-                    建立长连接
+                    {t('im.connectBtn')}
                   </button>
                 ) : (
                   <button
@@ -189,7 +194,7 @@ export function IMChannelsView({
                     className="wb-btn wb-btn-sm"
                     onClick={() => void onChangeConnection(bot.channelType, 'DISCONNECTED')}
                   >
-                    断开测试
+                    {t('im.disconnectBtn')}
                   </button>
                 )}
               </div>
@@ -199,20 +204,20 @@ export function IMChannelsView({
       </div>
 
       {/* Live Bidirectional Two-Way WebSocket Test Message Simulator */}
-      <section className="wb-card wb-stack" aria-label="双向长连接实时测试模拟器">
+      <section className="wb-card wb-stack" aria-label={t('im.sim.aria')}>
         <div className="wb-card-header" style={{ marginBottom: 0 }}>
           <h2 className="wb-card-title">
             <Send size={16} color="#1d4ed8" />
-            双向长连接实时对话模拟器（端到端帧追踪）
+            {t('im.sim.title')}
           </h2>
-          <span className="wb-badge wb-badge-neutral">验证出站 WSS 帧 + 流式回复</span>
+          <span className="wb-badge wb-badge-neutral">{t('im.sim.badge')}</span>
         </div>
 
         <form className="wb-stack" onSubmit={handleTestSend} data-testid="im-test-simulator-form">
           <div className="wb-grid-2">
             <div>
               <label htmlFor="sim-channel" className="wb-muted">
-                选择双向长连接通道
+                {t('im.sim.channelLabel')}
               </label>
               <select
                 id="sim-channel"
@@ -230,7 +235,7 @@ export function IMChannelsView({
 
             <div>
               <label htmlFor="sim-mode" className="wb-muted">
-                会话触发方式
+                {t('im.sim.modeLabel')}
               </label>
               <select
                 id="sim-mode"
@@ -238,8 +243,8 @@ export function IMChannelsView({
                 value={chatMode}
                 onChange={(e) => setChatMode(e.target.value as 'dm' | 'group_mention')}
               >
-                <option value="dm">私聊双向对话（DM / P2P）</option>
-                <option value="group_mention">群聊 @机器人双向对话（Group @Mention）</option>
+                <option value="dm">{t('im.sim.modeDm')}</option>
+                <option value="group_mention">{t('im.sim.modeGroup')}</option>
               </select>
             </div>
           </div>
@@ -247,11 +252,11 @@ export function IMChannelsView({
           <div className="wb-command-form">
             <input
               id="sim-message-input"
-              aria-label="测试消息内容"
+              aria-label={t('im.sim.inputAria')}
               className="wb-input"
               value={testText}
               onChange={(e) => setTestText(e.target.value)}
-              placeholder="输入模拟从企微/钉钉/飞书发来的业务消息..."
+              placeholder={t('im.sim.inputPlaceholder')}
             />
             <button
               type="submit"
@@ -260,7 +265,7 @@ export function IMChannelsView({
               data-testid="im-sim-send-btn"
             >
               <Send size={14} />
-              {isSending ? '模拟收发中...' : '发送双向测试消息'}
+              {isSending ? t('im.sim.sendingBtn') : t('im.sim.sendBtn')}
             </button>
           </div>
         </form>
@@ -270,17 +275,25 @@ export function IMChannelsView({
             <div className="wb-banner wb-banner-success">
               <div>
                 <strong>
-                  往返完成 · {lastExchange.channelType}（
-                  {lastExchange.mode === 'dm' ? '私聊 DM' : '群聊 @机器人'}）
+                  {t('im.sim.roundTripTitle', {
+                    channelType: lastExchange.channelType,
+                    mode:
+                      lastExchange.mode === 'dm'
+                        ? t('im.sim.modeLabelDm')
+                        : t('im.sim.modeLabelGroup'),
+                  })}
                 </strong>
                 <div style={{ marginTop: 4 }}>{lastExchange.outboundReply}</div>
               </div>
               <span className="wb-badge wb-badge-success">
-                {lastExchange.latencyMs} ms · {lastExchange.streamChunks} 流式分片
+                {t('im.sim.chunksBadge', {
+                  latency: lastExchange.latencyMs,
+                  chunks: lastExchange.streamChunks,
+                })}
               </span>
             </div>
 
-            <div className="wb-frame-log" aria-label="WebSocket 协议帧日志">
+            <div className="wb-frame-log" aria-label={t('im.sim.frameLogAria')}>
               {lastExchange.protocolFrames.map((frame, idx) => (
                 <div key={`${lastExchange.id}-${idx}`}>{frame}</div>
               ))}

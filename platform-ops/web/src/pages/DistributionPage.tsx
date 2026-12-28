@@ -7,6 +7,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import type { PlatformApiClient } from '../api/platformClient';
+import { useI18n } from '../i18n';
 import type {
   OfficialPackRelease,
   Tenant,
@@ -37,6 +38,7 @@ export function DistributionPage({
   onRefresh,
   onNotify,
 }: DistributionPageProps) {
+  const { t } = useI18n();
   const perms = getRolePermissions(role);
 
   // Publish pack form state
@@ -80,11 +82,11 @@ export function DistributionPage({
   async function handlePublishPack(e: FormEvent) {
     e.preventDefault();
     if (!perms.canPublishPacks) {
-      onNotify('error', `当前角色 (${role}) 无权发布官方能力包`);
+      onNotify('error', t('distribution.msg.noPublishPerm', { role }));
       return;
     }
     if (!packId.trim() || !version.trim() || !sha256.trim()) {
-      onNotify('error', '请填写 pack_id、版本号与 sha256 校验摘要');
+      onNotify('error', t('distribution.msg.publishRequired'));
       return;
     }
 
@@ -106,10 +108,13 @@ export function DistributionPage({
       await onRefresh();
       onNotify(
         'info',
-        `已发布官方 FDE 能力包 ${released.pack_id} v${released.version}`,
+        t('distribution.msg.published', {
+          packId: released.pack_id,
+          version: released.version,
+        }),
       );
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : '发布官方能力包失败');
+      onNotify('error', err instanceof Error ? err.message : t('distribution.msg.publishFailed'));
     } finally {
       setPublishing(false);
     }
@@ -121,7 +126,7 @@ export function DistributionPage({
     nextEnabled: boolean,
   ) {
     if (!perms.canManageEntitlements) {
-      onNotify('error', `当前角色 (${role}) 无权变更租户能力包分发授权`);
+      onNotify('error', t('distribution.msg.noEntitlementPerm', { role }));
       return;
     }
     const key = `${tenantId}::${targetPackId}`;
@@ -131,22 +136,24 @@ export function DistributionPage({
       await onRefresh();
       onNotify(
         'info',
-        `${nextEnabled ? '已授权' : '已撤销'}租户 ${tenantId} 使用能力包 ${targetPackId}`,
+        nextEnabled
+          ? t('distribution.msg.entitlementGranted', { tenantId, packId: targetPackId })
+          : t('distribution.msg.entitlementRevoked', { tenantId, packId: targetPackId }),
       );
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : '更新授权状态失败');
+      onNotify('error', err instanceof Error ? err.message : t('distribution.msg.entitlementFailed'));
     } finally {
       setTogglingKey(null);
     }
   }
 
   return (
-    <section aria-label="官方能力包分发与厂商审计">
+    <section aria-label={t('distribution.sectionAria')}>
       <div className="page-header">
         <div>
-          <h2 className="page-title">官方能力包分发与厂商审计 (Distribution &amp; Audit)</h2>
+          <h2 className="page-title">{t('distribution.title')}</h2>
           <p className="page-desc">
-            统一发布带 SHA-256 签名校验的官方 FDE 行业能力包、管控租户级订阅授权矩阵，并留存不可篡改的厂商运维审计日志。
+            {t('distribution.desc')}
           </p>
         </div>
       </div>
@@ -155,7 +162,7 @@ export function DistributionPage({
         <div className="rbac-readonly-banner" role="alert" data-testid="distribution-rbac-guard">
           <Lock size={16} />
           <span>
-            当前厂商角色为 <strong>{role}</strong>（只读受限）：仅可检索和审查厂商操作日志，禁止发布官方能力包或修改租户分发授权矩阵。
+            {t('distribution.rbacGuardPrefix')}<strong>{role}</strong>{t('distribution.rbacGuardSuffix')}
           </span>
         </div>
       )}
@@ -164,37 +171,37 @@ export function DistributionPage({
         <div className="card-header">
           <h3 className="card-title">
             <PackagePlus size={16} />
-            <span>发布官方 FDE 能力包 (Publish Official Pack)</span>
+            <span>{t('distribution.publish.title')}</span>
           </h3>
-          <span className="badge badge-indigo">共 {packs.length} 个官方包</span>
+          <span className="badge badge-indigo">{t('distribution.publish.count', { count: packs.length })}</span>
         </div>
         <form className="card-body" onSubmit={handlePublishPack}>
           <div className="form-grid">
             <div className="form-field">
-              <label htmlFor="pack-id">Pack ID *</label>
+              <label htmlFor="pack-id">{t('distribution.publish.packId')}</label>
               <input
                 id="pack-id"
                 type="text"
                 required
                 disabled={!perms.canPublishPacks}
-                placeholder="例如：fde-supply-chain-ops"
+                placeholder={t('distribution.publish.packIdPlaceholder')}
                 value={packId}
                 onChange={(e) => setPackId(e.target.value)}
               />
             </div>
             <div className="form-field">
-              <label htmlFor="pack-name">能力包名称</label>
+              <label htmlFor="pack-name">{t('distribution.publish.name')}</label>
               <input
                 id="pack-name"
                 type="text"
                 disabled={!perms.canPublishPacks}
-                placeholder="例如：供应链智能排产包"
+                placeholder={t('distribution.publish.namePlaceholder')}
                 value={packName}
                 onChange={(e) => setPackName(e.target.value)}
               />
             </div>
             <div className="form-field">
-              <label htmlFor="pack-version">版本号 (Version) *</label>
+              <label htmlFor="pack-version">{t('distribution.publish.version')}</label>
               <input
                 id="pack-version"
                 type="text"
@@ -206,7 +213,7 @@ export function DistributionPage({
               />
             </div>
             <div className="form-field">
-              <label htmlFor="pack-min-hub">最低 Hub 版本 (min_hub_version) *</label>
+              <label htmlFor="pack-min-hub">{t('distribution.publish.minHub')}</label>
               <input
                 id="pack-min-hub"
                 type="text"
@@ -218,24 +225,24 @@ export function DistributionPage({
               />
             </div>
             <div className="form-field">
-              <label htmlFor="pack-sha256">制品 SHA-256 校验值 *</label>
+              <label htmlFor="pack-sha256">{t('distribution.publish.sha256')}</label>
               <input
                 id="pack-sha256"
                 type="text"
                 required
                 disabled={!perms.canPublishPacks}
-                placeholder="64 位十六进制 SHA-256 摘要"
+                placeholder={t('distribution.publish.sha256Placeholder')}
                 value={sha256}
                 onChange={(e) => setSha256(e.target.value)}
               />
             </div>
             <div className="form-field">
-              <label htmlFor="pack-notes">发布说明 (Release Notes)</label>
+              <label htmlFor="pack-notes">{t('distribution.publish.notes')}</label>
               <input
                 id="pack-notes"
                 type="text"
                 disabled={!perms.canPublishPacks}
-                placeholder="变更摘要与兼容性说明"
+                placeholder={t('distribution.publish.notesPlaceholder')}
                 value={releaseNotes}
                 onChange={(e) => setReleaseNotes(e.target.value)}
               />
@@ -249,7 +256,7 @@ export function DistributionPage({
               data-testid="publish-pack-btn"
             >
               <PackagePlus size={14} />
-              <span>{publishing ? '发布中...' : '发布官方能力包'}</span>
+              <span>{publishing ? t('distribution.publish.submitting') : t('distribution.publish.submit')}</span>
             </button>
           </div>
         </form>
@@ -258,11 +265,11 @@ export function DistributionPage({
           <table data-testid="packs-table">
             <thead>
               <tr>
-                <th>Pack ID / 名称</th>
-                <th>版本</th>
-                <th>最低 Hub 版本</th>
-                <th>SHA-256</th>
-                <th>发布说明</th>
+                <th>{t('distribution.packs.colName')}</th>
+                <th>{t('distribution.packs.colVersion')}</th>
+                <th>{t('distribution.packs.colMinHub')}</th>
+                <th>{t('distribution.packs.colSha256')}</th>
+                <th>{t('distribution.packs.colNotes')}</th>
               </tr>
             </thead>
             <tbody>
@@ -293,18 +300,18 @@ export function DistributionPage({
         <div className="card-header">
           <h3 className="card-title">
             <Grid2x2Check size={16} />
-            <span>租户级能力包授权矩阵 (Tenant Pack Entitlements Matrix)</span>
+            <span>{t('distribution.matrix.title')}</span>
           </h3>
           <span className="badge badge-green">
             <ShieldCheck size={13} />
-            <span>严格租户隔离下发</span>
+            <span>{t('distribution.matrix.badge')}</span>
           </span>
         </div>
         <div className="table-wrap">
           <table data-testid="entitlements-matrix">
             <thead>
               <tr>
-                <th>企业租户</th>
+                <th>{t('distribution.matrix.colTenant')}</th>
                 {packs.map((pack) => (
                   <th key={pack.pack_id} className="mono">
                     {pack.pack_id}
@@ -338,7 +345,10 @@ export function DistributionPage({
                             type="checkbox"
                             checked={checked}
                             disabled={!perms.canManageEntitlements || togglingKey === key}
-                            aria-label={`授权 ${tenant.id} 使用 ${pack.pack_id}`}
+                            aria-label={t('distribution.matrix.toggleAria', {
+                              tenantId: tenant.id,
+                              packId: pack.pack_id,
+                            })}
                             data-testid={`entitlement-${tenant.id}-${pack.pack_id}`}
                             onChange={(e) =>
                               handleToggleEntitlement(
@@ -351,7 +361,7 @@ export function DistributionPage({
                           <span
                             className={`badge ${checked ? 'badge-green' : 'badge-slate'}`}
                           >
-                            {checked ? '已授权' : '未授权'}
+                            {checked ? t('distribution.matrix.granted') : t('distribution.matrix.revoked')}
                           </span>
                         </label>
                       </td>
@@ -368,13 +378,13 @@ export function DistributionPage({
         <div className="card-header">
           <h3 className="card-title">
             <FileSearch size={16} />
-            <span>不可篡改厂商操作审计日志 (Immutable Vendor Operator Audit)</span>
+            <span>{t('distribution.audit.title')}</span>
           </h3>
           <div className="filter-row">
             <input
               type="search"
-              aria-label="筛选审计日志"
-              placeholder="搜索动作 / 资源 / 操作人..."
+              aria-label={t('distribution.audit.searchAria')}
+              placeholder={t('distribution.audit.searchPlaceholder')}
               value={auditQuery}
               onChange={(e) => setAuditQuery(e.target.value)}
               style={{
@@ -385,7 +395,7 @@ export function DistributionPage({
               }}
             />
             <select
-              aria-label="按厂商角色筛选审计"
+              aria-label={t('distribution.audit.roleAria')}
               value={auditRoleFilter}
               onChange={(e) => setAuditRoleFilter(e.target.value as 'all' | VendorRole)}
               style={{
@@ -394,7 +404,7 @@ export function DistributionPage({
                 padding: '5px 8px',
               }}
             >
-              <option value="all">全部角色</option>
+              <option value="all">{t('distribution.audit.roleAll')}</option>
               <option value="vendor_super_admin">vendor_super_admin</option>
               <option value="vendor_ops">vendor_ops</option>
               <option value="vendor_billing">vendor_billing</option>
@@ -405,12 +415,12 @@ export function DistributionPage({
           <table data-testid="vendor-audit-table">
             <thead>
               <tr>
-                <th>时间 (UTC)</th>
-                <th>操作人 &amp; 角色</th>
-                <th>动作 (Action)</th>
-                <th>目标资源</th>
-                <th>摘要</th>
-                <th>结果</th>
+                <th>{t('distribution.audit.colTime')}</th>
+                <th>{t('distribution.audit.colOperator')}</th>
+                <th>{t('distribution.audit.colAction')}</th>
+                <th>{t('distribution.audit.colResource')}</th>
+                <th>{t('distribution.audit.colSummary')}</th>
+                <th>{t('distribution.audit.colResult')}</th>
               </tr>
             </thead>
             <tbody>
@@ -442,7 +452,7 @@ export function DistributionPage({
               {filteredAuditLogs.length === 0 && (
                 <tr>
                   <td colSpan={6} style={{ textAlign: 'center', color: '#64748b', padding: 20 }}>
-                    暂无匹配的厂商审计记录
+                    {t('distribution.audit.empty')}
                   </td>
                 </tr>
               )}

@@ -1,4 +1,5 @@
-import { ShieldAlert, Terminal } from 'lucide-react';
+import { ShieldAlert } from 'lucide-react';
+import { useI18n } from '../i18n';
 import type { ApiMode, VendorRole } from '../types/platform';
 import { ALL_VENDOR_ROLES, getRolePermissions } from '../utils/rbac';
 
@@ -15,19 +16,29 @@ export function Header({
   apiMode,
   onApiModeChange,
 }: HeaderProps) {
+  const { locale, setLocale, t } = useI18n();
   const perms = getRolePermissions(role);
 
   return (
     <header className="vendor-header">
       <div className="vendor-header-top">
         <div className="vendor-brand">
-          <div className="vendor-brand-icon" aria-hidden="true">
-            <Terminal size={20} />
-          </div>
+          <img
+            src="/icon.svg"
+            alt=""
+            width={36}
+            height={36}
+            style={{
+              display: 'block',
+              borderRadius: 8,
+              flexShrink: 0,
+              boxShadow: '0 2px 10px rgba(245, 158, 11, 0.3)',
+            }}
+          />
           <div>
-            <h1 className="vendor-brand-title">平台厂商运营总控台 · VENDOR OPS</h1>
+            <h1 className="vendor-brand-title">{t('header.title')}</h1>
             <div className="vendor-brand-subtitle">
-              Multi-Tenant Control Plane &amp; Unified Multi-Model LLM Gateway
+              {t('header.subtitle')}
             </div>
           </div>
         </div>
@@ -41,11 +52,11 @@ export function Header({
               {perms.label}
             </span>
             <label htmlFor="vendor-role-select" className="sr-only" style={{ display: 'none' }}>
-              Vendor Role
+              {t('header.roleLabel')}
             </label>
             <select
               id="vendor-role-select"
-              aria-label="切换厂商角色"
+              aria-label={t('header.roleSelectAria')}
               className="header-select"
               value={role}
               onChange={(e) => onRoleChange(e.target.value as VendorRole)}
@@ -58,14 +69,14 @@ export function Header({
             </select>
           </div>
 
-          <div className="mode-toggle" role="group" aria-label="API 运行模式">
+          <div className="mode-toggle" role="group" aria-label={t('header.modeGroupAria')}>
             <button
               type="button"
               className={apiMode === 'demo' ? 'active' : ''}
               onClick={() => onApiModeChange('demo')}
               aria-pressed={apiMode === 'demo'}
             >
-              Demo 模式
+              {t('header.modeDemo')}
             </button>
             <button
               type="button"
@@ -73,7 +84,31 @@ export function Header({
               onClick={() => onApiModeChange('live')}
               aria-pressed={apiMode === 'live'}
             >
-              Live API
+              {t('header.modeLive')}
+            </button>
+          </div>
+
+          <div
+            className="mode-toggle"
+            role="group"
+            aria-label={t('header.langSwitchAria')}
+            data-testid="locale-switcher"
+          >
+            <button
+              type="button"
+              className={locale === 'zh-CN' ? 'active' : ''}
+              onClick={() => setLocale('zh-CN')}
+              aria-pressed={locale === 'zh-CN'}
+            >
+              中文
+            </button>
+            <button
+              type="button"
+              className={locale === 'en-US' ? 'active' : ''}
+              onClick={() => setLocale('en-US')}
+              aria-pressed={locale === 'en-US'}
+            >
+              EN
             </button>
           </div>
         </div>
@@ -82,10 +117,10 @@ export function Header({
       <div className="privacy-boundary-bar" role="note" data-testid="privacy-boundary-notice">
         <div className="privacy-boundary-left">
           <ShieldAlert size={16} aria-hidden="true" />
-          <span>严禁查看客户业务明文与内网私钥 · 仅汇总计量与健康指标</span>
+          <span>{t('header.privacyNotice')}</span>
         </div>
         <span className="privacy-isolation-tag">
-          ISOLATED FROM CUSTOMER admin-console · ZERO PROMPT STORAGE
+          {t('header.isolationTag')}
         </span>
       </div>
     </header>

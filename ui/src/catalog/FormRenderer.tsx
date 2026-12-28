@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import type { DataModel } from '../types/a2ui';
+import { useI18n } from '../i18n';
 import { Badge } from './Badge';
 
 export type FieldKind = 'text' | 'number' | 'currency' | 'select' | 'textarea' | 'checkbox' | 'date';
@@ -32,6 +33,7 @@ export interface FormFieldProps {
 }
 
 export function FormField({ field, value, readOnly = false, error, onChange }: FormFieldProps) {
+  const { t } = useI18n();
   const inputId = useId();
   const isDisabled = readOnly || field.readOnly;
   const kind = field.kind ?? 'text';
@@ -46,7 +48,7 @@ export function FormField({ field, value, readOnly = false, error, onChange }: F
           {field.label}
           {field.required && <span style={{ color: 'var(--fde-danger)', marginLeft: 2 }}>*</span>}
         </span>
-        {isDisabled && <Badge tone="neutral">Read-Only</Badge>}
+        {isDisabled && <Badge tone="neutral">{t('common.readOnly')}</Badge>}
       </label>
 
       {kind === 'textarea' ? (
@@ -69,7 +71,7 @@ export function FormField({ field, value, readOnly = false, error, onChange }: F
           value={value === undefined || value === null ? '' : String(value)}
           onChange={(e) => onChange?.(field.name, e.target.value)}
         >
-          <option value="">Select...</option>
+          <option value="">{t('common.selectPlaceholder')}</option>
           {(field.options ?? []).map((opt) => (
             <option key={opt.value} value={opt.value}>
               {opt.label}

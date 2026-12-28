@@ -5,6 +5,7 @@ import type {
   StepSpec,
 } from '../../types/packContract';
 import type { SelectedNodeRef } from '../shell/RightDynamicDrawer';
+import { useI18n } from '../../i18n';
 
 export type TopologyEdgeKind = 'read_dataflow' | 'rule_citation' | 'handoff';
 
@@ -360,6 +361,7 @@ export const PackTopologyGraph: React.FC<PackTopologyGraphProps> = ({
   onSelectNode,
   onDrillDownCapability,
 }) => {
+  const { t } = useI18n();
   const model = useMemo(() => buildTopologyGraphModel(pack, diagnostics), [pack, diagnostics]);
 
   const cardStyle = (selected: boolean, accentColor?: string): React.CSSProperties => ({
@@ -429,10 +431,10 @@ export const PackTopologyGraph: React.FC<PackTopologyGraphProps> = ({
       >
         <div>
           <div style={{ fontWeight: 700, fontSize: 14 }}>
-            L1 Layered Directed Pack Topology
+            {t('graph.title')}
           </div>
           <div className="muted small">
-            Click any node or edge to inspect · Double-click a Capability node to drill down into L2 Editor
+            {t('graph.subtitle')}
           </div>
         </div>
 
@@ -445,7 +447,7 @@ export const PackTopologyGraph: React.FC<PackTopologyGraphProps> = ({
             <svg width="28" height="10" aria-hidden="true">
               <line x1="0" y1="5" x2="28" y2="5" stroke="#38bdf8" strokeWidth="2.5" />
             </svg>
-            <span>Read Dataflow</span>
+            <span>{t('graph.legend.readDataflow')}</span>
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <svg width="28" height="10" aria-hidden="true">
@@ -459,13 +461,13 @@ export const PackTopologyGraph: React.FC<PackTopologyGraphProps> = ({
                 strokeDasharray="5 3"
               />
             </svg>
-            <span>Rule Citation</span>
+            <span>{t('graph.legend.ruleCitation')}</span>
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <svg width="28" height="10" aria-hidden="true">
               <line x1="0" y1="5" x2="28" y2="5" stroke="#f59e0b" strokeWidth="2.5" />
             </svg>
-            <span>Handoff Edge</span>
+            <span>{t('graph.legend.handoffEdge')}</span>
           </span>
         </div>
       </div>
@@ -483,7 +485,7 @@ export const PackTopologyGraph: React.FC<PackTopologyGraphProps> = ({
         {/* Lane ①: Context / Connectors / Cross-Pack Read / Rule KB */}
         <div style={laneStyle} data-testid="topology-lane-1">
           <div style={laneHeaderStyle}>
-            <span>① Context / Connectors / Cross-Pack / Rule KB</span>
+            <span>{t('graph.lane1')}</span>
           </div>
 
           {model.connectors.map((conn) => {
@@ -498,7 +500,7 @@ export const PackTopologyGraph: React.FC<PackTopologyGraphProps> = ({
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span className="pill pill-info" style={{ fontSize: 10 }}>
-                    Connector
+                    {t('graph.node.connector')}
                   </span>
                   <span className="mono muted" style={{ fontSize: 10 }}>
                     {conn.env.toUpperCase()} · {conn.endpointCount} eps
@@ -523,7 +525,7 @@ export const PackTopologyGraph: React.FC<PackTopologyGraphProps> = ({
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span className="pill pill-info" style={{ fontSize: 10 }}>
-                    Cross-Pack Read
+                    {t('graph.node.crossPackRead')}
                   </span>
                   <span className="mono muted" style={{ fontSize: 10 }}>
                     {pr.semverRange}
@@ -553,7 +555,7 @@ export const PackTopologyGraph: React.FC<PackTopologyGraphProps> = ({
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span className="pill" style={{ background: '#3b0764', color: '#e9d5ff', fontSize: 10 }}>
-                    Rule KB
+                    {t('graph.node.ruleKb')}
                   </span>
                   <span className="mono muted" style={{ fontSize: 10 }}>
                     rev {doc.rev}
@@ -573,7 +575,7 @@ export const PackTopologyGraph: React.FC<PackTopologyGraphProps> = ({
         {/* Lane ②: Capabilities & Entities / Triggers */}
         <div style={laneStyle} data-testid="topology-lane-2">
           <div style={laneHeaderStyle}>
-            <span>② Capabilities &amp; Entities / Triggers</span>
+            <span>{t('graph.lane2')}</span>
           </div>
 
           {model.capabilities.map((cap) => {
@@ -590,11 +592,11 @@ export const PackTopologyGraph: React.FC<PackTopologyGraphProps> = ({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') onDrillDownCapability(cap.id);
                 }}
-                title="Click to inspect · Double-click to open L2 Node Editor"
+                title={t('graph.node.capabilityTitle')}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                   <span className="pill pill-info" style={{ fontSize: 10 }}>
-                    Capability
+                    {t('graph.node.capability')}
                   </span>
                   <span
                     style={{
@@ -621,7 +623,7 @@ export const PackTopologyGraph: React.FC<PackTopologyGraphProps> = ({
                   </div>
                 )}
                 <div className="muted" style={{ fontSize: 10, marginTop: 2 }}>
-                  {cap.stepCount} pipeline step(s) · Double-click → L2
+                  {t('graph.node.pipelineSteps', { count: cap.stepCount })}
                 </div>
               </div>
             );
@@ -639,7 +641,7 @@ export const PackTopologyGraph: React.FC<PackTopologyGraphProps> = ({
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span className="pill pill-info" style={{ fontSize: 10 }}>
-                    Trigger · {trig.type}
+                    {t('graph.node.trigger', { type: trig.type })}
                   </span>
                   {trig.schedule && (
                     <span className="mono muted" style={{ fontSize: 10 }}>
@@ -670,7 +672,7 @@ export const PackTopologyGraph: React.FC<PackTopologyGraphProps> = ({
                 onClick={() => onSelectNode(ref)}
               >
                 <span className="pill pill-ok" style={{ fontSize: 10, alignSelf: 'flex-start' }}>
-                  Pack Export (RO)
+                  {t('graph.node.packExportRo')}
                 </span>
                 <div className="mono" style={{ fontWeight: 700, fontSize: 12 }}>
                   {exp.id}
@@ -686,7 +688,7 @@ export const PackTopologyGraph: React.FC<PackTopologyGraphProps> = ({
         {/* Lane ③: A2UI Surfaces & CEL Guardrails */}
         <div style={laneStyle} data-testid="topology-lane-3">
           <div style={laneHeaderStyle}>
-            <span>③ A2UI Surfaces &amp; CEL Guardrails</span>
+            <span>{t('graph.lane3')}</span>
           </div>
 
           {model.surfaces.map((surf) => {
@@ -705,7 +707,7 @@ export const PackTopologyGraph: React.FC<PackTopologyGraphProps> = ({
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span className="pill pill-info" style={{ fontSize: 10 }}>
-                    A2UI Surface
+                    {t('graph.node.a2uiSurface')}
                   </span>
                   {surf.hasNextNodesBanner && (
                     <span className="pill pill-warn" style={{ fontSize: 9 }}>
@@ -739,7 +741,7 @@ export const PackTopologyGraph: React.FC<PackTopologyGraphProps> = ({
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span className="pill pill-danger" style={{ fontSize: 10 }}>
-                    CEL Guardrail
+                    {t('graph.node.celGuardrail')}
                   </span>
                   <span className="mono muted" style={{ fontSize: 10 }}>
                     {g.capabilityId}
@@ -767,7 +769,7 @@ export const PackTopologyGraph: React.FC<PackTopologyGraphProps> = ({
         {/* Lane ④: Single-Write & Handoff Edges */}
         <div style={laneStyle} data-testid="topology-lane-4">
           <div style={laneHeaderStyle}>
-            <span>④ Single-Write &amp; Handoff Edges</span>
+            <span>{t('graph.lane4')}</span>
           </div>
 
           {model.saveEndpoints.map((sw) => {
@@ -789,7 +791,7 @@ export const PackTopologyGraph: React.FC<PackTopologyGraphProps> = ({
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span className="pill pill-ok" style={{ fontSize: 10 }}>
-                    Single-Write (1)
+                    {t('graph.node.singleWrite')}
                   </span>
                   <span className="mono muted" style={{ fontSize: 10 }}>
                     {sw.idempotent ? 'idempotent' : 'manual_lock'}
@@ -799,7 +801,7 @@ export const PackTopologyGraph: React.FC<PackTopologyGraphProps> = ({
                   {sw.id}
                 </div>
                 <div className="mono muted" style={{ fontSize: 10 }}>
-                  from {sw.capabilityId}
+                  {t('graph.node.from', { capId: sw.capabilityId })}
                 </div>
               </button>
             );
@@ -821,7 +823,7 @@ export const PackTopologyGraph: React.FC<PackTopologyGraphProps> = ({
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span className="pill pill-warn" style={{ fontSize: 10 }}>
-                    Handoff Edge
+                    {t('graph.node.handoffEdge')}
                   </span>
                   <span className="mono muted" style={{ fontSize: 10 }}>
                     {edge.capabilityId}
@@ -846,9 +848,9 @@ export const PackTopologyGraph: React.FC<PackTopologyGraphProps> = ({
       <section className="card" style={{ padding: '10px 14px' }} aria-label="Directed Graph Edges">
         <div className="card-header-row" style={{ marginBottom: 8 }}>
           <div style={{ fontWeight: 700, fontSize: 13 }}>
-            Directed Relationships ({model.edges.length})
+            {t('graph.edges.title', { count: model.edges.length })}
           </div>
-          <span className="muted small">Click any edge to inspect in Right Inspector</span>
+          <span className="muted small">{t('graph.edges.hint')}</span>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           {model.edges.map((edge) => {

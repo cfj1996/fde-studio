@@ -1,5 +1,6 @@
 import { ArrowRight } from 'lucide-react';
 import type { DataModel } from '../types/a2ui';
+import { useI18n } from '../i18n';
 import { Badge } from './Badge';
 import { EmptyState } from './EmptyState';
 
@@ -118,16 +119,17 @@ export interface DiffViewerProps {
 export function DiffViewer({
   baseSnapshot,
   draftState,
-  title = 'Baseline vs Draft Diff',
+  title,
   compact = false,
 }: DiffViewerProps) {
+  const { t } = useI18n();
   const diffs = computeStructuredDiff(baseSnapshot, draftState);
 
   if (diffs.length === 0) {
     return (
       <EmptyState
-        title="No changes from baseline"
-        description="Draft state matches baseSnapshot with zero pending field diffs."
+        title={t('diffViewer.emptyTitle')}
+        description={t('diffViewer.emptyDesc')}
       />
     );
   }
@@ -140,13 +142,13 @@ export function DiffViewer({
     <div className="fde-card" data-testid="diff-viewer" style={compact ? { padding: 12 } : undefined}>
       <div className="fde-card-header">
         <div className="fde-row">
-          <h4 className="fde-card-title">{title}</h4>
-          <Badge tone="info">{diffs.length} changes</Badge>
+          <h4 className="fde-card-title">{title ?? t('diffViewer.defaultTitle')}</h4>
+          <Badge tone="info">{t('diffViewer.changesCount', { count: diffs.length })}</Badge>
         </div>
         <div className="fde-row">
-          {modifiedCount > 0 && <Badge tone="warning">~{modifiedCount} modified</Badge>}
-          {addedCount > 0 && <Badge tone="success">+{addedCount} added</Badge>}
-          {removedCount > 0 && <Badge tone="danger">-{removedCount} removed</Badge>}
+          {modifiedCount > 0 && <Badge tone="warning">{t('diffViewer.modifiedCount', { count: modifiedCount })}</Badge>}
+          {addedCount > 0 && <Badge tone="success">{t('diffViewer.addedCount', { count: addedCount })}</Badge>}
+          {removedCount > 0 && <Badge tone="danger">{t('diffViewer.removedCount', { count: removedCount })}</Badge>}
         </div>
       </div>
 
@@ -154,11 +156,11 @@ export function DiffViewer({
         <table className="fde-table">
           <thead>
             <tr>
-              <th>Field / Stable Entity Path</th>
-              <th>Change</th>
-              <th>Baseline (Before)</th>
+              <th>{t('diffViewer.colPath')}</th>
+              <th>{t('diffViewer.colKind')}</th>
+              <th>{t('diffViewer.colBefore')}</th>
               <th aria-hidden="true" />
-              <th>Draft (After)</th>
+              <th>{t('diffViewer.colAfter')}</th>
             </tr>
           </thead>
           <tbody>
@@ -175,7 +177,7 @@ export function DiffViewer({
                           : 'warning'
                     }
                   >
-                    {entry.kind}
+                    {t(`diffViewer.kind.${entry.kind}`)}
                   </Badge>
                 </td>
                 <td

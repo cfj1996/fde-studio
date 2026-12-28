@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
+import { useI18n } from '../i18n';
 
 export interface ConfirmGuardModalProps {
   open: boolean;
@@ -24,18 +25,22 @@ export function ConfirmGuardModal({
   severity = 'danger',
   confirmLabel,
   requireReason = false,
-  reasonLabel = 'Audit Reason (recorded in immutable log)',
-  reasonPlaceholder = 'Enter incident ticket or operational justification...',
+  reasonLabel,
+  reasonPlaceholder,
   requireConfirmPhrase,
   extraContent,
   submitting = false,
   onCancel,
   onConfirm,
 }: ConfirmGuardModalProps) {
+  const { t } = useI18n();
   const [reason, setReason] = useState('');
   const [phraseInput, setPhraseInput] = useState('');
 
   if (!open) return null;
+
+  const effectiveReasonLabel = reasonLabel ?? t('modal.confirm.reasonLabel');
+  const effectiveReasonPlaceholder = reasonPlaceholder ?? t('modal.confirm.reasonPlaceholder');
 
   const reasonSatisfied = !requireReason || reason.trim().length >= 3;
   const phraseSatisfied =
@@ -70,7 +75,7 @@ export function ConfirmGuardModal({
             type="button"
             className="btn btn-sm"
             onClick={handleClose}
-            aria-label="Close confirmation dialog"
+            aria-label={t('modal.confirm.closeAria')}
           >
             <X size={14} />
           </button>
@@ -85,13 +90,13 @@ export function ConfirmGuardModal({
 
           {requireReason && (
             <div className="form-field">
-              <label htmlFor="confirm-guard-reason">{reasonLabel}</label>
+              <label htmlFor="confirm-guard-reason">{effectiveReasonLabel}</label>
               <input
                 id="confirm-guard-reason"
                 className="input"
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
-                placeholder={reasonPlaceholder}
+                placeholder={effectiveReasonPlaceholder}
               />
             </div>
           )}
@@ -99,7 +104,9 @@ export function ConfirmGuardModal({
           {requireConfirmPhrase && (
             <div className="form-field">
               <label htmlFor="confirm-guard-phrase">
-                Type <code className="mono">{requireConfirmPhrase}</code> to confirm
+                {t('modal.confirm.typePrefix')}{' '}
+                <code className="mono">{requireConfirmPhrase}</code>{' '}
+                {t('modal.confirm.typeSuffix')}
               </label>
               <input
                 id="confirm-guard-phrase"
@@ -114,7 +121,7 @@ export function ConfirmGuardModal({
 
         <div className="modal-footer">
           <button type="button" className="btn" onClick={handleClose} disabled={submitting}>
-            Cancel
+            {t('modal.confirm.cancel')}
           </button>
           <button
             type="button"
@@ -122,7 +129,7 @@ export function ConfirmGuardModal({
             onClick={handleConfirm}
             disabled={!canConfirm}
           >
-            {submitting ? 'Applying...' : confirmLabel}
+            {submitting ? t('modal.confirm.applying') : confirmLabel}
           </button>
         </div>
       </div>

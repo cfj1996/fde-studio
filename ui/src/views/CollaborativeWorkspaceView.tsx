@@ -15,6 +15,7 @@ import {
   computeStructuredDiff,
 } from '../catalog';
 import { A2UISurfaceRenderer } from '../renderer/A2UISurfaceRenderer';
+import { useI18n } from '../i18n';
 import type { RestrictedWidgetSDK } from '../types/a2ui';
 
 export interface CollaborativeWorkspaceViewProps {
@@ -50,6 +51,7 @@ export function CollaborativeWorkspaceView({
   onResolveConflict,
   onSubmitWorkspace,
 }: CollaborativeWorkspaceViewProps) {
+  const { t } = useI18n();
   const [diffDrawerOpen, setDiffDrawerOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -71,8 +73,8 @@ export function CollaborativeWorkspaceView({
     return (
       <div data-testid="view-collaborative-workspace">
         <EmptyState
-          title="No active workspace"
-          description="Open a draft from the Actionable Inbox or submit an intent in Chat to spin up a collaborative A2UI surface."
+          title={t('workspace.emptyTitle')}
+          description={t('workspace.emptyDesc')}
         />
       </div>
     );
@@ -89,7 +91,7 @@ export function CollaborativeWorkspaceView({
     try {
       await onDispatchAction(activeWorkspace.workspaceId, action);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Action rejected');
+      setActionError(err instanceof Error ? err.message : t('workspace.actionRejectedFallback'));
     }
   };
 
@@ -97,7 +99,7 @@ export function CollaborativeWorkspaceView({
     <div className="fde-stack" data-testid="view-collaborative-workspace">
       {/* Multi-Tab Bar enforcing single isActive focus */}
       <div className="fde-row-between">
-        <div className="fde-tabs" role="tablist" aria-label="Workspace Tabs" style={{ flex: 1 }}>
+        <div className="fde-tabs" role="tablist" aria-label={t('workspace.tabsAria')} style={{ flex: 1 }}>
           {workspaces.map((ws) => {
             const wsDiffCount = computeStructuredDiff(ws.baseSnapshot, ws.draftState).length;
             return (
@@ -121,27 +123,27 @@ export function CollaborativeWorkspaceView({
         <div className="fde-row">
           <Badge tone={connectionStatus === 'connected' ? 'success' : 'warning'}>
             {connectionStatus === 'connected' ? <Wifi size={11} /> : <WifiOff size={11} />}
-            {connectionStatus}
+            {t(`status.${connectionStatus}`)}
           </Badge>
           <button
             type="button"
             className="fde-btn fde-btn-sm"
-            aria-label="Undo"
+            aria-label={t('common.undo')}
             disabled={undoCount === 0 || activeWorkspace.surface.readOnly}
             onClick={() => onUndo(activeWorkspace.workspaceId)}
           >
             <Undo2 size={13} />
-            Undo ({undoCount})
+            {t('workspace.undoBtn', { count: undoCount })}
           </button>
           <button
             type="button"
             className="fde-btn fde-btn-sm"
-            aria-label="Redo"
+            aria-label={t('common.redo')}
             disabled={redoCount === 0 || activeWorkspace.surface.readOnly}
             onClick={() => onRedo(activeWorkspace.workspaceId)}
           >
             <Redo2 size={13} />
-            Redo ({redoCount})
+            {t('workspace.redoBtn', { count: redoCount })}
           </button>
           <button
             type="button"
@@ -149,7 +151,7 @@ export function CollaborativeWorkspaceView({
             onClick={() => setDiffDrawerOpen(true)}
           >
             <GitCompareArrows size={13} />
-            Diff ({diffs.length})
+            {t('workspace.diffBtn', { count: diffs.length })}
           </button>
         </div>
       </div>
@@ -158,7 +160,10 @@ export function CollaborativeWorkspaceView({
       {hasConflict && conflict && (
         <AlertBanner
           tone="danger"
-          title={`Version Conflict (409): Local v${conflict.localVersion} vs Server v${conflict.serverVersion}`}
+          title={t('workspace.conflictTitle', {
+            localVersion: conflict.localVersion,
+            serverVersion: conflict.serverVersion,
+          })}
           description={conflict.message}
         >
           <div className="fde-row">
@@ -168,14 +173,14 @@ export function CollaborativeWorkspaceView({
               onClick={() => onResolveConflict?.(activeWorkspace.workspaceId, 'accept_server')}
             >
               <RefreshCw size={12} />
-              Accept Server v{conflict.serverVersion}
+              {t('workspace.acceptServer', { serverVersion: conflict.serverVersion })}
             </button>
             <button
               type="button"
               className="fde-btn fde-btn-primary fde-btn-sm"
               onClick={() => onResolveConflict?.(activeWorkspace.workspaceId, 'rebase_local')}
             >
-              Rebase Local Draft onto v{conflict.serverVersion}
+              {t('workspace.rebaseLocal', { serverVersion: conflict.serverVersion })}
             </button>
           </div>
         </AlertBanner>
@@ -184,7 +189,7 @@ export function CollaborativeWorkspaceView({
       {actionError && (
         <AlertBanner
           tone="danger"
-          title="State Bus Rejected Update"
+          title={t('workspace.actionRejectedTitle')}
           description={actionError}
           onDismiss={() => setActionError(null)}
         />
@@ -210,22 +215,25 @@ export function CollaborativeWorkspaceView({
         dirtyCount={diffs.length}
         blockedReason={
           hasConflict
-            ? 'Resolve 409 conflict before submitting'
+            ? t('workspace.blockedConflict')
             : hardGuardrailBlocks.length > 0
-              ? `Blocked by ${hardGuardrailBlocks.length} CEL guardrail(s)`
+              ? t('workspace.blockedGuardrails', { count: hardGuardrailBlocks.length })
               : undefined
         }
-        statusNote={`Pinned: ${activeWorkspace.packVersion} / ${activeWorkspace.surfaceVersion}`}
+        statusNote={t('workspace.pinnedStatus', {
+          packVersion: activeWorkspace.packVersion,
+          surfaceVersion: activeWorkspace.surfaceVersion,
+        })}
         actions={[
           {
             id: 'inspect-diff',
-            label: `Review Diff (${diffs.length})`,
+            label: t('workspace.reviewDiff', { count: diffs.length }),
             variant: 'secondary',
             onClick: () => setDiffDrawerOpen(true),
           },
           {
             id: 'submit-stage',
-            label: 'Stage & Submit for Approval',
+            label: t('workspace.stageSubmit'),
             variant: 'primary',
             disabled: !canSubmit,
             onClick: () => setConfirmOpen(true),
@@ -235,8 +243,11 @@ export function CollaborativeWorkspaceView({
 
       <DetailDrawer
         open={diffDrawerOpen}
-        title={`Workspace Diff · ${activeWorkspace.title}`}
-        subtitle={`Workspace ${activeWorkspace.workspaceId} · v${activeWorkspace.version}`}
+        title={t('workspace.diffDrawerTitle', { title: activeWorkspace.title })}
+        subtitle={t('workspace.diffDrawerSubtitle', {
+          workspaceId: activeWorkspace.workspaceId,
+          version: activeWorkspace.version,
+        })}
         onClose={() => setDiffDrawerOpen(false)}
       >
         <DiffViewer
@@ -247,9 +258,13 @@ export function CollaborativeWorkspaceView({
 
       <ConfirmModal
         open={confirmOpen}
-        title="Stage Changes for Human Approval"
-        message={`This will freeze ${diffs.length} change(s) on "${activeWorkspace.title}" (v${activeWorkspace.version}) and evaluate deterministic CEL guardrails before routing for approval.`}
-        confirmLabel="Stage Change Plan"
+        title={t('workspace.confirmTitle')}
+        message={t('workspace.confirmMessage', {
+          count: diffs.length,
+          title: activeWorkspace.title,
+          version: activeWorkspace.version,
+        })}
+        confirmLabel={t('workspace.confirmBtn')}
         onConfirm={() => {
           setConfirmOpen(false);
           onSubmitWorkspace?.(activeWorkspace);

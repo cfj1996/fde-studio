@@ -5,6 +5,7 @@ import {
   type BenchmarkTemplateId,
 } from '../../data/benchmarkTemplates';
 import type { PackEnvTarget } from '../../types/packContract';
+import { LanguageSwitcher, useI18n } from '../../i18n';
 
 export interface HubConnectionConfig {
   hubUrl: string;
@@ -24,12 +25,6 @@ export interface ProjectLauncherProps {
   onTestHubCatalogSync?: (config: HubConnectionConfig) => void;
 }
 
-const PROFILE_OPTIONS: Array<{ value: PackEnvTarget; label: string; hint: string }> = [
-  { value: 'dev', label: 'DEV Profile', hint: 'Read-only dev catalog snapshot' },
-  { value: 'staging', label: 'STAGING Profile', hint: 'Read-only staging catalog snapshot' },
-  { value: 'prod', label: 'PROD Profile (Read-Only)', hint: 'Catalog read-only; local writes locked' },
-];
-
 export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
   templates = BENCHMARK_TEMPLATES,
   hubConfig,
@@ -41,7 +36,14 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
   onCreateFromTemplate,
   onTestHubCatalogSync,
 }) => {
+  const { t } = useI18n();
   const [localPath, setLocalPath] = useState(recentLocalPaths[0] ?? './packs/order-refund-pack');
+
+  const profileOptions: Array<{ value: PackEnvTarget; label: string; hint: string }> = [
+    { value: 'dev', label: t('launcher.hub.profile.dev'), hint: t('launcher.hub.profile.devHint') },
+    { value: 'staging', label: t('launcher.hub.profile.staging'), hint: t('launcher.hub.profile.stagingHint') },
+    { value: 'prod', label: t('launcher.hub.profile.prod'), hint: t('launcher.hub.profile.prodHint') },
+  ];
 
   const handleOpenSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,17 +76,24 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-            <div className="brand-mark">FDE</div>
+            <img
+              src="/icon.svg"
+              alt="FDE Studio"
+              width={44}
+              height={44}
+              style={{ display: 'block', borderRadius: 10, flexShrink: 0 }}
+            />
             <div>
-              <h1 style={{ margin: 0, fontSize: 22 }}>FDE Studio Workbench</h1>
+              <h1 style={{ margin: 0, fontSize: 22 }}>{t('launcher.title')}</h1>
               <p className="muted small" style={{ margin: '4px 0 0 0' }}>
-                Context-Driven Business Pack Authoring &amp; Local Simulation Desk
+                {t('launcher.subtitle')}
               </p>
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span className="pill pill-info">Authoring &amp; Submit Only</span>
-            <span className="pill">Draft Mode · 0.0.0-draft</span>
+            <span className="pill pill-info">{t('launcher.badge.authoringOnly')}</span>
+            <span className="pill">{t('launcher.badge.draftMode')}</span>
+            <LanguageSwitcher />
           </div>
         </header>
 
@@ -99,10 +108,7 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
             color: '#bfdbfe',
           }}
         >
-          <strong>Governance Boundary:</strong> FDE Studio handles local authoring, read-only Hub catalog sync,
-          local-override simulation, and draft submission (<span className="mono">pack_submitter</span>). Formal Semver
-          versioning, release/canary/rollback, and multi-environment distribution are governed exclusively by Enterprise
-          Hub Admin Console.
+          <strong>{t('launcher.boundary.title')}</strong> {t('launcher.boundary.body')}
         </div>
 
         {errorMessage && (
@@ -120,25 +126,25 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
           }}
         >
           {/* Open Local Git Pack */}
-          <section className="card" aria-label="Open Local Git Pack">
+          <section className="card" aria-label={t('launcher.local.title')}>
             <div className="card-header-row">
-              <h2 style={{ margin: 0, fontSize: 16 }}>Open Local Git Pack</h2>
-              <span className="pill">Local Git Repo</span>
+              <h2 style={{ margin: 0, fontSize: 16 }}>{t('launcher.local.title')}</h2>
+              <span className="pill">{t('launcher.local.badge')}</span>
             </div>
             <p className="muted small" style={{ marginTop: 0 }}>
-              Open an existing modular Business Pack directory (<span className="mono">pack.yaml</span> +{' '}
+              {t('launcher.local.descPrefix')}<span className="mono">pack.yaml</span> +{' '}
               <span className="mono">capabilities/</span>, <span className="mono">knowledge/</span>,{' '}
               <span className="mono">surfaces/</span>).
             </p>
             <form onSubmit={handleOpenSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <label>
-                <span>Local Git Pack Directory Path</span>
+                <span>{t('launcher.local.pathLabel')}</span>
                 <input
                   type="text"
                   data-testid="launcher-local-path-input"
                   value={localPath}
                   onChange={(e) => setLocalPath(e.target.value)}
-                  placeholder="/path/to/my-business-pack"
+                  placeholder={t('launcher.local.pathPlaceholder')}
                 />
               </label>
               <div className="button-strip">
@@ -147,7 +153,7 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
                   data-testid="launcher-open-local-btn"
                   disabled={isLoading || !localPath.trim()}
                 >
-                  Open Local Git Pack
+                  {t('launcher.local.openBtn')}
                 </button>
               </div>
             </form>
@@ -155,7 +161,7 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
             {recentLocalPaths.length > 0 && (
               <div style={{ marginTop: 12 }}>
                 <div className="muted small" style={{ marginBottom: 6 }}>
-                  Recent Local Repositories
+                  {t('launcher.local.recent')}
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {recentLocalPaths.map((path) => (
@@ -178,18 +184,17 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
           </section>
 
           {/* Hub Read-Only Catalog & pack_submitter Token Config */}
-          <section className="card" aria-label="Hub Read-Only Catalog Configuration">
+          <section className="card" aria-label={t('launcher.hub.title')}>
             <div className="card-header-row">
-              <h2 style={{ margin: 0, fontSize: 16 }}>Hub Read-Only Catalog &amp; Submitter Auth</h2>
-              <span className="pill pill-ok">Read-Only Catalog</span>
+              <h2 style={{ margin: 0, fontSize: 16 }}>{t('launcher.hub.title')}</h2>
+              <span className="pill pill-ok">{t('launcher.hub.badge')}</span>
             </div>
             <p className="muted small" style={{ marginTop: 0 }}>
-              Sync read-only connector schemas, cross-pack exports, and live Rule KB docs, and submit draft archives via{' '}
-              <span className="mono">pack_submitter</span> role.
+              {t('launcher.hub.desc')}
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <label>
-                <span>Enterprise Hub URL (Read-Only Catalog)</span>
+                <span>{t('launcher.hub.urlLabel')}</span>
                 <input
                   type="text"
                   data-testid="launcher-hub-url-input"
@@ -201,7 +206,7 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
 
               <div className="form-grid-2">
                 <label>
-                  <span>Catalog Profile</span>
+                  <span>{t('launcher.hub.profileLabel')}</span>
                   <select
                     data-testid="launcher-hub-profile-select"
                     value={hubConfig.profile}
@@ -209,7 +214,7 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
                       onHubConfigChange({ ...hubConfig, profile: e.target.value as PackEnvTarget })
                     }
                   >
-                    {PROFILE_OPTIONS.map((opt) => (
+                    {profileOptions.map((opt) => (
                       <option key={opt.value} value={opt.value}>
                         {opt.label}
                       </option>
@@ -219,7 +224,7 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
 
                 <label>
                   <span>
-                    <span className="mono">pack_submitter</span> Token (OS Keychain / Memory)
+                    <span className="mono">pack_submitter</span> {t('launcher.hub.tokenLabel')}
                   </span>
                   <input
                     type="password"
@@ -236,7 +241,7 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
 
               <div className="inline-header" style={{ marginBottom: 0 }}>
                 <span className="muted small">
-                  {PROFILE_OPTIONS.find((p) => p.value === hubConfig.profile)?.hint}
+                  {profileOptions.find((p) => p.value === hubConfig.profile)?.hint}
                 </span>
                 {onTestHubCatalogSync && (
                   <button
@@ -246,7 +251,7 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
                     disabled={isLoading || !hubConfig.hubUrl.trim()}
                     onClick={() => onTestHubCatalogSync(hubConfig)}
                   >
-                    Sync Catalog Snapshot
+                    {t('launcher.hub.syncBtn')}
                   </button>
                 )}
               </div>
@@ -255,15 +260,15 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
         </div>
 
         {/* Benchmark Templates Grid */}
-        <section className="card" aria-label="Create from Benchmark Templates">
+        <section className="card" aria-label={t('launcher.templates.title')}>
           <div className="card-header-row">
             <div>
-              <h2 style={{ margin: 0, fontSize: 17 }}>Create from Benchmark Templates</h2>
+              <h2 style={{ margin: 0, fontSize: 17 }}>{t('launcher.templates.title')}</h2>
               <p className="muted small" style={{ margin: '2px 0 0 0' }}>
-                Go-validated multi-file Business Pack blueprints ready for L1 graph modeling and local simulation.
+                {t('launcher.templates.desc')}
               </p>
             </div>
-            <span className="pill pill-info">{templates.length} Templates</span>
+            <span className="pill pill-info">{t('launcher.templates.count', { count: templates.length })}</span>
           </div>
 
           <div
@@ -328,7 +333,7 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
                   onClick={() => onCreateFromTemplate(tpl.id)}
                   style={{ width: '100%' }}
                 >
-                  Create Pack from {tpl.packId}
+                  {t('launcher.templates.createBtn', { packId: tpl.packId })}
                 </button>
               </article>
             ))}

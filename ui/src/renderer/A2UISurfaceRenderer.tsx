@@ -14,6 +14,7 @@ import type {
   TimelineStep,
 } from '../types/a2ui';
 import type { AssetClientLike } from '../bus/assetClient';
+import { useI18n } from '../i18n';
 import {
   AlertBanner,
   AssetUploader,
@@ -86,6 +87,7 @@ export function A2UISurfaceRenderer({
   onSelectNextNode,
   onDispatchAction,
 }: A2UISurfaceRendererProps) {
+  const { t } = useI18n();
   const isReadOnly = Boolean(readOnly ?? surface.readOnly);
 
   const handleSelectNextNode = (selected: SuggestedNextNode) => {
@@ -173,7 +175,7 @@ export function A2UISurfaceRenderer({
           <AlertBanner
             key={node.id}
             tone={(props.tone as AlertBannerTone) ?? 'info'}
-            title={String(props.title ?? 'Notice')}
+            title={String(props.title ?? t('common.notice'))}
             description={typeof props.description === 'string' ? props.description : undefined}
           />
         );
@@ -343,7 +345,7 @@ export function A2UISurfaceRenderer({
         return (
           <EmptyState
             key={node.id}
-            title={String(props.title ?? 'Empty')}
+            title={String(props.title ?? t('common.empty'))}
             description={typeof props.description === 'string' ? props.description : undefined}
           />
         );
@@ -420,8 +422,8 @@ export function A2UISurfaceRenderer({
         return (
           <JsonFallbackView
             key={node.id}
-            title={`Unsupported A2UI component "${node.type}"`}
-            reason="Only official A2UI Core Catalog components and verified CustomWidgetSlot bundles are permitted."
+            title={t('renderer.unsupportedTitle', { type: node.type })}
+            reason={t('renderer.unsupportedReason')}
             data={boundValue ?? props}
           />
         );
@@ -445,7 +447,7 @@ export function A2UISurfaceRenderer({
             <Badge tone="neutral">
               {surface.namespace} · {surface.packVersion} / {surface.surfaceVersion}
             </Badge>
-            {isReadOnly && <Badge tone="purple">Read-Only Snapshot</Badge>}
+            {isReadOnly && <Badge tone="purple">{t('common.readOnlySnapshot')}</Badge>}
           </div>
           {surface.description && <div className="fde-muted">{surface.description}</div>}
         </div>
@@ -454,7 +456,7 @@ export function A2UISurfaceRenderer({
       {failedGuardrails.length > 0 && (
         <AlertBanner
           tone="danger"
-          title={`CEL Hard Guardrail Alert (${failedGuardrails.length})`}
+          title={t('renderer.guardrailAlertTitle', { count: failedGuardrails.length })}
           description={failedGuardrails.map((g) => `${g.name}: ${g.message}`).join(' · ')}
         />
       )}

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, GripVertical, Lock } from 'lucide-react';
 import type { FloorSlot } from '../types/a2ui';
+import { useI18n } from '../i18n';
 import { Badge } from './Badge';
 import { EmptyState } from './EmptyState';
 
@@ -16,20 +17,26 @@ export interface FloorSlotBoardProps {
 }
 
 export function FloorSlotBoard({
-  title = 'Mall Floor Slot Board',
+  title,
   slots,
   focusedSlotId,
   readOnly = false,
   onFocusSlot,
   onReorderSlot,
 }: FloorSlotBoardProps) {
+  const { t } = useI18n();
   const [internalFocus, setInternalFocus] = useState<string | null>(slots[0]?.slotId ?? null);
   const [draggingSlotId, setDraggingSlotId] = useState<string | null>(null);
 
   const activeFocusId = focusedSlotId !== undefined ? focusedSlotId : internalFocus;
 
   if (slots.length === 0) {
-    return <EmptyState title="No floor slots configured" description="Bind a mall floor layout to manage slots." />;
+    return (
+      <EmptyState
+        title={t('floorSlotBoard.emptyTitle')}
+        description={t('floorSlotBoard.emptyDesc')}
+      />
+    );
   }
 
   const handleSelect = (slotId: string) => {
@@ -51,11 +58,11 @@ export function FloorSlotBoard({
     <div className="fde-card" data-testid="floor-slot-board">
       <div className="fde-card-header">
         <div className="fde-row">
-          <h4 className="fde-card-title">{title}</h4>
-          <Badge tone="neutral">{slots.length} slots</Badge>
-          {activeFocusId && <Badge tone="info">Focus: {activeFocusId}</Badge>}
+          <h4 className="fde-card-title">{title ?? t('floorSlotBoard.defaultTitle')}</h4>
+          <Badge tone="neutral">{t('floorSlotBoard.slotsCount', { count: slots.length })}</Badge>
+          {activeFocusId && <Badge tone="info">{t('floorSlotBoard.focus', { slotId: activeFocusId })}</Badge>}
         </div>
-        {readOnly && <Badge tone="purple">Frozen Read-Only</Badge>}
+        {readOnly && <Badge tone="purple">{t('common.frozenReadOnly')}</Badge>}
       </div>
 
       <div className="fde-stack" style={{ gap: 8 }}>
@@ -112,7 +119,7 @@ export function FloorSlotBoard({
                     {slot.badgeText && <Badge tone="purple">{slot.badgeText}</Badge>}
                   </div>
                   <div className="fde-muted">
-                    {slot.skuId ? `SKU ${slot.skuId} · ${slot.skuName ?? ''}` : 'Unassigned slot'}
+                    {slot.skuId ? `SKU ${slot.skuId} · ${slot.skuName ?? ''}` : t('floorSlotBoard.unassigned')}
                   </div>
                 </div>
               </div>
@@ -122,7 +129,7 @@ export function FloorSlotBoard({
                   <button
                     type="button"
                     className="fde-btn fde-btn-sm"
-                    aria-label={`Move ${slot.slotId} up`}
+                    aria-label={t('floorSlotBoard.moveUpAria', { slotId: slot.slotId })}
                     disabled={index === 0}
                     onClick={() => moveByOffset(slot.slotId, -1)}
                   >
@@ -131,7 +138,7 @@ export function FloorSlotBoard({
                   <button
                     type="button"
                     className="fde-btn fde-btn-sm"
-                    aria-label={`Move ${slot.slotId} down`}
+                    aria-label={t('floorSlotBoard.moveDownAria', { slotId: slot.slotId })}
                     disabled={index === slots.length - 1}
                     onClick={() => moveByOffset(slot.slotId, 1)}
                   >

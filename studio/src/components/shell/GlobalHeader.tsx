@@ -5,6 +5,7 @@ import {
   type PackEnvTarget,
   type PackValidationError,
 } from '../../types/packContract';
+import { LanguageSwitcher, useI18n } from '../../i18n';
 
 export interface GlobalHeaderProps {
   pack: BusinessPack;
@@ -49,16 +50,17 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({
   onOpenLocalOverrides,
   onOpenPreSubmitCheck,
 }) => {
+  const { t } = useI18n();
   const effectiveEnv = resolveEffectivePackEnv(pack, targetEnv);
   const errorCount = diagnostics.length;
   const draftVersion = pack.manifest.version?.trim() || DRAFT_VERSION_SENTINEL;
 
   const envBadgeLabel =
     effectiveEnv === 'prod'
-      ? 'PROD · LOCAL WRITE LOCKED'
+      ? t('header.env.prod')
       : effectiveEnv === 'staging'
-        ? 'STAGING · LOCAL OVERRIDE SAFE'
-        : 'DEV · LOCAL SIMULATION';
+        ? t('header.env.staging')
+        : t('header.env.dev');
 
   const envBadgeClass =
     effectiveEnv === 'prod'
@@ -86,15 +88,33 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({
             className="btn-secondary btn-sm"
             data-testid="header-open-launcher-btn"
             onClick={onOpenLauncher}
-            title="Switch or Create Business Pack"
-            style={{ padding: '6px 10px', fontWeight: 700 }}
+            title={t('header.openLauncherTitle')}
+            style={{
+              padding: 0,
+              border: 'none',
+              background: 'transparent',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              borderRadius: 8,
+            }}
           >
-            FDE
+            <img
+              src="/icon.svg"
+              alt="FDE Studio"
+              width={32}
+              height={32}
+              style={{ display: 'block', borderRadius: 8 }}
+            />
           </button>
         ) : (
-          <div className="brand-mark" style={{ width: 32, height: 32, fontSize: 11 }}>
-            FDE
-          </div>
+          <img
+            src="/icon.svg"
+            alt="FDE Studio"
+            width={32}
+            height={32}
+            style={{ display: 'block', borderRadius: 8, flexShrink: 0 }}
+          />
         )}
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
@@ -111,7 +131,7 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({
             <span
               className="pill pill-warn mono"
               data-testid="header-draft-indicator"
-              title="Draft authoring sentinel — formal Semver is assigned by Hub Admin Console upon review"
+              title={t('header.draftTooltip')}
             >
               draft · {draftVersion === DRAFT_VERSION_SENTINEL ? DRAFT_VERSION_SENTINEL : `${draftVersion} (draft)`}
             </span>
@@ -126,8 +146,8 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({
           data-testid="header-env-lock-badge"
           title={
             effectiveEnv === 'prod'
-              ? 'Local mutations against env=prod connectors are physically locked'
-              : `Current pack connectors target ${effectiveEnv}`
+              ? t('header.env.prodTitle')
+              : t('header.env.otherTitle', { env: effectiveEnv })
           }
         >
           {envBadgeLabel}
@@ -144,7 +164,7 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({
             gap: 6,
             padding: '5px 11px',
           }}
-          title="Click to inspect static validation diagnostics"
+          title={t('header.lint.tooltip')}
         >
           <span
             aria-hidden="true"
@@ -156,7 +176,7 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({
               display: 'inline-block',
             }}
           />
-          {errorCount === 0 ? 'Lint OK (0)' : `Lint Errors (${errorCount})`}
+          {errorCount === 0 ? t('header.lint.ok') : t('header.lint.errors', { count: errorCount })}
         </button>
 
         <button
@@ -166,7 +186,7 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({
           disabled={isSyncingHub}
           onClick={onSyncHubCatalog}
         >
-          {isSyncingHub ? 'Syncing Hub...' : 'Sync Hub Catalog'}
+          {isSyncingHub ? t('header.syncingHub') : t('header.syncHub')}
         </button>
 
         <button
@@ -175,7 +195,7 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({
           data-testid="header-ai-copilot-btn"
           onClick={onToggleAiCopilot}
         >
-          AI Copilot
+          {t('header.aiCopilot')}
         </button>
 
         <button
@@ -184,7 +204,7 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({
           data-testid="header-local-overrides-btn"
           onClick={onOpenLocalOverrides}
         >
-          Local Overrides
+          {t('header.localOverrides')}
         </button>
 
         <button
@@ -193,8 +213,10 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({
           data-testid="header-pre-submit-btn"
           onClick={onOpenPreSubmitCheck}
         >
-          Pre-Submit Check
+          {t('header.preSubmit')}
         </button>
+
+        <LanguageSwitcher />
       </div>
     </header>
   );

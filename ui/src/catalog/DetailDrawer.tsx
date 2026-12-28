@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
+import { useI18n } from '../i18n';
 
 export interface DetailDrawerProps {
   open: boolean;
@@ -11,6 +12,7 @@ export interface DetailDrawerProps {
 }
 
 export function DetailDrawer({ open, title, subtitle, onClose, footer, children }: DetailDrawerProps) {
+  const { t } = useI18n();
   useEffect(() => {
     if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -44,7 +46,7 @@ export function DetailDrawer({ open, title, subtitle, onClose, footer, children 
           <button
             type="button"
             className="fde-btn fde-btn-ghost fde-btn-sm"
-            aria-label="Close drawer"
+            aria-label={t('detailDrawer.closeAria')}
             onClick={onClose}
           >
             <X size={16} />

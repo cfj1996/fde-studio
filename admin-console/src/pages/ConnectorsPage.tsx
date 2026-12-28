@@ -26,6 +26,7 @@ import {
   PermissionHealthBadge,
 } from '../components/StatusBadges';
 import { ConfirmGuardModal } from '../components/ConfirmGuardModal';
+import { useI18n } from '../i18n';
 
 interface ConnectorsPageProps {
   client: ControlPlaneClient;
@@ -52,6 +53,7 @@ const EMPTY_FORM: UpsertConnectorInput = {
 };
 
 export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
+  const { t } = useI18n();
   const [connectors, setConnectors] = useState<ConnectorDTO[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -81,7 +83,7 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
         setProbeConnectorId(list[0].id);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load connectors');
+      setError(err instanceof Error ? err.message : t('connectors.err.load'));
     } finally {
       setLoading(false);
     }
@@ -132,7 +134,7 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
       await loadConnectors();
       onDataMutated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save connector');
+      setError(err instanceof Error ? err.message : t('connectors.err.save'));
     } finally {
       setSaving(false);
     }
@@ -149,7 +151,7 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
       await loadConnectors();
       onDataMutated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'KMS key rotation failed');
+      setError(err instanceof Error ? err.message : t('connectors.err.rotate'));
     } finally {
       setRotating(false);
     }
@@ -163,7 +165,7 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
       const res = await client.probeUserPermissions(probeConnectorId, probeUserId.trim());
       setProbeResult(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Permission probe failed');
+      setError(err instanceof Error ? err.message : t('connectors.err.probe'));
     } finally {
       setProbing(false);
     }
@@ -173,16 +175,15 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <div className="page-header">
         <div>
-          <h1>System Connectors &amp; KMS Secrets</h1>
+          <h1>{t('connectors.title')}</h1>
           <p className="page-subtitle">
-            Reusable 10-system connector layer: physical <code>dev|staging|prod</code> env lock,
-            3-mode downstream auth (No Token Passthrough), AES-256-GCM envelope encryption,
-            Fail-Closed permission providers, and per-connector circuit breaker / bulkhead / rate limits.
+            {t('connectors.subtitlePrefix')} <code>dev|staging|prod</code>{' '}
+            {t('connectors.subtitleSuffix')}
           </p>
         </div>
         <button type="button" className="btn btn-primary" onClick={openCreateModal}>
           <Plus size={15} />
-          Register Connector
+          {t('connectors.registerBtn')}
         </button>
       </div>
 
@@ -197,38 +198,39 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
         <div className="callout callout-ok" role="status" data-testid="kms-rotation-banner">
           <KeyRound size={16} />
           <div>
-            <strong>KMS Envelope Key Rotated:</strong> <code>{rotationResult.connectorId}</code>{' '}
-            re-wrapped with <code>{rotationResult.cipher}</code> from{' '}
-            <code>v{rotationResult.previousKeyVersion}</code> to{' '}
-            <code>v{rotationResult.newKeyVersion}</code> (trace{' '}
-            <code>{rotationResult.traceId}</code>). Zero plaintext persisted.
+            <strong>{t('connectors.rotation.bannerTitle')}</strong>{' '}
+            <code>{rotationResult.connectorId}</code> {t('connectors.rotation.bannerRewrapped')}{' '}
+            <code>{rotationResult.cipher}</code> {t('connectors.rotation.bannerFrom')}{' '}
+            <code>v{rotationResult.previousKeyVersion}</code> {t('connectors.rotation.bannerTo')}{' '}
+            <code>v{rotationResult.newKeyVersion}</code> ({t('connectors.rotation.bannerTrace')}{' '}
+            <code>{rotationResult.traceId}</code>). {t('connectors.rotation.bannerZeroPlaintext')}
           </div>
         </div>
       )}
 
       {/* Connectors Table */}
-      <section className="card" aria-label="System Connectors">
+      <section className="card" aria-label={t('connectors.table.aria')}>
         <div className="card-header">
           <h2 className="card-title">
             <Sliders size={16} />
-            Registered Downstream Connectors ({connectors.length})
+            {t('connectors.table.title', { count: connectors.length })}
           </h2>
-          <span className="muted">Secrets wrapped via external KMS (AES-256-GCM)</span>
+          <span className="muted">{t('connectors.table.subtitle')}</span>
         </div>
 
         <div className="table-wrap">
           {loading ? (
-            <div className="card-body muted">Loading connectors...</div>
+            <div className="card-body muted">{t('connectors.table.loading')}</div>
           ) : (
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Connector &amp; Env Lock</th>
-                  <th>Downstream Auth &amp; Policy</th>
-                  <th>KMS Envelope Secret</th>
-                  <th>Permission Provider (Fail-Closed)</th>
-                  <th>Resilience (CB / Bulkhead / Rate)</th>
-                  <th>Actions</th>
+                  <th>{t('connectors.table.colConnector')}</th>
+                  <th>{t('connectors.table.colAuth')}</th>
+                  <th>{t('connectors.table.colSecret')}</th>
+                  <th>{t('connectors.table.colPerm')}</th>
+                  <th>{t('connectors.table.colResilience')}</th>
+                  <th>{t('connectors.table.colActions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -253,7 +255,9 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
                         <span className="mono" data-testid={`key-version-${c.id}`}>
                           key_version: <strong>v{c.secretEnvelope.keyVersion}</strong>
                         </span>
-                        <span className="muted">{c.secretEnvelope.cipher} · zero plaintext</span>
+                        <span className="muted">
+                          {t('connectors.table.zeroPlaintext', { cipher: c.secretEnvelope.cipher })}
+                        </span>
                         <span className="muted">{c.secretEnvelope.kmsKeyAlias}</span>
                       </div>
                     </td>
@@ -262,7 +266,10 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
                         <PermissionHealthBadge status={c.permissionProvider.status} />
                         <span className="mono muted">{c.permissionProvider.endpoint}</span>
                         <span className="muted">
-                          TTL {c.permissionProvider.cacheTtlSeconds}s · {c.permissionProvider.lastProbeLatencyMs}ms
+                          {t('connectors.table.ttl', {
+                            ttl: c.permissionProvider.cacheTtlSeconds,
+                            latency: c.permissionProvider.lastProbeLatencyMs,
+                          })}
                         </span>
                       </div>
                     </td>
@@ -270,10 +277,17 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
                         <CircuitBreakerBadge state={c.resilience.circuitBreakerState} />
                         <span className="muted">
-                          Fail ≥ {c.resilience.failureThreshold} / {c.resilience.cooldownSeconds}s
+                          {t('connectors.table.failThreshold', {
+                            threshold: c.resilience.failureThreshold,
+                            cooldown: c.resilience.cooldownSeconds,
+                          })}
                         </span>
                         <span className="muted">
-                          Bulkhead {c.resilience.bulkheadMaxConcurrent} · {c.resilience.rateLimitRps} rps (burst {c.resilience.rateLimitBurst})
+                          {t('connectors.table.bulkhead', {
+                            max: c.resilience.bulkheadMaxConcurrent,
+                            rps: c.resilience.rateLimitRps,
+                            burst: c.resilience.rateLimitBurst,
+                          })}
                         </span>
                       </div>
                     </td>
@@ -284,16 +298,16 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
                           className="btn btn-sm"
                           onClick={() => openEditModal(c)}
                         >
-                          Configure
+                          {t('connectors.table.configure')}
                         </button>
                         <button
                           type="button"
                           className="btn btn-sm btn-warn"
                           onClick={() => setRotateTarget(c)}
-                          aria-label={`Rotate KMS key for ${c.id}`}
+                          aria-label={t('connectors.table.rotateAria', { id: c.id })}
                         >
                           <RefreshCw size={12} />
-                          Rotate Key
+                          {t('connectors.table.rotateKey')}
                         </button>
                       </div>
                     </td>
@@ -306,18 +320,19 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
       </section>
 
       {/* Live getUserPermissions Probe Panel */}
-      <section className="card" aria-label="Live getUserPermissions Probe">
+      <section className="card" aria-label={t('connectors.probe.aria')}>
         <div className="card-header">
           <h2 className="card-title">
             <Activity size={16} />
-            Live <code>getUserPermissions</code> Probe (Bypass Cache · Fail-Closed Check)
+            {t('connectors.probe.titlePrefix')} <code>getUserPermissions</code>{' '}
+            {t('connectors.probe.titleSuffix')}
           </h2>
-          <span className="badge badge-info">Namespace Isolation: &lt;connector_id&gt;::&lt;perm_key&gt;</span>
+          <span className="badge badge-info">{t('connectors.probe.nsBadge')}</span>
         </div>
         <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr auto', alignItems: 'end' }}>
             <div className="form-field">
-              <label htmlFor="probe-connector-select">Target Connector</label>
+              <label htmlFor="probe-connector-select">{t('connectors.probe.targetLabel')}</label>
               <select
                 id="probe-connector-select"
                 className="select"
@@ -332,13 +347,13 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
               </select>
             </div>
             <div className="form-field">
-              <label htmlFor="probe-user-input">Hub User ID</label>
+              <label htmlFor="probe-user-input">{t('connectors.probe.userLabel')}</label>
               <input
                 id="probe-user-input"
                 className="input mono"
                 value={probeUserId}
                 onChange={(e) => setProbeUserId(e.target.value)}
-                placeholder="e.g. u-store-mgr-08"
+                placeholder={t('connectors.probe.userPlaceholder')}
               />
             </div>
             <button
@@ -347,7 +362,7 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
               onClick={handleRunProbe}
               disabled={probing || !probeConnectorId}
             >
-              {probing ? 'Probing...' : 'Run Permission Probe'}
+              {probing ? t('connectors.probe.running') : t('connectors.probe.runBtn')}
             </button>
           </div>
 
@@ -366,10 +381,13 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
               <div style={{ width: '100%' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <strong>
-                    Probe {probeResult.connectorId} for <code>{probeResult.userId}</code>:
+                    {t('connectors.probe.resultTitle', { connectorId: probeResult.connectorId })}{' '}
+                    <code>{probeResult.userId}</code>:
                   </strong>
                   <span className={`badge ${probeResult.status === 'ok' ? 'badge-ok' : 'badge-danger'}`}>
-                    {probeResult.status === 'ok' ? 'OK (Cache Bypassed)' : 'DENIED · FAIL-CLOSED'}
+                    {probeResult.status === 'ok'
+                      ? t('connectors.probe.statusOk')
+                      : t('connectors.probe.statusDenied')}
                   </span>
                   <span className="muted">{probeResult.latencyMs}ms</span>
                 </div>
@@ -384,7 +402,7 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
                       ))}
                     </div>
                     <div className="muted" style={{ marginTop: 8 }}>
-                      Optional <code>data_scopes</code>:{' '}
+                      {t('connectors.probe.optionalDataScopes')} <code>data_scopes</code>:{' '}
                       <code>{JSON.stringify(probeResult.dataScopes)}</code>
                     </div>
                   </>
@@ -401,15 +419,19 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
 
       {/* Upsert Connector Modal */}
       {showForm && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Configure Connector">
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={t('connectors.form.aria')}>
           <div className="modal-panel" style={{ maxWidth: 660 }}>
             <div className="modal-header">
-              <h2>{editingId ? `Configure Connector: ${editingId}` : 'Register System Connector'}</h2>
+              <h2>
+                {editingId
+                  ? t('connectors.form.titleEdit', { id: editingId })
+                  : t('connectors.form.titleNew')}
+              </h2>
               <button
                 type="button"
                 className="btn btn-sm"
                 onClick={() => setShowForm(false)}
-                aria-label="Close connector form"
+                aria-label={t('connectors.form.closeAria')}
               >
                 <X size={14} />
               </button>
@@ -418,7 +440,7 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
               <div className="modal-body">
                 <div className="form-grid">
                   <div className="form-field">
-                    <label htmlFor="conn-id">Connector ID</label>
+                    <label htmlFor="conn-id">{t('connectors.form.id')}</label>
                     <input
                       id="conn-id"
                       className="input mono"
@@ -426,11 +448,11 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
                       disabled={Boolean(editingId)}
                       value={formState.id}
                       onChange={(e) => setFormState({ ...formState, id: e.target.value })}
-                      placeholder="e.g. erp-api"
+                      placeholder={t('connectors.form.idPlaceholder')}
                     />
                   </div>
                   <div className="form-field">
-                    <label htmlFor="conn-env">Physical Env Lock</label>
+                    <label htmlFor="conn-env">{t('connectors.form.env')}</label>
                     <select
                       id="conn-env"
                       className="select"
@@ -445,18 +467,18 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
                     </select>
                   </div>
                   <div className="form-field">
-                    <label htmlFor="conn-name">Display Name</label>
+                    <label htmlFor="conn-name">{t('connectors.form.name')}</label>
                     <input
                       id="conn-name"
                       className="input"
                       required
                       value={formState.name}
                       onChange={(e) => setFormState({ ...formState, name: e.target.value })}
-                      placeholder="ERP Inventory Service (Java)"
+                      placeholder={t('connectors.form.namePlaceholder')}
                     />
                   </div>
                   <div className="form-field">
-                    <label htmlFor="conn-domain">System Domain</label>
+                    <label htmlFor="conn-domain">{t('connectors.form.domain')}</label>
                     <input
                       id="conn-domain"
                       className="input"
@@ -465,7 +487,7 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
                     />
                   </div>
                   <div className="form-field full">
-                    <label htmlFor="conn-url">Internal Base URL (Zero Public Exposure)</label>
+                    <label htmlFor="conn-url">{t('connectors.form.url')}</label>
                     <input
                       id="conn-url"
                       className="input mono"
@@ -475,7 +497,7 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
                     />
                   </div>
                   <div className="form-field">
-                    <label htmlFor="conn-auth-mode">Downstream Auth Mode</label>
+                    <label htmlFor="conn-auth-mode">{t('connectors.form.authMode')}</label>
                     <select
                       id="conn-auth-mode"
                       className="select"
@@ -487,17 +509,17 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
                         })
                       }
                     >
-                      <option value="oauth_obo">oauth_obo (Mode 1 · OAuth 2.1 OBO)</option>
+                      <option value="oauth_obo">{t('connectors.form.authMode.oauthObo')}</option>
                       <option value="hub_signed_header">
-                        hub_signed_header (Mode 2 · X-Hub-Sig + X-Act-As-User)
+                        {t('connectors.form.authMode.signedHeader')}
                       </option>
                       <option value="service_account">
-                        service_account (Mode 3 · Managed Service Account)
+                        {t('connectors.form.authMode.serviceAccount')}
                       </option>
                     </select>
                   </div>
                   <div className="form-field">
-                    <label htmlFor="conn-asset-policy">Asset Upload Policy</label>
+                    <label htmlFor="conn-asset-policy">{t('connectors.form.assetPolicy')}</label>
                     <select
                       id="conn-asset-policy"
                       className="select"
@@ -509,12 +531,12 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
                         })
                       }
                     >
-                      <option value="r1_direct_oss">r1_direct_oss (Direct OSS Presigned PUT)</option>
-                      <option value="r2_hub_staging">r2_hub_staging (Hub Ephemeral Staging Bucket)</option>
+                      <option value="r1_direct_oss">{t('connectors.form.assetPolicy.r1')}</option>
+                      <option value="r2_hub_staging">{t('connectors.form.assetPolicy.r2')}</option>
                     </select>
                   </div>
                   <div className="form-field">
-                    <label htmlFor="conn-perm-endpoint">Permission Provider Endpoint</label>
+                    <label htmlFor="conn-perm-endpoint">{t('connectors.form.permEndpoint')}</label>
                     <input
                       id="conn-perm-endpoint"
                       className="input mono"
@@ -526,7 +548,7 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
                     />
                   </div>
                   <div className="form-field">
-                    <label htmlFor="conn-perm-cel">CEL Key Extractor</label>
+                    <label htmlFor="conn-perm-cel">{t('connectors.form.permCel')}</label>
                     <input
                       id="conn-perm-cel"
                       className="input mono"
@@ -537,7 +559,7 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
                     />
                   </div>
                   <div className="form-field">
-                    <label htmlFor="conn-cb-threshold">Circuit Breaker Failure Threshold</label>
+                    <label htmlFor="conn-cb-threshold">{t('connectors.form.cbThreshold')}</label>
                     <input
                       id="conn-cb-threshold"
                       type="number"
@@ -550,7 +572,7 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
                     />
                   </div>
                   <div className="form-field">
-                    <label htmlFor="conn-bulkhead">Bulkhead Max Concurrent</label>
+                    <label htmlFor="conn-bulkhead">{t('connectors.form.bulkhead')}</label>
                     <input
                       id="conn-bulkhead"
                       type="number"
@@ -566,7 +588,7 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
                     />
                   </div>
                   <div className="form-field">
-                    <label htmlFor="conn-rps">Rate Limit (RPS)</label>
+                    <label htmlFor="conn-rps">{t('connectors.form.rps')}</label>
                     <input
                       id="conn-rps"
                       type="number"
@@ -579,7 +601,7 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
                     />
                   </div>
                   <div className="form-field">
-                    <label htmlFor="conn-burst">Rate Limit Burst</label>
+                    <label htmlFor="conn-burst">{t('connectors.form.burst')}</label>
                     <input
                       id="conn-burst"
                       type="number"
@@ -592,9 +614,7 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
                     />
                   </div>
                   <div className="form-field full">
-                    <label htmlFor="conn-secret">
-                      Update Downstream Secret (Write-Only · KMS AES-256-GCM Encrypted)
-                    </label>
+                    <label htmlFor="conn-secret">{t('connectors.form.secret')}</label>
                     <input
                       id="conn-secret"
                       type="password"
@@ -603,17 +623,17 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
                       onChange={(e) =>
                         setFormState({ ...formState, secretMaterial: e.target.value })
                       }
-                      placeholder="Leave blank to retain existing encrypted envelope"
+                      placeholder={t('connectors.form.secretPlaceholder')}
                     />
                   </div>
                 </div>
               </div>
               <div className="modal-footer">
                 <button type="button" className="btn" onClick={() => setShowForm(false)}>
-                  Cancel
+                  {t('common.cancel')}
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={saving}>
-                  {saving ? 'Saving...' : 'Save Connector'}
+                  {saving ? t('connectors.form.savingBtn') : t('connectors.form.saveBtn')}
                 </button>
               </div>
             </form>
@@ -624,10 +644,14 @@ export function ConnectorsPage({ client, onDataMutated }: ConnectorsPageProps) {
       {/* KMS Key Rotation Guard Modal */}
       <ConfirmGuardModal
         open={Boolean(rotateTarget)}
-        title={`Rotate KMS Envelope Key (${rotateTarget?.id ?? ''})`}
-        description={`This will re-wrap downstream credentials for ${rotateTarget?.id ?? ''} using AES-256-GCM and increment key_version from v${rotateTarget?.secretEnvelope.keyVersion ?? 0} to v${(rotateTarget?.secretEnvelope.keyVersion ?? 0) + 1}. Existing in-flight requests continue seamlessly.`}
+        title={t('connectors.rotateModal.title', { id: rotateTarget?.id ?? '' })}
+        description={t('connectors.rotateModal.desc', {
+          id: rotateTarget?.id ?? '',
+          from: rotateTarget?.secretEnvelope.keyVersion ?? 0,
+          to: (rotateTarget?.secretEnvelope.keyVersion ?? 0) + 1,
+        })}
         severity="warn"
-        confirmLabel="Confirm KMS Key Rotation"
+        confirmLabel={t('connectors.rotateModal.confirm')}
         submitting={rotating}
         onCancel={() => setRotateTarget(null)}
         onConfirm={handleConfirmRotate}

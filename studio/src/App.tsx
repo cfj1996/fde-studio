@@ -35,6 +35,7 @@ import {
 import { LocalOverrideModal } from './components/simulator/LocalOverrideModal';
 import { AiDraftDrawer } from './components/AiDraftDrawer';
 import { GitSubmitPanel } from './components/ship/GitSubmitPanel';
+import { useI18n } from './i18n';
 
 const DEFAULT_HUB_CONFIG: HubConnectionConfig = {
   hubUrl: 'https://hub.internal.example.com',
@@ -61,6 +62,7 @@ export const App: React.FC<AppProps> = ({
   initialStudioPolicy = null,
   bridge = fdeCliV2Bridge,
 }) => {
+  const { t } = useI18n();
   const [shellKey, setShellKey] = useState(0);
   const [pack, setPack] = useState<BusinessPack | null>(initialPack);
   const [packDir, setPackDir] = useState<string>(initialPackDir);
@@ -228,7 +230,7 @@ export const App: React.FC<AppProps> = ({
         if (!capId) {
           return (
             <section className="card">
-              <p className="small muted">Add or select a capability to open the L2 Node Editor.</p>
+              <p className="small muted">{t('app.selectCapForL2')}</p>
             </section>
           );
         }
@@ -254,7 +256,7 @@ export const App: React.FC<AppProps> = ({
         if (!capId) {
           return (
             <section className="card">
-              <p className="small muted">Select a capability to simulate.</p>
+              <p className="small muted">{t('app.selectCapForSim')}</p>
             </section>
           );
         }

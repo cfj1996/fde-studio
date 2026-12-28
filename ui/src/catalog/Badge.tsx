@@ -1,5 +1,6 @@
 import React from 'react';
 import { X } from 'lucide-react';
+import { useI18n } from '../i18n';
 
 export type BadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger' | 'purple';
 
@@ -23,7 +24,8 @@ export interface TagProps extends BadgeProps {
   removeLabel?: string;
 }
 
-export function Tag({ children, tone = 'neutral', className = '', onRemove, removeLabel = 'Remove' }: TagProps) {
+export function Tag({ children, tone = 'neutral', className = '', onRemove, removeLabel }: TagProps) {
+  const { t } = useI18n();
   return (
     <span className={`fde-badge fde-badge-${tone} ${className}`.trim()}>
       <span>{children}</span>
@@ -31,7 +33,7 @@ export function Tag({ children, tone = 'neutral', className = '', onRemove, remo
         <button
           type="button"
           onClick={onRemove}
-          aria-label={removeLabel}
+          aria-label={removeLabel ?? t('common.remove')}
           style={{
             border: 'none',
             background: 'transparent',

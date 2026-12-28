@@ -1,5 +1,6 @@
 import { CheckCircle2, Lock, ShieldAlert, ShieldCheck, XCircle } from 'lucide-react';
 import type { ApprovalItem } from '../types/a2ui';
+import { useI18n } from '../i18n';
 import { AlertBanner } from './AlertBanner';
 import { Badge } from './Badge';
 import { DiffViewer } from './DiffViewer';
@@ -18,6 +19,7 @@ export function ApprovalCard({
   onApprove,
   onReject,
 }: ApprovalCardProps) {
+  const { t } = useI18n();
   const hardBlocks = approval.guardrails.filter((g) => !g.passed && g.severity === 'hard_block');
   const isBlocked = hardBlocks.length > 0 || approval.status === 'guardrail_blocked';
   const isActionable = approval.status === 'pending' && !isBlocked;
@@ -31,15 +33,15 @@ export function ApprovalCard({
             {frozenReadOnly && (
               <Badge tone="purple">
                 <Lock size={11} />
-                Frozen Read-Only Snapshot
+                {t('common.frozenReadOnlySnapshot')}
               </Badge>
             )}
-            <Badge tone="neutral" title="Pinned pack & surface version">
+            <Badge tone="neutral" title={t('approvalCard.pinnedVersionTitle')}>
               {approval.namespace} · {approval.packVersion} / {approval.surfaceVersion}
             </Badge>
           </div>
           <div className="fde-muted" style={{ marginTop: 3 }}>
-            Change ID: <span className="fde-mono">{approval.changeId}</span> · Requester: {approval.requester} · Route:{' '}
+            {t('approvalCard.changeId')}<span className="fde-mono">{approval.changeId}</span> · {t('approvalCard.requester')}{approval.requester} · {t('approvalCard.route')}
             <span className="fde-mono">{approval.approverRoute}</span>
           </div>
         </div>
@@ -52,7 +54,7 @@ export function ApprovalCard({
                 : 'warning'
           }
         >
-          {isBlocked ? 'CEL Hard Guardrail Blocked' : approval.status}
+          {isBlocked ? t('approvalCard.celBlocked') : t(`status.${approval.status}`)}
         </Badge>
       </div>
 
@@ -75,10 +77,10 @@ export function ApprovalCard({
             ) : (
               <ShieldCheck size={15} color="var(--fde-success)" />
             )}
-            <span>Deterministic CEL Guardrails ({approval.guardrails.length})</span>
+            <span>{t('approvalCard.celGuardrailsTitle', { count: approval.guardrails.length })}</span>
           </div>
           {approval.requiresHumanConfirm && (
-            <Badge tone="info">Detached Human Approval Required</Badge>
+            <Badge tone="info">{t('approvalCard.detachedApproval')}</Badge>
           )}
         </div>
 
@@ -106,7 +108,11 @@ export function ApprovalCard({
                 </div>
               </div>
               <Badge tone={rule.passed ? 'success' : rule.severity === 'hard_block' ? 'danger' : 'warning'}>
-                {rule.passed ? 'PASS' : rule.severity === 'hard_block' ? 'HARD BLOCK' : 'WARNING'}
+                {rule.passed
+                  ? t('approvalCard.pass')
+                  : rule.severity === 'hard_block'
+                    ? t('approvalCard.hardBlock')
+                    : t('approvalCard.warning')}
               </Badge>
             </div>
           ))}
@@ -116,14 +122,14 @@ export function ApprovalCard({
       {isBlocked && (
         <AlertBanner
           tone="danger"
-          title="Submission Blocked by CEL Hard Guardrail"
-          description={hardBlocks.map((b) => b.message).join(' | ') || 'Hard business rule violation prevents approval.'}
+          title={t('approvalCard.blockedBannerTitle')}
+          description={hardBlocks.map((b) => b.message).join(' | ') || t('approvalCard.blockedBannerFallback')}
         />
       )}
 
       {/* Visual Diff against frozen snapshot */}
       <DiffViewer
-        title="Frozen Snapshot Diff (Baseline → Staged)"
+        title={t('approvalCard.diffTitle')}
         baseSnapshot={approval.baseSnapshot}
         draftState={approval.frozenSnapshot}
         compact
@@ -137,7 +143,7 @@ export function ApprovalCard({
               className="fde-btn fde-btn-danger"
               onClick={() => onReject(approval.changeId)}
             >
-              Reject Change
+              {t('approvalCard.reject')}
             </button>
           )}
           {onApprove && (
@@ -147,7 +153,7 @@ export function ApprovalCard({
               disabled={!isActionable}
               onClick={() => onApprove(approval.changeId)}
             >
-              Confirm &amp; Execute Write
+              {t('approvalCard.confirmExecute')}
             </button>
           )}
         </div>

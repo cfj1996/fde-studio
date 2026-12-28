@@ -18,6 +18,7 @@ import type {
 } from '../api/types';
 import { EnvBadge } from '../components/StatusBadges';
 import { ConfirmGuardModal } from '../components/ConfirmGuardModal';
+import { useI18n } from '../i18n';
 
 interface PacksPageProps {
   client: ControlPlaneClient;
@@ -25,6 +26,7 @@ interface PacksPageProps {
 }
 
 export function PacksPage({ client, onDataMutated }: PacksPageProps) {
+  const { t } = useI18n();
   const [snapshot, setSnapshot] = useState<PackGovernanceSnapshotDTO | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -49,7 +51,7 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
       const data = await client.getPackGovernance();
       setSnapshot(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load pack governance');
+      setError(err instanceof Error ? err.message : t('packs.err.load'));
     } finally {
       setLoading(false);
     }
@@ -67,7 +69,7 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
       const details = precheck.mismatches
         .map((m) => `${m.connectorId} (${m.connectorEnv} != ${m.hubEnv})`)
         .join(', ');
-      setError(`ErrEnvMismatch: Install blocked — ${details}`);
+      setError(t('packs.err.envMismatch', { details }));
       return;
     }
 
@@ -77,12 +79,16 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
     try {
       const installed = await client.installPack(release.releaseId);
       setNotice(
-        `Installed ${installed.packId} v${installed.activeVersion} into ${installed.env.toUpperCase()} Hub. In-flight workspaces remain safely version-pinned.`,
+        t('packs.notice.installed', {
+          packId: installed.packId,
+          version: installed.activeVersion,
+          env: installed.env.toUpperCase(),
+        }),
       );
       await loadGovernance();
       onDataMutated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Pack installation failed');
+      setError(err instanceof Error ? err.message : t('packs.err.install'));
     } finally {
       setInstallingId(null);
     }
@@ -113,13 +119,18 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
     try {
       await client.updateCanaryRollout(canaryPack.packId, canaryVersion.trim(), strategy);
       setNotice(
-        `Updated canary rollout for ${canaryPack.packId} (${canaryVersion.trim()} · ${strategy.percentage}% via ${strategy.mode}).`,
+        t('packs.notice.canary', {
+          packId: canaryPack.packId,
+          version: canaryVersion.trim(),
+          pct: strategy.percentage,
+          mode: strategy.mode,
+        }),
       );
       setCanaryPack(null);
       await loadGovernance();
       onDataMutated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update canary rollout');
+      setError(err instanceof Error ? err.message : t('packs.err.canary'));
     }
   };
 
@@ -131,34 +142,37 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
     try {
       const updated = await client.rollbackPack(rollbackTarget.packId);
       setNotice(
-        `Rolled back ${updated.packId} to v${updated.activeVersion}. Version-pinned workspaces continue running without disruption.`,
+        t('packs.notice.rollback', {
+          packId: updated.packId,
+          version: updated.activeVersion,
+        }),
       );
       setRollbackTarget(null);
       await loadGovernance();
       onDataMutated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Rollback failed');
+      setError(err instanceof Error ? err.message : t('packs.err.rollback'));
     } finally {
       setRollingBack(false);
     }
   };
 
   if (loading || !snapshot) {
-    return <div className="muted">Loading pack release governance...</div>;
+    return <div className="muted">{t('packs.loading')}</div>;
   }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <div className="page-header">
         <div>
-          <h1>Packs &amp; Release Governance</h1>
+          <h1>{t('packs.title')}</h1>
           <p className="page-subtitle">
-            Approve FDE Studio pack submissions with mandatory physical env-match pre-check (
-            <code>connector.env == hub.env</code>), manage canary rollouts &amp; 1-click rollbacks,
-            and inspect active version-pinned workspaces.
+            {t('packs.subtitlePrefix')}
+            <code>connector.env == hub.env</code>
+            {t('packs.subtitleSuffix')}
           </p>
         </div>
-        <EnvBadge env={snapshot.hubEnv} labelPrefix="Hub Env Lock" />
+        <EnvBadge env={snapshot.hubEnv} labelPrefix={t('packs.envLockPrefix')} />
       </div>
 
       {error && (
@@ -176,19 +190,21 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
       )}
 
       {/* Pending FDE Pack Release Queue */}
-      <section className="card" aria-label="Pending FDE Pack Release Queue">
+      <section className="card" aria-label={t('packs.pending.aria')}>
         <div className="card-header">
           <h2 className="card-title">
             <PackageCheck size={16} />
-            Pending FDE Pack Release Queue ({snapshot.pendingReleases.length})
+            {t('packs.pending.title', { count: snapshot.pendingReleases.length })}
           </h2>
           <span className="muted">
-            Enforces <code>connector.env == {snapshot.hubEnv}</code> before installation
+            {t('packs.pending.enforcesPrefix')}{' '}
+            <code>connector.env == {snapshot.hubEnv}</code>{' '}
+            {t('packs.pending.enforcesSuffix')}
           </span>
         </div>
         <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {snapshot.pendingReleases.length === 0 ? (
-            <div className="muted">No pending pack releases awaiting approval.</div>
+            <div className="muted">{t('packs.pending.empty')}</div>
           ) : (
             snapshot.pendingReleases.map((release) => {
               const envCheck = evaluateEnvMatch(release, snapshot.hubEnv);
@@ -223,22 +239,26 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
                         <span className="badge badge-neutral">ns: {release.namespace}</span>
                         {envCheck.matched ? (
                           <span className="badge badge-ok" data-testid={`env-check-ok-${release.releaseId}`}>
-                            Env Match Passed ({snapshot.hubEnv.toUpperCase()})
+                            {t('packs.pending.envMatchOk', { env: snapshot.hubEnv.toUpperCase() })}
                           </span>
                         ) : (
                           <span
                             className="badge badge-danger"
                             data-testid={`env-check-mismatch-${release.releaseId}`}
                           >
-                            ErrEnvMismatch · Install Blocked
+                            {t('packs.pending.envMismatch')}
                           </span>
                         )}
                       </div>
                       <div className="muted" style={{ marginTop: 4 }}>
-                        Submitted by <strong>{release.submittedBy}</strong> ·{' '}
-                        {release.capabilitiesCount} capabilities · {release.celGuardrailsCount} CEL
-                        guardrails · fde-cli static check:{' '}
-                        {release.staticCheckPassed ? 'PASSED' : 'FAILED'}
+                        {t('packs.pending.submittedBy')} <strong>{release.submittedBy}</strong> ·{' '}
+                        {t('packs.pending.meta', {
+                          capabilities: release.capabilitiesCount,
+                          cel: release.celGuardrailsCount,
+                          status: release.staticCheckPassed
+                            ? t('packs.pending.passed')
+                            : t('packs.pending.failed'),
+                        })}
                       </div>
                     </div>
 
@@ -250,17 +270,17 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
                       data-testid={`install-btn-${release.releaseId}`}
                     >
                       {installingId === release.releaseId
-                        ? 'Installing...'
+                        ? t('packs.pending.installing')
                         : envCheck.matched
-                          ? 'Approve & Install Pack'
-                          : 'Blocked (Env Mismatch)'}
+                          ? t('packs.pending.approveInstall')
+                          : t('packs.pending.blockedBtn')}
                     </button>
                   </div>
 
                   <div style={{ fontSize: 13 }}>{release.changeSummary}</div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <span className="muted">Connector Slot Bindings:</span>
+                    <span className="muted">{t('packs.pending.slotBindings')}</span>
                     {release.connectorBindings.map((b) => (
                       <span
                         key={`${release.releaseId}-${b.connectorId}`}
@@ -281,16 +301,20 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
                     >
                       <AlertOctagon size={16} />
                       <div>
-                        <strong>Physical Environment Lock Warning ({envCheck.errorCode}):</strong>{' '}
-                        Cannot install into <code>hub.env={snapshot.hubEnv}</code> because connector
-                        binding(s){' '}
+                        <strong>
+                          {t('packs.pending.mismatchTitle', { code: envCheck.errorCode ?? '' })}
+                        </strong>{' '}
+                        {t('packs.pending.mismatchBefore')}{' '}
+                        <code>hub.env={snapshot.hubEnv}</code>{' '}
+                        {t('packs.pending.mismatchBecause')}{' '}
                         {envCheck.mismatches.map((m) => (
                           <code key={m.connectorId} style={{ marginRight: 6 }}>
                             {m.connectorId} ({m.connectorEnv} != {m.hubEnv})
                           </code>
                         ))}{' '}
-                        violate <code>connector.env == hub.env</code>. Return pack to FDE Studio to
-                        re-bind target connectors.
+                        {t('packs.pending.mismatchViolate')}{' '}
+                        <code>connector.env == hub.env</code>.{' '}
+                        {t('packs.pending.mismatchAfter')}
                       </div>
                     </div>
                   )}
@@ -302,23 +326,23 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
       </section>
 
       {/* Installed Packs with Canary & 1-Click Rollback */}
-      <section className="card" aria-label="Installed Packs">
+      <section className="card" aria-label={t('packs.installed.aria')}>
         <div className="card-header">
           <h2 className="card-title">
             <GitBranch size={16} />
-            Installed Business Packs ({snapshot.installedPacks.length})
+            {t('packs.installed.title', { count: snapshot.installedPacks.length })}
           </h2>
-          <span className="muted">Multi-version read-only residency preserves in-flight drafts</span>
+          <span className="muted">{t('packs.installed.subtitle')}</span>
         </div>
         <div className="table-wrap">
           <table className="data-table">
             <thead>
               <tr>
-                <th>Pack &amp; Namespace</th>
-                <th>Active Version</th>
-                <th>Canary Rollout</th>
-                <th>Connector Slots</th>
-                <th>Actions</th>
+                <th>{t('packs.installed.colPack')}</th>
+                <th>{t('packs.installed.colActive')}</th>
+                <th>{t('packs.installed.colCanary')}</th>
+                <th>{t('packs.installed.colSlots')}</th>
+                <th>{t('packs.installed.colActions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -336,22 +360,27 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
                       <strong>v{pack.activeVersion}</strong>
                     </div>
                     <div className="muted">
-                      Prev: {pack.previousVersion ? `v${pack.previousVersion}` : 'none'} ·{' '}
-                      {pack.status}
+                      {t('packs.installed.prev', {
+                        prev: pack.previousVersion ? `v${pack.previousVersion}` : t('common.none'),
+                        status: pack.status,
+                      })}
                     </div>
                   </td>
                   <td>
                     {pack.canaryVersion && pack.canaryStrategy ? (
                       <div>
                         <span className="badge badge-warn">
-                          Canary v{pack.canaryVersion} ({pack.canaryStrategy.percentage}%)
+                          {t('packs.installed.canaryBadge', {
+                            version: pack.canaryVersion,
+                            pct: pack.canaryStrategy.percentage,
+                          })}
                         </span>
                         <div className="muted" style={{ marginTop: 4 }}>
                           {pack.canaryStrategy.mode}: {pack.canaryStrategy.targets.join(', ')}
                         </div>
                       </div>
                     ) : (
-                      <span className="muted">100% stable</span>
+                      <span className="muted">{t('packs.installed.stable')}</span>
                     )}
                   </td>
                   <td>
@@ -370,17 +399,17 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
                         className="btn btn-sm"
                         onClick={() => openCanaryModal(pack)}
                       >
-                        Canary Rollout
+                        {t('packs.installed.canaryBtn')}
                       </button>
                       <button
                         type="button"
                         className="btn btn-sm btn-danger"
                         disabled={!pack.previousVersion}
                         onClick={() => setRollbackTarget(pack)}
-                        aria-label={`Rollback ${pack.packId}`}
+                        aria-label={t('packs.installed.rollbackAria', { packId: pack.packId })}
                       >
                         <RotateCcw size={12} />
-                        1-Click Rollback
+                        {t('packs.installed.rollbackBtn')}
                       </button>
                     </div>
                   </td>
@@ -392,14 +421,14 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
       </section>
 
       {/* Active Version-Pinned Workspaces Overview */}
-      <section className="card" aria-label="Active Version-Pinned Workspaces">
+      <section className="card" aria-label={t('packs.pinned.aria')}>
         <div className="card-header">
           <h2 className="card-title">
             <Layers size={16} />
-            Active Version-Pinned Workspaces ({snapshot.pinnedWorkspaces.length})
+            {t('packs.pinned.title', { count: snapshot.pinnedWorkspaces.length })}
           </h2>
           <span className="muted">
-            Each Workspace &amp; ChangePlan pins <code>pack_version</code> +{' '}
+            {t('packs.pinned.subtitlePrefix')} <code>pack_version</code> +{' '}
             <code>surface_version</code>
           </span>
         </div>
@@ -407,12 +436,12 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
           <table className="data-table">
             <thead>
               <tr>
-                <th>Workspace ID</th>
-                <th>Owner</th>
-                <th>Pack</th>
-                <th>Pinned Pack / Surface Version</th>
-                <th>Lifecycle Status</th>
-                <th>Compatibility</th>
+                <th>{t('packs.pinned.colWs')}</th>
+                <th>{t('packs.pinned.colOwner')}</th>
+                <th>{t('packs.pinned.colPack')}</th>
+                <th>{t('packs.pinned.colPinned')}</th>
+                <th>{t('packs.pinned.colStatus')}</th>
+                <th>{t('packs.pinned.colCompat')}</th>
               </tr>
             </thead>
             <tbody>
@@ -425,7 +454,10 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
                   </td>
                   <td className="mono">{ws.packId}</td>
                   <td className="mono">
-                    pack v{ws.pinnedPackVersion} · surface v{ws.pinnedSurfaceVersion}
+                    {t('packs.pinned.pinnedVersion', {
+                      pack: ws.pinnedPackVersion,
+                      surface: ws.pinnedSurfaceVersion,
+                    })}
                   </td>
                   <td>
                     <span
@@ -438,7 +470,9 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
                   </td>
                   <td>
                     <span className={`badge ${ws.compatibleWithActive ? 'badge-ok' : 'badge-danger'}`}>
-                      {ws.compatibleWithActive ? 'Pinned & Isolated' : 'Baseline Refresh Needed'}
+                      {ws.compatibleWithActive
+                        ? t('packs.pinned.compatOk')
+                        : t('packs.pinned.compatWarn')}
                     </span>
                   </td>
                 </tr>
@@ -450,15 +484,15 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
 
       {/* Canary Rollout Modal */}
       {canaryPack && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Configure Canary Rollout">
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={t('packs.canaryModal.aria')}>
           <div className="modal-panel">
             <div className="modal-header">
-              <h2>Canary Rollout: {canaryPack.packId}</h2>
+              <h2>{t('packs.canaryModal.title', { packId: canaryPack.packId })}</h2>
               <button
                 type="button"
                 className="btn btn-sm"
                 onClick={() => setCanaryPack(null)}
-                aria-label="Close canary dialog"
+                aria-label={t('packs.canaryModal.closeAria')}
               >
                 <X size={14} />
               </button>
@@ -467,7 +501,7 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
               <div className="modal-body">
                 <div className="form-grid">
                   <div className="form-field">
-                    <label htmlFor="canary-version">Canary Pack Version</label>
+                    <label htmlFor="canary-version">{t('packs.canaryModal.version')}</label>
                     <input
                       id="canary-version"
                       className="input mono"
@@ -477,19 +511,19 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
                     />
                   </div>
                   <div className="form-field">
-                    <label htmlFor="canary-mode">Target Cohort</label>
+                    <label htmlFor="canary-mode">{t('packs.canaryModal.mode')}</label>
                     <select
                       id="canary-mode"
                       className="select"
                       value={canaryMode}
                       onChange={(e) => setCanaryMode(e.target.value as 'stores' | 'users')}
                     >
-                      <option value="stores">By Store IDs</option>
-                      <option value="users">By Pilot User IDs</option>
+                      <option value="stores">{t('packs.canaryModal.modeStores')}</option>
+                      <option value="users">{t('packs.canaryModal.modeUsers')}</option>
                     </select>
                   </div>
                   <div className="form-field">
-                    <label htmlFor="canary-pct">Traffic Share (%)</label>
+                    <label htmlFor="canary-pct">{t('packs.canaryModal.pct')}</label>
                     <input
                       id="canary-pct"
                       type="number"
@@ -501,7 +535,7 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
                     />
                   </div>
                   <div className="form-field full">
-                    <label htmlFor="canary-targets">Target IDs (comma-separated)</label>
+                    <label htmlFor="canary-targets">{t('packs.canaryModal.targets')}</label>
                     <input
                       id="canary-targets"
                       className="input mono"
@@ -514,10 +548,10 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
               </div>
               <div className="modal-footer">
                 <button type="button" className="btn" onClick={() => setCanaryPack(null)}>
-                  Cancel
+                  {t('common.cancel')}
                 </button>
                 <button type="submit" className="btn btn-primary">
-                  Apply Canary Rollout
+                  {t('packs.canaryModal.apply')}
                 </button>
               </div>
             </form>
@@ -528,10 +562,14 @@ export function PacksPage({ client, onDataMutated }: PacksPageProps) {
       {/* 1-Click Rollback Guard Modal */}
       <ConfirmGuardModal
         open={Boolean(rollbackTarget)}
-        title={`1-Click Rollback: ${rollbackTarget?.packId ?? ''}`}
-        description={`Rollback ${rollbackTarget?.packId ?? ''} from v${rollbackTarget?.activeVersion ?? ''} back to v${rollbackTarget?.previousVersion ?? ''}. Existing version-pinned drafts and pending approvals remain pinned to their original version.`}
+        title={t('packs.rollbackModal.title', { packId: rollbackTarget?.packId ?? '' })}
+        description={t('packs.rollbackModal.desc', {
+          packId: rollbackTarget?.packId ?? '',
+          from: rollbackTarget?.activeVersion ?? '',
+          to: rollbackTarget?.previousVersion ?? '',
+        })}
         severity="danger"
-        confirmLabel="Confirm Rollback"
+        confirmLabel={t('packs.rollbackModal.confirm')}
         submitting={rollingBack}
         onCancel={() => setRollbackTarget(null)}
         onConfirm={handleConfirmRollback}

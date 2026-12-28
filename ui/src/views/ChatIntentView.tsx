@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ArrowUpRight, Camera, Mic, QrCode, Send, Sparkles } from 'lucide-react';
 import type { ChatIntentMessage, HostLevel, MultimodalHandoff } from '../types/a2ui';
 import { AlertBanner, Badge, EmptyState } from '../catalog';
+import { useI18n } from '../i18n';
 
 export interface ChatIntentViewProps {
   messages: ChatIntentMessage[];
@@ -27,6 +28,7 @@ export function ChatIntentView({
   onMultimodalHandoff,
   onOpenWorkspace,
 }: ChatIntentViewProps) {
+  const { t } = useI18n();
   const [input, setInput] = useState('');
   const [busyKind, setBusyKind] = useState<'voice' | 'photo' | 'barcode' | null>(null);
   const [handoffNotice, setHandoffNotice] = useState<string | null>(null);
@@ -81,9 +83,7 @@ export function ChatIntentView({
 
       if (handoff) {
         onMultimodalHandoff?.(handoff);
-        setHandoffNotice(
-          `Structured ${kind.toUpperCase()} handoff captured — forwarded as typed fields (no raw media sent to LLM).`,
-        );
+        setHandoffNotice(t('chat.handoffNotice', { kind: kind.toUpperCase() }));
       }
     } finally {
       setBusyKind(null);
@@ -94,18 +94,18 @@ export function ChatIntentView({
     <div className="fde-stack" data-testid="view-chat-intent">
       <div className="fde-row-between">
         <div>
-          <h2 style={{ margin: 0, fontSize: 18 }}>Chat &amp; Multimodal Intent Bar</h2>
+          <h2 style={{ margin: 0, fontSize: 18 }}>{t('chat.title')}</h2>
           <div className="fde-muted">
-            Front-end ASR / OCR / Barcode converts input into structured fields before invoking Hub capabilities.
+            {t('chat.subtitle')}
           </div>
         </div>
-        <Badge tone="info">Host Level: {hostLevel}</Badge>
+        <Badge tone="info">{t('chat.hostLevel', { level: hostLevel })}</Badge>
       </div>
 
       {handoffNotice && (
         <AlertBanner
           tone="success"
-          title="Multimodal Pre-Processing Handoff Complete"
+          title={t('chat.handoffDoneTitle')}
           description={handoffNotice}
           onDismiss={() => setHandoffNotice(null)}
         />
@@ -115,8 +115,8 @@ export function ChatIntentView({
         {messages.length === 0 ? (
           <EmptyState
             icon={<Sparkles size={26} />}
-            title="Start with an intent or multimodal capture"
-            description="Describe a task, dictate via voice, scan a shelf barcode, or snap a near-expiry receipt to open a governed workspace."
+            title={t('chat.emptyTitle')}
+            description={t('chat.emptyDesc')}
           />
         ) : (
           messages.map((msg) => (
@@ -136,7 +136,7 @@ export function ChatIntentView({
             >
               <div className="fde-row-between" style={{ gap: 12 }}>
                 <Badge tone={msg.role === 'user' ? 'info' : 'neutral'}>
-                  {msg.role === 'user' ? 'You' : 'FDE Capability Assistant'}
+                  {msg.role === 'user' ? t('chat.roleUser') : t('chat.roleAssistant')}
                 </Badge>
                 <span className="fde-muted">{msg.timestamp}</span>
               </div>
@@ -145,9 +145,9 @@ export function ChatIntentView({
 
               {msg.handoff && (
                 <div className="fde-row">
-                  <Badge tone="purple">Handoff: {msg.handoff.kind}</Badge>
+                  <Badge tone="purple">{t('chat.handoffBadge', { kind: msg.handoff.kind })}</Badge>
                   {msg.handoff.barcodeValue && (
-                    <Badge tone="neutral">Barcode: {msg.handoff.barcodeValue}</Badge>
+                    <Badge tone="neutral">{t('chat.barcodeBadge', { value: msg.handoff.barcodeValue })}</Badge>
                   )}
                   {msg.handoff.extractedFields && (
                     <span className="fde-mono fde-muted">
@@ -164,7 +164,7 @@ export function ChatIntentView({
                     className="fde-btn fde-btn-primary fde-btn-sm"
                     onClick={() => onOpenWorkspace(msg.linkedWorkspaceId!)}
                   >
-                    Open Workspace: {msg.linkedWorkspaceTitle ?? msg.linkedWorkspaceId}
+                    {t('chat.openWorkspace', { title: msg.linkedWorkspaceTitle ?? msg.linkedWorkspaceId })}
                     <ArrowUpRight size={13} />
                   </button>
                 </div>
@@ -184,7 +184,7 @@ export function ChatIntentView({
             onClick={() => void triggerMultimodal('voice')}
           >
             <Mic size={14} />
-            Voice ASR
+            {t('chat.voiceAsr')}
           </button>
           <button
             type="button"
@@ -193,7 +193,7 @@ export function ChatIntentView({
             onClick={() => void triggerMultimodal('photo')}
           >
             <Camera size={14} />
-            Photo OCR
+            {t('chat.photoOcr')}
           </button>
           <button
             type="button"
@@ -202,9 +202,9 @@ export function ChatIntentView({
             onClick={() => void triggerMultimodal('barcode')}
           >
             <QrCode size={14} />
-            Scan Barcode
+            {t('chat.scanBarcode')}
           </button>
-          <span className="fde-muted">Structured hooks emit typed parameters + AssetRef (never raw Base64)</span>
+          <span className="fde-muted">{t('chat.hooksHint')}</span>
         </div>
 
         <div className="fde-row">
@@ -212,14 +212,14 @@ export function ChatIntentView({
             type="text"
             className="fde-input"
             style={{ flex: 1 }}
-            aria-label="Intent message input"
-            placeholder="Describe your operation (e.g., 'Replenish Store 018 low-stock dairy SKUs' or 'Swap hero slot SKU')..."
+            aria-label={t('chat.inputAria')}
+            placeholder={t('chat.inputPlaceholder')}
             value={input}
             onChange={(e) => setInput(e.target.value)}
           />
           <button type="submit" className="fde-btn fde-btn-primary" disabled={!input.trim()}>
             <Send size={14} />
-            Send Intent
+            {t('chat.sendIntent')}
           </button>
         </div>
       </form>
