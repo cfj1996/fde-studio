@@ -266,4 +266,149 @@ describe('studioEngineBridge Tauri IPC response normalization', () => {
     expect(del.removed).toBe(true);
     expect(await mem.listSources?.('./mem-pack')).toHaveLength(0);
   });
+
+  it('wires mapListProblems, mapBatchMarkReviewed, mapListChildren, and openInEditor in both Tauri client and in-memory fallback', async () => {
+    const mem = createInMemoryStudioEngineBridge({
+      projects: [
+        {
+          summary: {
+            projectId: 'p1',
+            tenantId: 't1',
+            name: 'Demo',
+            namespace: 'order',
+            packDir: './p1',
+            sourceCount: 1,
+            litCount: 0,
+            totalCount: 2,
+            pendingProposalCount: 0,
+            updatedAt: '2026-12-28T00:00:00Z',
+          },
+          pack: {
+            manifest: { id: 'p1', name: 'Demo', namespace: 'order', version: '0.0.0-draft' },
+            capabilities: {},
+            connectors: {},
+            surfaces: {},
+            knowledge_docs: {},
+          },
+          nodes: [
+            {
+              nodeId: 'dom.orders',
+              parentId: null,
+              level: 0,
+              domainId: 'dom.orders',
+              title: '订单域',
+              lightState: 'warm',
+              excluded: false,
+              origin: 'extracted',
+              reviewStatus: 'unreviewed',
+              lockedFields: [],
+              missing: [],
+              missingCount: 0,
+              factCount: 1,
+              litChildCount: 0,
+              totalChildCount: 2,
+              x: 0,
+              y: 0,
+              w: 900,
+              h: 500,
+              updatedAt: '2026-12-28T00:00:00Z',
+            },
+            {
+              nodeId: 'mod.orders.refund',
+              parentId: 'dom.orders',
+              level: 1,
+              domainId: 'dom.orders',
+              title: '售后模块',
+              lightState: 'warm',
+              excluded: false,
+              origin: 'extracted',
+              reviewStatus: 'unreviewed',
+              lockedFields: [],
+              missing: [],
+              missingCount: 0,
+              factCount: 1,
+              litChildCount: 0,
+              totalChildCount: 2,
+              x: 40,
+              y: 60,
+              w: 400,
+              h: 240,
+              updatedAt: '2026-12-28T00:00:00Z',
+            },
+            {
+              nodeId: 'order.cfg',
+              parentId: 'mod.orders.refund',
+              level: 2,
+              domainId: 'dom.orders',
+              title: '缺权限功能',
+              lightState: 'warm',
+              excluded: false,
+              origin: 'extracted',
+              reviewStatus: 'unreviewed',
+              lockedFields: [],
+              missing: [
+                { code: 'MISSING_PERMISSIONS', passed: false, label: '缺权限标识', detail: '缺权限', jumpSection: 'permissions' },
+                { code: 'UNREVIEWED_CHANGES', passed: false, label: '待人工确认', detail: '待审', jumpSection: 'review' },
+              ],
+              missingCount: 2,
+              factCount: 1,
+              litChildCount: 0,
+              totalChildCount: 0,
+              x: 60,
+              y: 100,
+              w: 264,
+              h: 116,
+              updatedAt: '2026-12-28T00:00:00Z',
+            },
+            {
+              nodeId: 'order.rev',
+              parentId: 'mod.orders.refund',
+              level: 2,
+              domainId: 'dom.orders',
+              title: '仅待审功能',
+              lightState: 'warm',
+              excluded: false,
+              origin: 'extracted',
+              reviewStatus: 'unreviewed',
+              lockedFields: [],
+              missing: [
+                { code: 'UNREVIEWED_CHANGES', passed: false, label: '待人工确认', detail: '待审', jumpSection: 'review' },
+              ],
+              missingCount: 1,
+              factCount: 1,
+              litChildCount: 0,
+              totalChildCount: 0,
+              x: 340,
+              y: 100,
+              w: 264,
+              h: 116,
+              updatedAt: '2026-12-28T00:00:00Z',
+            },
+          ],
+          edges: [],
+        },
+      ],
+    });
+
+    const cfgPage = await mem.mapListProblems({ packDir: './p1', tab: 'config_missing', limit: 10 });
+    expect(cfgPage.totals.configMissingNodes).toBe(1);
+    expect(cfgPage.totals.unreviewedOnlyNodes).toBe(1);
+    expect(cfgPage.items[0].nodeId).toBe('order.cfg');
+    expect(cfgPage.items[0].breadcrumb).toEqual(['订单域', '售后模块']);
+
+    const batch = await mem.mapBatchMarkReviewed({ packDir: './p1', nodeIds: ['order.rev'] });
+    expect(batch.updatedCount).toBe(1);
+    const revAfter = await mem.mapListProblems({ packDir: './p1', tab: 'unreviewed_only', limit: 10 });
+    expect(revAfter.totals.unreviewedOnlyNodes).toBe(0);
+
+    const rootChildren = await mem.mapListChildren({ packDir: './p1', parentId: null });
+    expect(rootChildren.items).toHaveLength(1);
+    expect(rootChildren.items[0]).toMatchObject({ nodeId: 'dom.orders', problemCount: 1, childCount: 1 });
+
+    await expect(
+      mem.openInEditor({ packDir: './p1', filePath: '../../etc/passwd' }),
+    ).rejects.toThrow();
+    const openRes = await mem.openInEditor({ packDir: './p1', filePath: 'src/refund.go', line: 42 });
+    expect(openRes).toEqual({ opened: false, resolvedPath: 'src/refund.go:42', fallback: 'copied_to_clipboard' });
+  });
 });

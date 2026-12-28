@@ -120,6 +120,26 @@ export function createTauriEngineBridge(
       );
       return { updated: raw.updated ?? raw.updatedNodes ?? 0 };
     },
+    mapListProblems(input) {
+      return invokeOrFallback('map_list_problems', { ...input }, () =>
+        fallbackAdapter.mapListProblems(input),
+      );
+    },
+    mapBatchMarkReviewed(input) {
+      return invokeOrFallback('map_batch_mark_reviewed', { ...input }, () =>
+        fallbackAdapter.mapBatchMarkReviewed(input),
+      );
+    },
+    mapListChildren(input) {
+      return invokeOrFallback('map_list_children', { ...input }, () =>
+        fallbackAdapter.mapListChildren(input),
+      );
+    },
+    openInEditor(input) {
+      return invokeOrFallback('open_in_editor', { ...input }, () =>
+        fallbackAdapter.openInEditor(input),
+      );
+    },
     sourceAddAndIndex(input) {
       return invokeOrFallback('source_add_and_index', { ...input }, () =>
         fallbackAdapter.sourceAddAndIndex(input),

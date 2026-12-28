@@ -75,6 +75,7 @@ export interface ApplyPlanResult {
 
 export interface CallChainNode {
   symbolId: string;
+  sourceId?: string;
   kind: string;
   name: string;
   qualifiedName: string;

@@ -161,3 +161,66 @@ export interface MapMutateNodeResult {
   node: MapNodeView;
   domainStats: DomainProgressSummary;
 }
+
+export type ProblemTab = 'config_missing' | 'unreviewed_only';
+export type EditorPreset = 'vscode' | 'cursor' | 'jetbrains' | 'system';
+
+export interface ProblemIssueItem {
+  code: LightingCheckCode;
+  message: string;
+  fieldPath?: string;
+}
+
+export interface ProblemNodeItem {
+  nodeId: string;
+  nodeTitle: string;
+  domainId: string;
+  breadcrumb: string[];
+  issues: ProblemIssueItem[];
+}
+
+export interface ProblemsTotals {
+  configMissingNodes: number;
+  unreviewedOnlyNodes: number;
+  pendingProposals: number;
+  unmappedFacts: number;
+  byCode: Record<string, number>;
+}
+
+export interface MapListProblemsInput {
+  packDir: string;
+  tab: ProblemTab;
+  code?: LightingCheckCode;
+  domainId?: string;
+  cursor?: string;
+  limit?: number;
+}
+
+export interface ProblemsPageResult {
+  items: ProblemNodeItem[];
+  nextCursor?: string;
+  totals: ProblemsTotals;
+}
+
+export interface OutlineChildItem {
+  nodeId: string;
+  level: LodLevel;
+  title: string;
+  lightState: LightState;
+  problemCount: number;
+  childCount: number;
+}
+
+export interface OpenInEditorInput {
+  packDir: string;
+  sourceId?: string;
+  filePath: string;
+  line?: number;
+  editor?: EditorPreset;
+}
+
+export interface OpenInEditorResult {
+  opened: boolean;
+  resolvedPath?: string;
+  fallback?: 'copied_to_clipboard';
+}

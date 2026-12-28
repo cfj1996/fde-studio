@@ -14,6 +14,7 @@ import type {
   ImportArchiveResult,
   IngestionProgressEvent,
   LocalPathInspection,
+  MapListProblemsInput,
   MapMutateNodeInput,
   MapMutateNodeResult,
   MapNodeView,
@@ -24,8 +25,12 @@ import type {
   McpProbeInput,
   McpProbeResult,
   NodeCallChainResponse,
+  OpenInEditorInput,
+  OpenInEditorResult,
   OpenProjectResult,
   OperationLightResult,
+  OutlineChildItem,
+  ProblemsPageResult,
   ProjectCardSummary,
   ProposalResolutionAction,
   RecognitionApplyResult,
@@ -49,6 +54,7 @@ import {
 } from './bridge/fallbackState';
 import { createWorkspaceFallback } from './bridge/fallbackWorkspace';
 import { createMapFallback } from './bridge/fallbackMap';
+import { createWorkbenchFallback } from './bridge/fallbackWorkbench';
 import { createIngestionFallback } from './bridge/fallbackIngestion';
 import { createDiffFallback } from './bridge/fallbackDiff';
 import { createReleaseFallback } from './bridge/fallbackRelease';
@@ -88,6 +94,17 @@ export interface StudioEngineBridge {
   }): Promise<MapSearchResult>;
   mapMutateNode(input: MapMutateNodeInput): Promise<MapMutateNodeResult>;
   mapRunDomainLayout(input: { packDir: string; domainId?: string }): Promise<{ updated: number }>;
+  mapListProblems(input: MapListProblemsInput): Promise<ProblemsPageResult>;
+  mapBatchMarkReviewed(input: {
+    packDir: string;
+    nodeIds: string[];
+  }): Promise<{ updatedCount: number }>;
+  mapListChildren(input: {
+    packDir: string;
+    parentId: string | null;
+    stateFilter?: import('../types/workbench').LightState[];
+  }): Promise<{ items: OutlineChildItem[] }>;
+  openInEditor(input: OpenInEditorInput): Promise<OpenInEditorResult>;
 
   sourceAddAndIndex(input: {
     packDir: string;
@@ -191,6 +208,7 @@ export function createInMemoryStudioEngineBridge(seed?: InMemoryBridgeSeed): Stu
   return {
     ...createWorkspaceFallback(ctx),
     ...createMapFallback(ctx),
+    ...createWorkbenchFallback(ctx),
     ...createIngestionFallback(ctx),
     ...createDiffFallback(ctx),
     ...createReleaseFallback(ctx),
