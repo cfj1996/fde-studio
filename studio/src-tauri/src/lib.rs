@@ -381,6 +381,7 @@ pub fn run() {
             map_db::map_mutate_node,
             map_db::map_list_problems,
             map_db::map_batch_mark_reviewed,
+            map_db::map_list_children,
             layout_engine::map_run_domain_layout,
             ingestion::source_add_and_index,
             ingestion::source_control_job,

@@ -1028,3 +1028,82 @@ fn list_problems_50k_worst_case_under_20ms() {
     assert_eq!(res.totals.config_missing_nodes, 50_000);
     assert!(elapsed_ms < 20, "50k worst-case list_problems took {elapsed_ms}ms (limit < 20ms)");
 }
+
+#[test]
+fn list_children_loads_l0_l1_l2_lazily_with_accurate_problem_counts() {
+    let db = seed_small_hierarchy_db();
+    db.conn()
+        .execute(
+            "UPDATE map_nodes SET missing_json = '[{\"code\":\"MISSING_PERMISSIONS\",\"message\":\"x\"}]', missing_count = 1 WHERE node_id = 'order.refund'",
+            [],
+        )
+        .unwrap();
+
+    let l0 = db.list_children(None, None).unwrap();
+    assert_eq!(l0.items.len(), 1);
+    assert_eq!(l0.items[0].node_id, "dom.orders");
+    assert_eq!(l0.items[0].problem_count, 1);
+    assert_eq!(l0.items[0].child_count, 1);
+
+    let l1 = db.list_children(Some("dom.orders"), None).unwrap();
+    assert_eq!(l1.items.len(), 1);
+    assert_eq!(l1.items[0].node_id, "mod.orders.refund");
+    assert_eq!(l1.items[0].problem_count, 1);
+    assert_eq!(l1.items[0].child_count, 1);
+
+    let l2 = db.list_children(Some("mod.orders.refund"), None).unwrap();
+    assert_eq!(l2.items.len(), 1);
+    assert_eq!(l2.items[0].node_id, "order.refund");
+    assert_eq!(l2.items[0].problem_count, 1);
+    assert_eq!(l2.items[0].child_count, 0);
+}
+
+#[test]
+fn list_children_50k_root_under_5ms_and_module_under_10ms() {
+    let mut db = MapDb::open_in_memory().unwrap();
+    {
+        let tx = db.conn_mut().transaction().unwrap();
+        let mut ins = tx
+            .prepare(
+                "INSERT INTO map_nodes(node_id, parent_id, level, domain_id, title, light_state, excluded, origin, review_status, locked_fields, missing_json, missing_count, fact_count, lit_child_count, total_child_count, x, y, w, h, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'warm', 0, 'extracted', 'unreviewed', '[]', ?6, ?7, 1, 0, 0, 0, 0, 264, 116, '2026-12-28T00:00:00Z')",
+            )
+            .unwrap();
+        for d in 0..20usize {
+            let dom_id = format!("dom.d{d:02}");
+            ins.execute(params![dom_id, Option::<String>::None, 0i64, dom_id, format!("域{d:02}"), "[]", 0i64]).unwrap();
+            for m in 0..10usize {
+                let mod_id = format!("mod.d{d:02}.m{m:02}");
+                ins.execute(params![mod_id, dom_id, 1i64, dom_id, format!("模块{m:02}"), "[]", 0i64]).unwrap();
+                for c in 0..250usize {
+                    let idx = (d * 10 + m) * 250 + c;
+                    let mc = if c % 10 == 0 { 1i64 } else { 0i64 };
+                    let mj = if mc > 0 { "[{\"code\":\"MISSING_PERMISSIONS\",\"message\":\"x\"}]" } else { "[]" };
+                    ins.execute(params![format!("cap.{idx:05}"), mod_id, 2i64, dom_id, format!("功能{idx:05}"), mj, mc]).unwrap();
+                }
+            }
+        }
+        drop(ins);
+        tx.commit().unwrap();
+    }
+
+    let t_root = Instant::now();
+    let roots = db.list_children(None, None).unwrap();
+    let root_ms = t_root.elapsed().as_millis();
+    assert_eq!(roots.items.len(), 20);
+    assert_eq!(roots.items[0].problem_count, 250);
+    assert!(root_ms < 5, "list_children(None) took {root_ms}ms (limit < 5ms)");
+
+    let t_mod = Instant::now();
+    let mods = db.list_children(Some("dom.d00"), None).unwrap();
+    let mod_ms = t_mod.elapsed().as_millis();
+    assert_eq!(mods.items.len(), 10);
+    assert_eq!(mods.items[0].problem_count, 25);
+    assert!(mod_ms < 10, "list_children(dom.d00) took {mod_ms}ms (limit < 10ms)");
+
+    let t_caps = Instant::now();
+    let caps = db.list_children(Some("mod.d00.m00"), None).unwrap();
+    let caps_ms = t_caps.elapsed().as_millis();
+    assert_eq!(caps.items.len(), 250);
+    assert!(caps_ms < 10, "list_children(mod.d00.m00) took {caps_ms}ms (limit < 10ms)");
+}
