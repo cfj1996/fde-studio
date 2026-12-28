@@ -1,0 +1,277 @@
+/**
+ * Thin Tauri IPC invoke/event adapter wrapping exact Rust commands from
+ * contracts/tauri-ipc.md with response normalization.
+ */
+
+import type {
+  ApplyPlanResult,
+  ChangeProposalView,
+  IngestionProgressEvent,
+  MapMutateNodeResult,
+  MapNodeView,
+  MapPlanPreview,
+  NodeCallChainResponse,
+  SourceFactView,
+  SourceRecord,
+  UnmappedFactsPage,
+  ViewportQueryResult,
+} from '../../types/workbench';
+import { isTauriRuntime } from '../fdeCliBridge';
+import type { StudioEngineBridge } from '../studioEngineBridge';
+import {
+  normalizeMapNodeView,
+  normalizeProposalView,
+  normalizeSourceFactView,
+  type RawMissingItem,
+} from './normalizers';
+
+export type TauriInvokeFn = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+
+async function getTauriInvoke(): Promise<TauriInvokeFn | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    const mod = await import('@tauri-apps/api/core');
+    return mod.invoke;
+  } catch {
+    return null;
+  }
+}
+
+export function createTauriEngineBridge(
+  fallbackAdapter: StudioEngineBridge,
+  invokeOverride?: TauriInvokeFn,
+): StudioEngineBridge {
+  async function invokeOrFallback<T>(
+    cmd: string,
+    args: Record<string, unknown>,
+    fallback: () => Promise<T>,
+  ): Promise<T> {
+    const inv = invokeOverride ?? (await getTauriInvoke());
+    return inv ? inv<T>(cmd, args) : fallback();
+  }
+
+  return {
+    workspaceListProjects(tenantId) {
+      return invokeOrFallback('workspace_list_projects', { tenantId }, () =>
+        fallbackAdapter.workspaceListProjects(tenantId),
+      );
+    },
+    workspaceCreateProject(input) {
+      return invokeOrFallback('workspace_create_project', { ...input }, () =>
+        fallbackAdapter.workspaceCreateProject(input),
+      );
+    },
+    workspaceOpenProject(tenantId, packDir) {
+      return invokeOrFallback('workspace_open_project', { tenantId, packDir }, () =>
+        fallbackAdapter.workspaceOpenProject(tenantId, packDir),
+      );
+    },
+    workspaceImportArchive(input) {
+      return invokeOrFallback('workspace_import_archive', { ...input }, () =>
+        fallbackAdapter.workspaceImportArchive(input),
+      );
+    },
+    workspaceRenameProject(tenantId, projectId, newName) {
+      return invokeOrFallback('workspace_rename_project', { tenantId, projectId, newName }, () =>
+        fallbackAdapter.workspaceRenameProject(tenantId, projectId, newName),
+      );
+    },
+    workspaceRemoveProject(tenantId, projectId) {
+      return invokeOrFallback('workspace_remove_project', { tenantId, projectId }, () =>
+        fallbackAdapter.workspaceRemoveProject(tenantId, projectId),
+      );
+    },
+    async mapQueryViewport(input) {
+      const raw = await invokeOrFallback<ViewportQueryResult>('map_query_viewport', { ...input }, () =>
+        fallbackAdapter.mapQueryViewport(input),
+      );
+      return {
+        ...raw,
+        nodes: (raw.nodes ?? []).map((n) =>
+          normalizeMapNodeView(n as MapNodeView & { missing?: RawMissingItem[] }),
+        ),
+      };
+    },
+    mapSearchFts(input) {
+      return invokeOrFallback('map_search_fts', { ...input }, () =>
+        fallbackAdapter.mapSearchFts(input),
+      );
+    },
+    async mapMutateNode(input) {
+      const raw = await invokeOrFallback<MapMutateNodeResult>('map_mutate_node', { ...input }, () =>
+        fallbackAdapter.mapMutateNode(input),
+      );
+      return {
+        ...raw,
+        node: normalizeMapNodeView(raw.node as MapNodeView & { missing?: RawMissingItem[] }),
+      };
+    },
+    async mapRunDomainLayout(input) {
+      const raw = await invokeOrFallback<{ updated?: number; updatedNodes?: number }>(
+        'map_run_domain_layout',
+        { ...input },
+        () => fallbackAdapter.mapRunDomainLayout(input),
+      );
+      return { updated: raw.updated ?? raw.updatedNodes ?? 0 };
+    },
+    sourceAddAndIndex(input) {
+      return invokeOrFallback('source_add_and_index', { ...input }, () =>
+        fallbackAdapter.sourceAddAndIndex(input),
+      );
+    },
+    sourcePickLocalPaths(mode) {
+      return invokeOrFallback('source_pick_local_paths', { mode }, () =>
+        fallbackAdapter.sourcePickLocalPaths(mode),
+      );
+    },
+    sourceInspectLocalPaths(paths) {
+      return invokeOrFallback('source_inspect_local_paths', { paths }, () =>
+        fallbackAdapter.sourceInspectLocalPaths(paths),
+      );
+    },
+    sourceProbeMcp(input) {
+      return invokeOrFallback('source_probe_mcp', { input }, () =>
+        fallbackAdapter.sourceProbeMcp(input),
+      );
+    },
+    sourceRemove(packDir, sourceId) {
+      return invokeOrFallback('source_remove', { packDir, sourceId }, () =>
+        fallbackAdapter.sourceRemove(packDir, sourceId),
+      );
+    },
+    sourceControlJob(input) {
+      return invokeOrFallback('source_control_job', { ...input }, () =>
+        fallbackAdapter.sourceControlJob(input),
+      );
+    },
+    async sourceListUnmappedFacts(input) {
+      const raw = await invokeOrFallback<UnmappedFactsPage>(
+        'source_list_unmapped_facts',
+        { ...input },
+        () => fallbackAdapter.sourceListUnmappedFacts(input),
+      );
+      return {
+        ...raw,
+        items: (raw.items ?? []).map((f) =>
+          normalizeSourceFactView(f as SourceFactView & { payloadJson?: unknown }),
+        ),
+      };
+    },
+    mapGenerateOrDiff(input) {
+      return invokeOrFallback('map_generate_or_diff', { ...input }, () =>
+        fallbackAdapter.mapGenerateOrDiff(input),
+      );
+    },
+    mapPlanWithAi(request) {
+      return invokeOrFallback<MapPlanPreview>('map_plan_with_ai', { request }, () =>
+        fallbackAdapter.mapPlanWithAi(request),
+      );
+    },
+    mapApplyPlanPreview(packDir, preview) {
+      return invokeOrFallback<ApplyPlanResult>(
+        'map_apply_plan_preview',
+        { packDir, preview },
+        () => fallbackAdapter.mapApplyPlanPreview(packDir, preview),
+      );
+    },
+    codeGraphGetCallChain(packDir, nodeId, maxHops = 3) {
+      return invokeOrFallback<NodeCallChainResponse>(
+        'code_graph_get_call_chain',
+        { packDir, nodeId, maxHops },
+        () => fallbackAdapter.codeGraphGetCallChain(packDir, nodeId, maxHops),
+      );
+    },
+    async mapCreateManualNode(packDir, title, domainSlug) {
+      const raw = await invokeOrFallback<MapNodeView>(
+        'map_create_manual_node',
+        { packDir, title, domainSlug },
+        () => fallbackAdapter.mapCreateManualNode(packDir, title, domainSlug),
+      );
+      return normalizeMapNodeView(raw as MapNodeView & { missing?: RawMissingItem[] });
+    },
+    async proposalsList(input) {
+      const raw = await invokeOrFallback<{ items: ChangeProposalView[]; total: number }>(
+        'proposals_list',
+        { ...input },
+        () => fallbackAdapter.proposalsList(input),
+      );
+      return {
+        ...raw,
+        items: (raw.items ?? []).map((p) =>
+          normalizeProposalView(
+            p as ChangeProposalView & { beforeJson?: unknown; proposedJson?: unknown },
+          ),
+        ),
+      };
+    },
+    proposalsResolve(input) {
+      return invokeOrFallback('proposals_resolve', { ...input }, () =>
+        fallbackAdapter.proposalsResolve(input),
+      );
+    },
+    releasePreviewClosure(input) {
+      return invokeOrFallback('release_preview_closure', { ...input }, () =>
+        fallbackAdapter.releasePreviewClosure(input),
+      );
+    },
+    releasePackageAndRecord(input) {
+      return invokeOrFallback('release_package_and_record', { ...input }, () =>
+        fallbackAdapter.releasePackageAndRecord(input),
+      );
+    },
+    releaseListHistory(input) {
+      return invokeOrFallback('release_list_history', { ...input }, () =>
+        fallbackAdapter.releaseListHistory(input),
+      );
+    },
+    releaseCheckoutFork(input) {
+      return invokeOrFallback('release_checkout_fork', { ...input }, () =>
+        fallbackAdapter.releaseCheckoutFork(input),
+      );
+    },
+    async listSources(packDir) {
+      const res = await invokeOrFallback<{ sources: SourceRecord[] }>(
+        'source_list',
+        { packDir },
+        async () => ({
+          sources: fallbackAdapter.listSources ? await fallbackAdapter.listSources(packDir) : [],
+        }),
+      );
+      return res.sources ?? [];
+    },
+    getProjectPack(packDir) {
+      return fallbackAdapter.getProjectPack
+        ? fallbackAdapter.getProjectPack(packDir)
+        : Promise.resolve(null);
+    },
+    saveProjectPack(packDir, pack) {
+      return fallbackAdapter.saveProjectPack
+        ? fallbackAdapter.saveProjectPack(packDir, pack)
+        : Promise.resolve();
+    },
+    subscribeIngestionProgress(handler) {
+      if (isTauriRuntime()) {
+        let disposed = false;
+        let unlistenFn: (() => void) | null = null;
+        void import('@tauri-apps/api/event')
+          .then(({ listen }) =>
+            listen<IngestionProgressEvent>('studio://ingestion-progress', (event) => {
+              if (!disposed && event.payload) handler(event.payload);
+            }),
+          )
+          .then((unlisten) => {
+            if (disposed) unlisten();
+            else unlistenFn = unlisten;
+          })
+          .catch(() => {});
+        return () => {
+          disposed = true;
+          unlistenFn?.();
+        };
+      }
+      return fallbackAdapter.subscribeIngestionProgress
+        ? fallbackAdapter.subscribeIngestionProgress(handler)
+        : () => {};
+    },
+  };
+}

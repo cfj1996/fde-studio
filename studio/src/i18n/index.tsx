@@ -37,6 +37,17 @@ function interpolate(template: string, params?: Record<string, string | number>)
 
 let currentLocale: Locale = readStoredLocale();
 
+export function setLocale(next: Locale): void {
+  currentLocale = next;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 export function t(
   key: TranslationKey,
   params?: Record<string, string | number>,

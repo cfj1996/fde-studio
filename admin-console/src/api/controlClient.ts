@@ -153,9 +153,13 @@ export class ControlPlaneClient {
   // --- Workspace 1: Connectors & Secrets ---
 
   async listConnectors(): Promise<ConnectorDTO[]> {
-    return this.request('GET', '/control/v1/connectors', undefined, () =>
-      this.mockStore.listConnectors(),
+    const raw = await this.request<ConnectorDTO[] | { connectors?: ConnectorDTO[] }>(
+      'GET',
+      '/control/v1/connectors',
+      undefined,
+      () => this.mockStore.listConnectors(),
     );
+    return Array.isArray(raw) ? raw : (raw?.connectors ?? []);
   }
 
   async upsertConnector(input: UpsertConnectorInput): Promise<ConnectorDTO> {
@@ -277,15 +281,23 @@ export class ControlPlaneClient {
     if (filter?.packId) params.set('pack_id', filter.packId);
     const qs = params.toString() ? `?${params.toString()}` : '';
 
-    return this.request('GET', `/control/v1/audit${qs}`, undefined, () =>
-      this.mockStore.listAuditLogs(filter),
+    const raw = await this.request<AuditRecordDTO[] | { records?: AuditRecordDTO[]; audit?: AuditRecordDTO[] }>(
+      'GET',
+      `/control/v1/audit${qs}`,
+      undefined,
+      () => this.mockStore.listAuditLogs(filter),
     );
+    return Array.isArray(raw) ? raw : (raw?.records ?? raw?.audit ?? []);
   }
 
   async listManualReviewLocks(): Promise<ManualReviewLockDTO[]> {
-    return this.request('GET', '/control/v1/changes/manual-review', undefined, () =>
-      this.mockStore.listManualReviewLocks(),
+    const raw = await this.request<ManualReviewLockDTO[] | { locks?: ManualReviewLockDTO[]; changes?: ManualReviewLockDTO[] }>(
+      'GET',
+      '/control/v1/changes/manual-review',
+      undefined,
+      () => this.mockStore.listManualReviewLocks(),
     );
+    return Array.isArray(raw) ? raw : (raw?.locks ?? raw?.changes ?? []);
   }
 
   async resolveManualReview(
@@ -302,9 +314,13 @@ export class ControlPlaneClient {
   }
 
   async listKillSwitches(): Promise<KillSwitchDTO[]> {
-    return this.request('GET', '/control/v1/kill-switches', undefined, () =>
-      this.mockStore.listKillSwitches(),
+    const raw = await this.request<KillSwitchDTO[] | { kill_switches?: KillSwitchDTO[]; killSwitches?: KillSwitchDTO[] }>(
+      'GET',
+      '/control/v1/kill-switches',
+      undefined,
+      () => this.mockStore.listKillSwitches(),
     );
+    return Array.isArray(raw) ? raw : (raw?.kill_switches ?? raw?.killSwitches ?? []);
   }
 
   async activateKillSwitch(input: ActivateKillSwitchInput): Promise<KillSwitchDTO> {

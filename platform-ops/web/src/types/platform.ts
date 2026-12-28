@@ -2,7 +2,7 @@ export type VendorRole = 'vendor_super_admin' | 'vendor_ops' | 'vendor_billing';
 
 export type ApiMode = 'demo' | 'live';
 
-export type NavTab = 'tenants' | 'gateway' | 'billing' | 'distribution';
+export type NavTab = 'tenants' | 'gateway' | 'billing' | 'distribution' | 'operators';
 
 export type TenantPlan = 'starter' | 'pro' | 'enterprise';
 
@@ -213,4 +213,115 @@ export interface VendorAuditLog {
   resource_id: string;
   summary: string;
   result: 'success' | 'denied';
+}
+
+// --- Multimodal Model Registry, CNY Pricing & Scenes ---
+
+export type ProviderProtocol =
+  | 'gemini_native'
+  | 'openai_compat'
+  | 'anthropic_native'
+  | 'openrouter'
+  | 'custom_http';
+
+export type ModelModality =
+  | 'chat'
+  | 'image'
+  | 'video'
+  | 'audio_tts'
+  | 'audio_asr'
+  | 'embedding'
+  | 'rerank';
+
+export type ModelSyncStatus = 'discovered' | 'active' | 'deprecated' | 'removed';
+
+export type BillingUnit =
+  | 'token'
+  | 'image'
+  | 'video_second'
+  | 'audio_second'
+  | 'audio_char'
+  | 'request';
+
+export interface ProviderAccount {
+  id: string;
+  name: string;
+  vendor: string;
+  protocol: ProviderProtocol;
+  base_url: string;
+  region?: string;
+  masked_api_key: string;
+  key_version: number;
+  extra_headers?: Record<string, string>;
+  tenant_owner_id?: string;
+  enabled: boolean;
+  sync_status: 'never' | 'syncing' | 'ok' | 'failed';
+  last_synced_at?: string;
+  last_sync_error?: string;
+}
+
+export interface ModelCatalogEntry {
+  id: string;
+  provider_account_id: string;
+  remote_model_id: string;
+  display_name: string;
+  modality: ModelModality;
+  source: 'remote_sync' | 'manual';
+  sync_status: ModelSyncStatus;
+  enabled: boolean;
+  context_window?: number;
+  max_output_tokens?: number;
+  auto_capabilities: Record<string, unknown>;
+  capability_overrides: Record<string, unknown>;
+}
+
+export interface FxRate {
+  currency: 'CNY' | 'USD' | 'EUR' | 'GBP' | 'JPY';
+  rate_to_cny: number;
+  source: string;
+  updated_at: string;
+}
+
+export interface ModelPricingVersion {
+  id: string;
+  model_catalog_id: string;
+  version: number;
+  currency: string;
+  billing_unit: BillingUnit;
+  input_per_1m: number;
+  output_per_1m: number;
+  cached_input_per_1m: number;
+  cache_write_per_1m: number;
+  reasoning_per_1m: number;
+  unit_price: number;
+  source: string;
+  effective_from: string;
+  effective_to?: string;
+  notes?: string;
+  created_by?: string;
+}
+
+export interface SceneBinding {
+  id: string;
+  scene_code: string;
+  model_catalog_id: string;
+  priority: number;
+  weight: number;
+  override_params?: Record<string, unknown>;
+  enabled: boolean;
+}
+
+export interface SceneConfig {
+  code: string;
+  name: string;
+  description?: string;
+  modality: ModelModality;
+  default_params: Record<string, unknown>;
+  allow_thinking_override: boolean;
+  allowed_thinking_levels: string[];
+  timeout_ms: number;
+  failover_on_429: boolean;
+  failover_on_5xx: boolean;
+  enabled: boolean;
+  bindings?: SceneBinding[];
 }

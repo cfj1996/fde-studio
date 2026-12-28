@@ -6,3 +6,6 @@ coverage/
 .superpowers/
 __pycache__/
 *.pyc
+.env
+.idea/
+studio/src-tauri/packs/

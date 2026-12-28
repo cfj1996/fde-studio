@@ -1,0 +1,41 @@
+{
+  "spec_version": "1.0.0",
+  "module_id": "mall.orders.after-sale-list",
+  "targets": {
+    "native_react": true,
+    "hosted_web": true,
+    "text_fallback": true
+  },
+  "views": {
+    "result_card": {
+      "component": "DataTable",
+      "title": "门店售后列表",
+      "columns": [
+        { "key": "refund_id", "label": "售后单号" },
+        { "key": "order_no", "label": "订单号" },
+        { "key": "refund_status", "label": "售后状态" },
+        { "key": "refunded_amount", "label": "退款金额（元）" },
+        { "key": "buyer_phone", "label": "买家手机号（已脱敏）" },
+        { "key": "created_at", "label": "创建时间" }
+      ],
+      "pagination": {
+        "max_page_size": 20,
+        "projection_fields": ["total_count", "returned_count", "truncated"]
+      },
+      "truth_bindings": [
+        "records[].refund_id",
+        "records[].order_no",
+        "records[].refund_status",
+        "records[].refunded_amount",
+        "records[].buyer_phone",
+        "projection.total_count",
+        "projection.returned_count",
+        "projection.truncated"
+      ]
+    },
+    "text_fallback": {
+      "prompt_template": "已返回当前门店售后列表（第 {{projection.page}} 页，本页 {{projection.returned_count}} 条 / 共 {{projection.total_count}} 条，截断={{projection.truncated}}）。",
+      "approval_link_template": "只读查询无需审批链接。"
+    }
+  }
+}

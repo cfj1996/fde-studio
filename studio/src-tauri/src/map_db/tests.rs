@@ -1,0 +1,646 @@
+use super::*;
+use rusqlite::params;
+use std::collections::HashSet;
+use std::fs;
+use std::path::PathBuf;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "fde-mapdb-{name}-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn schema_constraints_and_rtree_l2_only_enforced() {
+    let dir = temp_dir("constraints");
+    let db = MapDb::open_for_pack(&dir).unwrap();
+
+    let journal: String = db
+        .conn()
+        .query_row("PRAGMA journal_mode;", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(journal.to_ascii_lowercase(), "wal");
+
+    let bad_level = db.conn().execute(
+        "INSERT INTO map_nodes(node_id, level, domain_id, title, light_state, origin, review_status, x, y, w, h, updated_at)
+         VALUES ('bad.1', 3, 'dom.a', 'Bad', 'warm', 'manual', 'unreviewed', 0, 0, 100, 50, '2026-12-28T00:00:00Z')",
+        [],
+    );
+    assert!(bad_level.is_err(), "level=3 must violate CHECK constraint");
+
+    let bad_state = db.conn().execute(
+        "INSERT INTO map_nodes(node_id, level, domain_id, title, light_state, origin, review_status, x, y, w, h, updated_at)
+         VALUES ('bad.2', 2, 'dom.a', 'Bad', 'invalid', 'manual', 'unreviewed', 0, 0, 100, 50, '2026-12-28T00:00:00Z')",
+        [],
+    );
+    assert!(bad_state.is_err(), "invalid light_state must violate CHECK constraint");
+
+    db.conn()
+        .execute(
+            "INSERT INTO sources(source_id, kind, name, locator, digest, status, last_synced_at)
+             VALUES ('src1', 'openapi', 'Mall API', 'api.yaml', 'abc', 'ready', '2026-12-28T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO source_facts(fact_id, source_id, fact_type, title, digest, payload_json)
+             VALUES ('f1', 'src1', 'endpoint', 'GET /orders', 'd1', '{}')",
+            [],
+        )
+        .unwrap();
+    db.conn()
+        .execute("DELETE FROM sources WHERE source_id = 'src1'", [])
+        .unwrap();
+    let remaining_facts: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM source_facts", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(remaining_facts, 0, "ON DELETE CASCADE must remove child facts");
+
+    db.upsert_node(&UpsertMapNode {
+        node_id: "dom.orders".into(),
+        parent_id: None,
+        level: 0,
+        domain_id: "dom.orders".into(),
+        title: "订单域".into(),
+        subtitle: None,
+        light_state: "warm".into(),
+        excluded: false,
+        origin: "extracted".into(),
+        review_status: "unreviewed".into(),
+        locked_fields: vec![],
+        missing: vec![],
+        fact_count: 0,
+        x: 1000.0,
+        y: 500.0,
+        w: 800.0,
+        h: 600.0,
+        last_released_version: None,
+    })
+    .unwrap();
+
+    db.upsert_node(&UpsertMapNode {
+        node_id: "mod.orders.refund".into(),
+        parent_id: Some("dom.orders".into()),
+        level: 1,
+        domain_id: "dom.orders".into(),
+        title: "退款模块".into(),
+        subtitle: None,
+        light_state: "warm".into(),
+        excluded: false,
+        origin: "extracted".into(),
+        review_status: "unreviewed".into(),
+        locked_fields: vec![],
+        missing: vec![],
+        fact_count: 0,
+        x: 40.0,
+        y: 60.0,
+        w: 300.0,
+        h: 220.0,
+        last_released_version: None,
+    })
+    .unwrap();
+
+    let l2_rowid = db
+        .upsert_node(&UpsertMapNode {
+            node_id: "mall.orders.refund".into(),
+            parent_id: Some("mod.orders.refund".into()),
+            level: 2,
+            domain_id: "dom.orders".into(),
+            title: "订单退款".into(),
+            subtitle: Some("POST /orders/{id}/refund".into()),
+            light_state: "warm".into(),
+            excluded: false,
+            origin: "extracted".into(),
+            review_status: "unreviewed".into(),
+            locked_fields: vec![],
+            missing: vec![],
+            fact_count: 1,
+            x: 50.0,
+            y: 80.0,
+            w: 220.0,
+            h: 96.0,
+            last_released_version: None,
+        })
+        .unwrap();
+
+    let rtree_count: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM map_nodes_rtree", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rtree_count, 1, "R-Tree must index ONLY level=2 nodes");
+
+    let (rt_id, min_x, min_y): (i64, f64, f64) = db
+        .conn()
+        .query_row("SELECT id, min_x, min_y FROM map_nodes_rtree LIMIT 1", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .unwrap();
+    assert_eq!(rt_id, l2_rowid);
+    assert!((min_x - 1050.0).abs() < 0.01);
+    assert!((min_y - 580.0).abs() < 0.01);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn bench_50k_nodes() {
+    let dir = temp_dir("bench50k");
+    let mut db = MapDb::open_for_pack(&dir).unwrap();
+
+    let seed_start = Instant::now();
+    {
+        let tx = db.conn_mut().transaction().unwrap();
+        tx.execute(
+            "INSERT INTO sources(source_id, kind, name, locator, digest, status, fact_count, last_synced_at)
+             VALUES ('src_bench', 'openapi', 'Enterprise ERP', 'openapi.yaml', 'sha_bench', 'ready', 200000, '2026-12-28T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+
+        let mut ins_node = tx
+            .prepare(
+                "INSERT INTO map_nodes(
+                    node_id, parent_id, level, domain_id, title, subtitle,
+                    light_state, excluded, origin, review_status,
+                    locked_fields, missing_json, missing_count, fact_count,
+                    lit_child_count, total_child_count, x, y, w, h, updated_at
+                ) VALUES (?1,?2,?3,?4,?5,?6,?7,0,'extracted','unreviewed','[]','[]',0,4,?8,?9,?10,?11,?12,?13,'2026-12-28T00:00:00Z')",
+            )
+            .unwrap();
+        let mut ins_rtree = tx
+            .prepare("INSERT INTO map_nodes_rtree(id, min_x, max_x, min_y, max_y) VALUES (?1,?2,?3,?4,?5)")
+            .unwrap();
+        let mut ins_fts = tx
+            .prepare("INSERT INTO search_fts(entity_type, entity_id, domain_id, title, body) VALUES (?1,?2,?3,?4,?5)")
+            .unwrap();
+        let mut ins_fact = tx
+            .prepare(
+                "INSERT INTO source_facts(fact_id, source_id, fact_type, title, anchor, digest, payload_json, mapped_count, ignored)
+                 VALUES (?1,'src_bench','endpoint',?2,?3,?4,'{}',1,0)",
+            )
+            .unwrap();
+
+        let num_domains = 20usize;
+        let mods_per_dom = 10usize;
+        let caps_per_mod = 250usize;
+
+        for d in 0..num_domains {
+            let dom_id = format!("dom.d{d:02}");
+            let ox = (d % 5) as f64 * 25_000.0;
+            let oy = (d / 5) as f64 * 20_000.0;
+            ins_node
+                .execute(params![
+                    dom_id,
+                    Option::<String>::None,
+                    0i64,
+                    dom_id,
+                    format!("业务域-{d:02}"),
+                    "核心业务能力域",
+                    "warm",
+                    250i64,
+                    2500i64,
+                    ox,
+                    oy,
+                    22_000.0,
+                    18_000.0
+                ])
+                .unwrap();
+            ins_fts
+                .execute(params![
+                    "map_node",
+                    dom_id,
+                    dom_id,
+                    format!("业务域-{d:02}"),
+                    "核心业务域 订单 退款 结算"
+                ])
+                .unwrap();
+
+            for m in 0..mods_per_dom {
+                let mod_id = format!("mod.d{d:02}.m{m:02}");
+                let mx = (m % 5) as f64 * 4_200.0 + 100.0;
+                let my = (m / 5) as f64 * 8_500.0 + 100.0;
+                ins_node
+                    .execute(params![
+                        mod_id,
+                        dom_id,
+                        1i64,
+                        dom_id,
+                        format!("子模块-{d:02}-{m:02}"),
+                        "模块容器",
+                        "warm",
+                        25i64,
+                        250i64,
+                        mx,
+                        my,
+                        4_000.0,
+                        8_000.0
+                    ])
+                    .unwrap();
+
+                for c in 0..caps_per_mod {
+                    let global_idx = (d * mods_per_dom + m) * caps_per_mod + c;
+                    let cap_id = format!("erp.d{d:02}.cap_{global_idx:05}");
+                    let lx = mx + (c % 10) as f64 * 320.0 + 40.0;
+                    let ly = my + (c / 10) as f64 * 200.0 + 40.0;
+                    let state = if c % 10 == 0 { "lit" } else { "warm" };
+                    let title = if global_idx == 25_123 {
+                        "跨境退款审核清算能力".to_string()
+                    } else {
+                        format!("能力节点-{global_idx:05}")
+                    };
+                    ins_node
+                        .execute(params![
+                            cap_id,
+                            mod_id,
+                            2i64,
+                            dom_id,
+                            title,
+                            format!("POST /api/v1/d{d:02}/op/{global_idx}"),
+                            state,
+                            0i64,
+                            0i64,
+                            lx,
+                            ly,
+                            240.0,
+                            100.0
+                        ])
+                        .unwrap();
+                    let rowid = tx.last_insert_rowid();
+                    ins_rtree
+                        .execute(params![
+                            rowid,
+                            ox + lx,
+                            ox + lx + 240.0,
+                            oy + ly,
+                            oy + ly + 100.0
+                        ])
+                        .unwrap();
+                    ins_fts
+                        .execute(params![
+                            "map_node",
+                            cap_id,
+                            dom_id,
+                            title,
+                            format!("endpoint_op_{global_idx} domain_{d:02} refund_flow")
+                        ])
+                        .unwrap();
+                }
+            }
+        }
+
+        for f in 0..200_000usize {
+            let fid = format!("fact:{f:06}");
+            let ftitle = if f == 187_654 {
+                "跨境退款对账规则文档".to_string()
+            } else {
+                format!("GET /api/v2/entity/{f}")
+            };
+            ins_fact
+                .execute(params![
+                    fid,
+                    ftitle,
+                    format!("openapi.yaml:L{f}"),
+                    format!("dig_{f:06}")
+                ])
+                .unwrap();
+            if f % 4 == 0 || f == 187_654 {
+                ins_fts
+                    .execute(params![
+                        "source_fact",
+                        fid,
+                        format!("dom.d{:02}", f % 20),
+                        ftitle,
+                        format!("fact_token_{f} settlement_rule")
+                    ])
+                    .unwrap();
+            }
+        }
+
+        drop(ins_node);
+        drop(ins_rtree);
+        drop(ins_fts);
+        drop(ins_fact);
+        tx.commit().unwrap();
+    }
+    let seed_ms = seed_start.elapsed().as_secs_f64() * 1000.0;
+
+    let l2_count: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM map_nodes WHERE level = 2", [], |r| r.get(0))
+        .unwrap();
+    let rtree_count: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM map_nodes_rtree", [], |r| r.get(0))
+        .unwrap();
+    let fact_count: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM source_facts", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(l2_count, 50_000);
+    assert_eq!(rtree_count, 50_000);
+    assert_eq!(fact_count, 200_000);
+
+    let l0_start = Instant::now();
+    let l0_res = db
+        .query_viewport(
+            ViewportBounds {
+                min_x: -1000.0,
+                min_y: -1000.0,
+                max_x: 200_000.0,
+                max_y: 200_000.0,
+            },
+            0.15,
+            None,
+            None,
+            Some(1500),
+        )
+        .unwrap();
+    let l0_ms = l0_start.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(l0_res.lod_level, 0);
+    assert_eq!(l0_res.nodes.len(), 20);
+    assert!(l0_ms < 100.0, "L0 query took {l0_ms:.2}ms (target < 100ms)");
+
+    let mut rtree_latencies = Vec::with_capacity(50);
+    for i in 0..50usize {
+        let d = i % 20;
+        let ox = (d % 5) as f64 * 25_000.0 + 500.0 + (i as f64 * 37.0);
+        let oy = (d / 5) as f64 * 20_000.0 + 400.0 + (i as f64 * 23.0);
+        let t0 = Instant::now();
+        let res = db
+            .query_viewport(
+                ViewportBounds {
+                    min_x: ox,
+                    min_y: oy,
+                    max_x: ox + 1600.0,
+                    max_y: oy + 1000.0,
+                },
+                0.85,
+                None,
+                None,
+                Some(1500),
+            )
+            .unwrap();
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(res.lod_level, 2);
+        assert!(!res.nodes.is_empty());
+        rtree_latencies.push(ms);
+    }
+    rtree_latencies.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let rtree_p95 =
+        rtree_latencies[(rtree_latencies.len() * 95 / 100).min(rtree_latencies.len() - 1)];
+    assert!(
+        rtree_p95 < 2.0,
+        "L2 R-Tree viewport P95 took {rtree_p95:.3}ms (target < 2.0ms)"
+    );
+
+    let queries = [
+        "跨境退款审核清算能力",
+        "跨境退款对账规则文档",
+        "endpoint_op_25123",
+        "fact_token_187654",
+        "能力节点-49999",
+    ];
+    let mut fts_latencies = Vec::with_capacity(25);
+    for i in 0..25usize {
+        let q = queries[i % queries.len()];
+        let res = db.search_fts(q, None, Some(20)).unwrap();
+        assert!(!res.hits.is_empty(), "FTS5 query '{q}' should return hits");
+        fts_latencies.push(res.elapsed_ms);
+    }
+    fts_latencies.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let fts_p95 = fts_latencies[(fts_latencies.len() * 95 / 100).min(fts_latencies.len() - 1)];
+    assert!(
+        fts_p95 < 10.0,
+        "FTS5 search P95 took {fts_p95:.3}ms (target < 10.0ms)"
+    );
+
+    eprintln!(
+        "[bench_50k_nodes] seed(50k nodes + 200k facts)={seed_ms:.1}ms | L0={l0_ms:.3}ms | L2 R-Tree P95={rtree_p95:.3}ms | FTS5 P95={fts_p95:.3}ms"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn lighting_check_codes_and_mutate_node_sync() {
+    let dir = temp_dir("lighting");
+    fs::write(
+        dir.join("pack.yaml"),
+        r#"
+manifest:
+  id: mall-pack
+  namespace: mall
+  version: 0.0.0-draft
+connectors:
+  order-api:
+    env: dev
+    base_url: http://localhost:8080
+    auth_mode: service_account
+    endpoints:
+      get_order:
+        method: GET
+        path: /orders/{id}
+        kind: query
+      refund_order:
+        method: POST
+        path: /orders/{id}/refund
+        kind: mutation
+surfaces:
+  refund-confirm:
+    title: 退款确认
+global_kb_refs:
+  - doc_id: refund-compliance
+    base_revision: 1
+    override_policy: locked
+    stale: true
+"#,
+    )
+    .unwrap();
+
+    let db = MapDb::open_for_pack(&dir).unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO sources(source_id, kind, name, locator, digest, status, last_synced_at)
+             VALUES ('src1', 'openapi', 'Order API', 'order.yaml', 'd1', 'ready', '2026-12-28T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO source_facts(fact_id, source_id, fact_type, title, anchor, digest, payload_json)
+             VALUES ('openapi:order:POST:/refund', 'src1', 'endpoint', 'POST /refund', 'order.yaml:L10', 'fd1', '{}')",
+            [],
+        )
+        .unwrap();
+
+    db.upsert_node(&UpsertMapNode {
+        node_id: "dom.orders".into(),
+        parent_id: None,
+        level: 0,
+        domain_id: "dom.orders".into(),
+        title: "订单域".into(),
+        subtitle: None,
+        light_state: "warm".into(),
+        excluded: false,
+        origin: "extracted".into(),
+        review_status: "reviewed".into(),
+        locked_fields: vec![],
+        missing: vec![],
+        fact_count: 0,
+        x: 0.0,
+        y: 0.0,
+        w: 1200.0,
+        h: 800.0,
+        last_released_version: None,
+    })
+    .unwrap();
+
+    db.upsert_node(&UpsertMapNode {
+        node_id: "mall.orders.refund".into(),
+        parent_id: Some("dom.orders".into()),
+        level: 2,
+        domain_id: "dom.orders".into(),
+        title: "订单退款".into(),
+        subtitle: None,
+        light_state: "warm".into(),
+        excluded: false,
+        origin: "extracted".into(),
+        review_status: "unreviewed".into(),
+        locked_fields: vec![],
+        missing: vec![],
+        fact_count: 1,
+        x: 100.0,
+        y: 120.0,
+        w: 220.0,
+        h: 96.0,
+        last_released_version: None,
+    })
+    .unwrap();
+    db.link_node_fact("mall.orders.refund", "openapi:order:POST:/refund", "save")
+        .unwrap();
+
+    let res1 = map_mutate_node_core(
+        &dir,
+        "mall.orders.refund",
+        &NodePatch {
+            capability: Some(serde_json::json!({
+                "id": "mall.orders.refund",
+                "name": "订单退款",
+                "query_pipeline": { "timeout": "", "steps": [{ "id": "s1", "op": "call", "call": "order-api.unknown_ep" }] },
+                "save_endpoint": { "connector_id": "order-api", "endpoint_id": "refund_order" },
+                "guardrails": [{ "id": "g1", "expr": "true", "message": "ok", "source_doc_ref": "global://refund-compliance#s1" }]
+            })),
+            ..Default::default()
+        },
+        &["title".to_string()],
+        Some(false),
+    )
+    .unwrap();
+
+    assert_eq!(res1.node.light_state, "warm");
+    let codes: HashSet<&str> = res1.node.missing.iter().map(|m| m.code.as_str()).collect();
+    assert!(codes.contains(CODE_MISSING_PERMISSIONS));
+    assert!(codes.contains(CODE_PIPELINE_CONTRACT_ERROR));
+    assert!(codes.contains(CODE_WRITE_SAFETY_INCOMPLETE));
+    assert!(codes.contains(CODE_LOCKED_GLOBAL_KB_VIOLATION));
+    assert!(codes.contains(CODE_UNREVIEWED_CHANGES));
+
+    let bad_id_eval = evaluate_node_lighting(
+        "wrong_ns.refund",
+        "",
+        "",
+        false,
+        "reviewed",
+        "warm",
+        None,
+        &LightingEvalContext {
+            namespace: "mall".to_string(),
+            ..Default::default()
+        },
+    );
+    assert!(bad_id_eval
+        .missing
+        .iter()
+        .any(|m| m.code == CODE_INVALID_ID_OR_DOMAIN));
+
+    fs::write(
+        dir.join("pack.yaml"),
+        fs::read_to_string(dir.join("pack.yaml"))
+            .unwrap()
+            .replace("stale: true", "stale: false"),
+    )
+    .unwrap();
+
+    let res2 = map_mutate_node_core(
+        &dir,
+        "mall.orders.refund",
+        &NodePatch {
+            title: Some("订单部分退款".into()),
+            capability: Some(serde_json::json!({
+                "id": "mall.orders.refund",
+                "name": "订单部分退款",
+                "required_permissions": { "keys": ["order:refund"] },
+                "query_pipeline": { "timeout": "5s", "steps": [{ "id": "s1", "op": "call", "call": "order-api.get_order" }] },
+                "save_endpoint": { "connector_id": "order-api", "endpoint_id": "refund_order" },
+                "readback_endpoint": { "connector_id": "order-api", "endpoint_id": "get_order" },
+                "surface_id": "refund-confirm",
+                "guardrails": [{ "id": "g1", "expr": "true", "message": "ok", "source_doc_ref": "global://refund-compliance#s1" }]
+            })),
+            ..Default::default()
+        },
+        &["title".to_string()],
+        Some(true),
+    )
+    .unwrap();
+
+    assert_eq!(res2.node.light_state, "lit", "missing={:?}", res2.node.missing);
+    assert_eq!(res2.domain_stats.lit_count, 1);
+    assert_eq!(res2.domain_stats.total_count, 1);
+
+    assert!(dir.join("capabilities/mall.orders.refund.yaml").is_file());
+    let overrides = read_domain_overrides_jsonl(&dir, "dom.orders").unwrap();
+    assert_eq!(overrides.len(), 1);
+    assert_eq!(overrides[0].fact_snapshots.len(), 1);
+    assert_eq!(overrides[0].fact_snapshots[0].fact_id, "openapi:order:POST:/refund");
+
+    let res3 = map_mutate_node_core(
+        &dir,
+        "mall.orders.refund",
+        &NodePatch {
+            title: Some("订单全额退款".into()),
+            ..Default::default()
+        },
+        &[],
+        None,
+    )
+    .unwrap();
+    assert_eq!(res3.node.light_state, "warm");
+    assert_eq!(res3.node.review_status, "unreviewed");
+
+    let res4 = map_mutate_node_core(
+        &dir,
+        "mall.orders.refund",
+        &NodePatch {
+            excluded: Some(true),
+            ..Default::default()
+        },
+        &[],
+        None,
+    )
+    .unwrap();
+    assert_eq!(res4.node.light_state, "dark");
+    assert_eq!(res4.domain_stats.total_count, 0);
+
+    let _ = fs::remove_dir_all(&dir);
+}

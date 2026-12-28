@@ -6,6 +6,7 @@ import {
 } from '../../data/benchmarkTemplates';
 import type { PackEnvTarget } from '../../types/packContract';
 import { LanguageSwitcher, useI18n } from '../../i18n';
+import type { StudioAuthSession } from '../../auth/studioAuth';
 
 export interface HubConnectionConfig {
   hubUrl: string;
@@ -19,6 +20,9 @@ export interface ProjectLauncherProps {
   recentLocalPaths?: string[];
   isLoading?: boolean;
   errorMessage?: string | null;
+  authSession?: StudioAuthSession | null;
+  onOpenAuth?: () => void;
+  onLogout?: () => void;
   onHubConfigChange: (next: HubConnectionConfig) => void;
   onOpenLocalPack: (localPath: string) => void;
   onCreateFromTemplate: (templateId: BenchmarkTemplateId) => void;
@@ -31,6 +35,9 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
   recentLocalPaths = [],
   isLoading = false,
   errorMessage = null,
+  authSession = null,
+  onOpenAuth,
+  onLogout,
   onHubConfigChange,
   onOpenLocalPack,
   onCreateFromTemplate,
@@ -77,7 +84,7 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
             <img
-              src="/icon.svg"
+              src={`${import.meta.env.BASE_URL}icon.svg`}
               alt="FDE Studio"
               width={44}
               height={44}
@@ -187,7 +194,34 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
           <section className="card" aria-label={t('launcher.hub.title')}>
             <div className="card-header-row">
               <h2 style={{ margin: 0, fontSize: 16 }}>{t('launcher.hub.title')}</h2>
-              <span className="pill pill-ok">{t('launcher.hub.badge')}</span>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                {authSession ? (
+                  <>
+                    <span className="pill pill-ok" data-testid="launcher-auth-status">
+                      {authSession.mode === 'password' && authSession.user
+                        ? `${authSession.user.display_name || authSession.user.email} (${authSession.user.role})`
+                        : '令牌直连'}
+                    </span>
+                    {onLogout && (
+                      <button type="button" className="btn-secondary btn-sm" onClick={onLogout}>
+                        退出
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  onOpenAuth && (
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      data-testid="launcher-login-btn"
+                      onClick={onOpenAuth}
+                    >
+                      账号密码登录
+                    </button>
+                  )
+                )}
+                <span className="pill pill-ok">{t('launcher.hub.badge')}</span>
+              </div>
             </div>
             <p className="muted small" style={{ marginTop: 0 }}>
               {t('launcher.hub.desc')}

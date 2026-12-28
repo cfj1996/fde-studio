@@ -34,6 +34,9 @@ const (
 	RoleOperator      AdminRole = "operator"
 	RoleAuditor       AdminRole = "auditor"
 	RolePackSubmitter AdminRole = "pack_submitter"
+	RoleMember        AdminRole = "member"
+
+	DefaultTenantID = "default"
 
 	PackStatusActive     = "active"
 	PackStatusInactive   = "inactive"
@@ -55,15 +58,27 @@ var (
 	ErrDependencyCycle            = errors.New("control: cross-pack dependency cycle detected")
 	ErrSubmissionNotFound         = errors.New("control: submission not found")
 	ErrSubmissionAlreadyReviewed  = errors.New("control: submission already reviewed")
-	ErrKnowledgeDocNotFound       = errors.New("control: knowledge document not found")
-	ErrWidgetBundleNotFound       = errors.New("control: widget bundle not found")
+	ErrKnowledgeDocNotFound          = errors.New("control: knowledge document not found")
+	ErrKnowledgeDraftNotFound        = errors.New("control: knowledge draft not found")
+	ErrKnowledgeDraftAlreadyReviewed = errors.New("control: knowledge draft already reviewed")
+	ErrKnowledgeDraftConflict        = errors.New("control: knowledge draft base_revision is stale")
+	ErrWidgetBundleNotFound          = errors.New("control: widget bundle not found")
 )
 
 // AdminPrincipal represents an authenticated platform administrator/operator/auditor/pack_submitter.
 type AdminPrincipal struct {
 	UserID      string    `json:"user_id"`
+	TenantID    string    `json:"tenant_id,omitempty"`
 	Role        AdminRole `json:"role"`
 	DisplayName string    `json:"display_name,omitempty"`
+}
+
+func normalizeTenantID(tenantID string) string {
+	t := strings.TrimSpace(tenantID)
+	if t == "" {
+		return DefaultTenantID
+	}
+	return t
 }
 
 // AdminAuthenticator verifies admin credentials presented to /control/v1/* endpoints.
@@ -109,6 +124,7 @@ func (a *StaticTokenAuthenticator) Authenticate(r *http.Request) (*AdminPrincipa
 	for expected, principal := range a.tokens {
 		if subtle.ConstantTimeCompare([]byte(token), []byte(expected)) == 1 {
 			p := principal
+			p.TenantID = normalizeTenantID(p.TenantID)
 			return &p, nil
 		}
 	}
@@ -116,7 +132,7 @@ func (a *StaticTokenAuthenticator) Authenticate(r *http.Request) (*AdminPrincipa
 }
 
 func isValidAdminRole(role AdminRole) bool {
-	return role == RolePlatformAdmin || role == RoleOperator || role == RoleAuditor || role == RolePackSubmitter
+	return role == RolePlatformAdmin || role == RoleOperator || role == RoleAuditor || role == RolePackSubmitter || role == RoleMember
 }
 
 // InstalledPackRecord captures a specific retained version of an installed BusinessPack.
@@ -643,6 +659,9 @@ type Config struct {
 	Sanitizer            *security.Sanitizer
 	SigningSecret        string
 	AllowPersonalBYOKey  *bool
+	LLMGatewayURL        string
+	LLMGatewayKey        string
+	LLMHTTPClient        *http.Client
 	Now                  func() time.Time
 	RequireAuthOnMetrics bool
 }
@@ -779,7 +798,7 @@ func (a *API) Handler() http.Handler {
 	// Read-only Studio catalog (zero secrets + signed studio_policy; pack_submitter allowed)
 	mux.Handle("GET /control/v1/catalog/connectors", a.requireRoles(a.handleCatalogConnectors, RolePlatformAdmin, RoleOperator, RoleAuditor, RolePackSubmitter))
 	mux.Handle("GET /control/v1/catalog/exports", a.requireRoles(a.handleCatalogExports, RolePlatformAdmin, RoleOperator, RoleAuditor, RolePackSubmitter))
-	mux.Handle("GET /control/v1/catalog/knowledge", a.requireRoles(a.handleCatalogKnowledge, RolePlatformAdmin, RoleOperator, RoleAuditor, RolePackSubmitter))
+	mux.Handle("GET /control/v1/catalog/knowledge", a.requireRoles(a.handleCatalogKnowledgeTenant, RolePlatformAdmin, RoleOperator, RoleAuditor, RolePackSubmitter))
 	mux.Handle("GET /control/v1/studio-policy", a.requireRoles(a.handleGetStudioPolicy, RolePlatformAdmin, RoleOperator, RoleAuditor, RolePackSubmitter))
 	mux.Handle("PUT /control/v1/studio-policy", a.requireRoles(a.handleUpdateStudioPolicy, RolePlatformAdmin))
 
@@ -790,11 +809,20 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("POST /control/v1/submissions/{id}/approve", a.requireRoles(a.handleApproveSubmission, RolePlatformAdmin))
 	mux.Handle("POST /control/v1/submissions/{id}/reject", a.requireRoles(a.handleRejectSubmission, RolePlatformAdmin))
 
-	// Independent Rule KB: list/read/revisions (platform_admin, operator, auditor), online hot-edit (platform_admin, operator)
-	mux.Handle("GET /control/v1/knowledge/docs", a.requireRoles(a.handleListKnowledgeDocs, RolePlatformAdmin, RoleOperator, RoleAuditor))
-	mux.Handle("GET /control/v1/knowledge/docs/{doc_id}", a.requireRoles(a.handleGetKnowledgeDoc, RolePlatformAdmin, RoleOperator, RoleAuditor))
+	// Independent & Company Global Rule KB: tenant-isolated read/impact (all 4 control roles), hot-edit (platform_admin, operator), draft governance (D2)
+	mux.Handle("GET /control/v1/knowledge/docs", a.requireRoles(a.handleListKnowledgeDocs, RolePlatformAdmin, RoleOperator, RoleAuditor, RolePackSubmitter))
+	mux.Handle("GET /control/v1/knowledge/docs/{doc_id}", a.requireRoles(a.handleGetKnowledgeDoc, RolePlatformAdmin, RoleOperator, RoleAuditor, RolePackSubmitter))
 	mux.Handle("PUT /control/v1/knowledge/docs/{doc_id}", a.requireRoles(a.handleUpsertKnowledgeDoc, RolePlatformAdmin, RoleOperator))
-	mux.Handle("GET /control/v1/knowledge/docs/{doc_id}/revisions", a.requireRoles(a.handleListKnowledgeRevisions, RolePlatformAdmin, RoleOperator, RoleAuditor))
+	mux.Handle("GET /control/v1/knowledge/docs/{doc_id}/revisions", a.requireRoles(a.handleListKnowledgeRevisions, RolePlatformAdmin, RoleOperator, RoleAuditor, RolePackSubmitter))
+	mux.Handle("GET /control/v1/knowledge/docs/{doc_id}/impact", a.requireRoles(a.handleGetKnowledgeDocImpact, RolePlatformAdmin, RoleOperator, RoleAuditor, RolePackSubmitter))
+	mux.Handle("POST /control/v1/knowledge/drafts", a.requireRoles(a.handleCreateKnowledgeDraft, RolePackSubmitter, RolePlatformAdmin, RoleOperator))
+	mux.Handle("GET /control/v1/knowledge/drafts", a.requireRoles(a.handleListKnowledgeDrafts, RolePlatformAdmin, RoleOperator, RolePackSubmitter))
+	mux.Handle("POST /control/v1/knowledge/drafts/{draft_id}/approve", a.requireRoles(a.handleApproveKnowledgeDraft, RolePlatformAdmin, RoleOperator))
+	mux.Handle("POST /control/v1/knowledge/drafts/{draft_id}/reject", a.requireRoles(a.handleRejectKnowledgeDraft, RolePlatformAdmin, RoleOperator))
+
+	// Studio Company LLM Gateway Proxy (scene + thinking_level routing; server-held tenant tgw_ key, never exposed to clients)
+	mux.Handle("GET /control/v1/llm/scenes", a.requireRoles(a.handleListStudioLLMScenes, RolePlatformAdmin, RoleOperator, RolePackSubmitter))
+	mux.Handle("POST /control/v1/llm/chat", a.requireRoles(a.handleStudioLLMChat, RolePlatformAdmin, RoleOperator, RolePackSubmitter))
 
 	// Hosted precompiled CustomWidgetSlot assets with strict CSP + SRI headers
 	mux.HandleFunc("GET /assets/widgets/{pack_id}/{version}/{slot_id}/bundle.js", a.handleServeWidgetBundle)

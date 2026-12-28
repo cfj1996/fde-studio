@@ -1,8 +1,17 @@
+pub mod archive_preview;
+pub mod code_graph;
+pub mod diff_engine;
 pub mod git_ops;
 pub mod guard;
 pub mod hub_client;
+pub mod ingestion;
+pub mod layout_engine;
+pub mod llm;
+pub mod map_db;
 pub mod mcp_dev_client;
+pub mod subset_packager;
 pub mod widget_build;
+pub mod workspace_store;
 
 pub mod commands {
     use serde::{Deserialize, Serialize};
@@ -358,7 +367,36 @@ pub fn run() {
             hub_client::sync_hub_catalog,
             hub_client::get_cached_studio_policy,
             hub_client::submit_pack_bundle,
-            mcp_dev_client::mcp_dev_query
+            mcp_dev_client::mcp_dev_query,
+            workspace_store::workspace_list_projects,
+            workspace_store::workspace_create_project,
+            workspace_store::workspace_open_project,
+            archive_preview::workspace_import_archive,
+            workspace_store::workspace_rename_project,
+            workspace_store::workspace_remove_project,
+            map_db::map_query_viewport,
+            map_db::map_search_fts,
+            map_db::map_mutate_node,
+            layout_engine::map_run_domain_layout,
+            ingestion::source_add_and_index,
+            ingestion::source_control_job,
+            ingestion::source_list_unmapped_facts,
+            ingestion::source_pick_local_paths,
+            ingestion::source_inspect_local_paths,
+            ingestion::source_probe_mcp,
+            ingestion::source_remove,
+            ingestion::source_list,
+            diff_engine::map_generate_or_diff,
+            diff_engine::proposals_list,
+            diff_engine::proposals_resolve,
+            subset_packager::release_preview_closure,
+            subset_packager::release_package_and_record,
+            workspace_store::release_list_history,
+            workspace_store::release_checkout_fork,
+            llm::map_plan_with_ai,
+            llm::map_apply_plan_preview,
+            llm::code_graph_get_call_chain,
+            llm::map_create_manual_node
         ])
         .run(tauri::generate_context!())
         .expect("error while running FDE Studio Tauri application");

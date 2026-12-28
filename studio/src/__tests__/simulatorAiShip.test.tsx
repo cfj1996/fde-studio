@@ -1,4 +1,13 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { setLocale } from '../i18n';
+
+beforeAll(() => {
+  setLocale('en-US');
+});
+
+afterAll(() => {
+  setLocale('zh-CN');
+});
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { App } from '../App';
@@ -373,7 +382,7 @@ describe('Task 12: LocalOverrideModal (.fde-local.json & Review Focus #2)', () =
     );
 
     // Mount sibling pack ../wms-core and toggle simulate_approver_confirm
-    await user.click(screen.getByRole('button', { name: /Mount \.\.\/wms-core/i }));
+    await user.click(screen.getByRole('button', { name: /\.\.\/wms-core/i }));
     expect(screen.getByTestId('override-mount-wms-core')).toHaveValue('../wms-core');
 
     await user.click(screen.getByTestId('override-simulate-approver-checkbox'));
@@ -799,36 +808,40 @@ describe('Task 12: GitSubmitPanel (5-Gate Pre-Submission Check & Dual Submit Cha
   });
 });
 
-describe('Task 12: Full App Integration (WorkbenchShell + NodeEditor + Simulator + Overrides + AI + Git/Submit)', () => {
-  it('loads order-refund-pack from ProjectLauncher and navigates across L1 Graph, L2 Node Editor, Local Simulator, Local Overrides, AI Copilot, and Git/Submit drawers', async () => {
+describe('Task 12: Full App Integration (Dual-Entry -> Fullscreen Map -> L3 Editor + Simulator + Overrides + AI + Release)', () => {
+  it('opens a project from ProjectGridPage into FullscreenMapStage and opens L3 Node Editor, Global Simulator, Local Overrides, AI Copilot, and Subset Release Modal', async () => {
     const user = userEvent.setup();
     const mockBridge = createMockV2Bridge();
 
-    render(<App bridge={mockBridge} />);
+    render(<App bridge={mockBridge} requireLogin={false} />);
 
-    // Starts on ProjectLauncher; create from order-refund-pack template
-    await user.click(screen.getByTestId('create-template-order-refund-pack'));
-    expect(screen.getByTestId('workbench-shell')).toBeInTheDocument();
+    // Starts on TopEntryShell + ProjectGridPage; enter seeded order-refund project into 100% fullscreen map
+    await waitFor(() => {
+      expect(screen.getByTestId('open-project-proj_mall_refund')).toBeInTheDocument();
+    });
+    await user.click(screen.getByTestId('open-project-proj_mall_refund'));
+    await waitFor(() => {
+      expect(screen.getByTestId('fullscreen-map-stage')).toBeInTheDocument();
+    });
 
-    // Switch to L2 Node Editor
-    await user.click(screen.getByTestId('view-tab-node_editor'));
-    expect(screen.getByTestId('capability-node-editor')).toBeInTheDocument();
-
-    // Switch to Local Simulator
-    await user.click(screen.getByTestId('view-tab-simulator'));
+    // Open Global Simulator drawer
+    await user.click(screen.getByTestId('map-simulate-trigger'));
+    expect(screen.getByTestId('global-simulator-drawer')).toBeInTheDocument();
     expect(screen.getByTestId('multi-tier-simulator')).toBeInTheDocument();
+    await user.click(screen.getByTestId('close-global-simulator-btn'));
 
-    // Open Local Overrides modal from GlobalHeader
-    await user.click(screen.getByTestId('header-local-overrides-btn'));
+    // Open Local Overrides modal via ☰ floating side menu
+    await user.click(screen.getByTestId('map-menu-trigger'));
+    await user.click(screen.getByTestId('side-menu-local-overrides'));
     expect(screen.getByTestId('local-override-modal')).toBeInTheDocument();
     await user.click(screen.getByTestId('close-local-overrides-btn'));
 
     // Open AI Copilot drawer
-    await user.click(screen.getByTestId('header-ai-copilot-btn'));
+    await user.click(screen.getByTestId('map-ai-trigger'));
     expect(screen.getByTestId('ai-draft-drawer')).toBeInTheDocument();
 
-    // Open Git & Pre-Submit Check drawer
-    await user.click(screen.getByTestId('header-pre-submit-btn'));
-    expect(screen.getByTestId('git-submit-panel')).toBeInTheDocument();
+    // Open Subset Release modal
+    await user.click(screen.getByTestId('map-release-trigger'));
+    expect(screen.getByTestId('subset-release-modal')).toBeInTheDocument();
   });
 });

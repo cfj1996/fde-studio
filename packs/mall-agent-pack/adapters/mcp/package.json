@@ -1,0 +1,14 @@
+{
+  "name": "@fde-studio/mall-agent-pack-local-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-dependency local Node 22 / TypeScript MCP stdio + 375px hosted UI demo for mall-agent-pack",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "start": "node src/server.ts",
+    "test": "node --test test/demo.test.ts"
+  }
+}

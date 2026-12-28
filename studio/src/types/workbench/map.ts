@@ -1,0 +1,148 @@
+/**
+ * Four-state lighting, map nodes/edges, viewport, and FTS search types
+ * (data-model.md §3.3-3.4, §4; contracts/tauri-ipc.md §2).
+ */
+
+export type LightState = 'dark' | 'warm' | 'lit' | 'released';
+export type MapNodeOrigin = 'extracted' | 'ai_draft' | 'manual';
+export type ReviewStatus = 'unreviewed' | 'reviewed';
+export type LodLevel = 0 | 1 | 2;
+
+export type LightingCheckCode =
+  | 'INVALID_ID_OR_DOMAIN'
+  | 'MISSING_PERMISSIONS'
+  | 'PIPELINE_CONTRACT_ERROR'
+  | 'WRITE_SAFETY_INCOMPLETE'
+  | 'LOCKED_GLOBAL_KB_VIOLATION'
+  | 'UNREVIEWED_CHANGES';
+
+export interface LightingCheckItem {
+  code: LightingCheckCode;
+  passed: boolean;
+  label: string;
+  detail: string;
+  jumpSection?: 'permissions' | 'pipeline' | 'surface_guardrails' | 'review';
+}
+
+export interface LightingEvaluationResult {
+  canLight: boolean;
+  recommendedState: LightState;
+  checks: LightingCheckItem[];
+  missing: LightingCheckItem[];
+}
+
+export interface MapNodeView {
+  nodeId: string;
+  parentId?: string | null;
+  level: LodLevel;
+  domainId: string;
+  title: string;
+  subtitle?: string | null;
+  lightState: LightState;
+  excluded: boolean;
+  origin: MapNodeOrigin;
+  reviewStatus: ReviewStatus;
+  lockedFields: string[];
+  missing: LightingCheckItem[];
+  missingCount: number;
+  factCount: number;
+  litChildCount: number;
+  totalChildCount: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  lastReleasedVersion?: string | null;
+  sourceRemovedWarning?: boolean;
+  updatedAt: string;
+}
+
+export type MapEdgeKind = 'handoff' | 'dependency' | 'domain_agg' | 'module_agg';
+
+export interface MapEdgeView {
+  edgeId: string;
+  sourceNodeId: string;
+  targetNodeId: string;
+  edgeKind: MapEdgeKind;
+  level: LodLevel;
+  weight: number;
+  label?: string;
+  meta?: Record<string, unknown>;
+}
+
+export interface ViewportBounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+export interface ViewportState {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+export interface ViewportQueryInput {
+  packDir: string;
+  bounds: ViewportBounds;
+  zoom: number;
+  stateFilter?: LightState[];
+  domainId?: string | null;
+  maxNodes?: number;
+}
+
+export interface MapStatsSummary {
+  totalCount: number;
+  litCount: number;
+  releasedCount: number;
+  pendingProposals: number;
+}
+
+export interface ViewportQueryResult {
+  lodLevel: LodLevel;
+  nodes: MapNodeView[];
+  edges: MapEdgeView[];
+  stats: MapStatsSummary;
+}
+
+export interface DomainProgressSummary {
+  domainId: string;
+  litCount: number;
+  totalCount: number;
+}
+
+export interface MapSearchHit {
+  entityType: 'node' | 'fact' | 'rule' | string;
+  entityId: string;
+  domainId: string;
+  title: string;
+  snippet: string;
+  position?: { x: number; y: number };
+}
+
+export interface MapSearchResult {
+  hits: MapSearchHit[];
+  elapsedMs: number;
+}
+
+export interface MapMutateNodeInput {
+  packDir: string;
+  nodeId: string;
+  patch: {
+    title?: string;
+    subtitle?: string;
+    domainId?: string;
+    excluded?: boolean;
+    position?: { x: number; y: number };
+    lightState?: LightState;
+    missing?: LightingCheckItem[];
+  };
+  lockFields?: string[];
+  markReviewed?: boolean;
+}
+
+export interface MapMutateNodeResult {
+  node: MapNodeView;
+  domainStats: DomainProgressSummary;
+}

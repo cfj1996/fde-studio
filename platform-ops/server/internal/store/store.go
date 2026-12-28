@@ -60,6 +60,30 @@ type Store interface {
 	ListAuditLogs(ctx context.Context, limit int) ([]VendorAuditLog, error)
 }
 
+// VendorAuthStore abstracts persistence for FDE Ops vendor operators and rotating sessions.
+type VendorAuthStore interface {
+	CreateOperator(ctx context.Context, op VendorOperator) error
+	GetOperator(ctx context.Context, operatorID string) (VendorOperator, error)
+	GetOperatorByUsername(ctx context.Context, username string) (VendorOperator, error)
+	ListOperators(ctx context.Context) ([]VendorOperator, error)
+	UpdateOperator(ctx context.Context, op VendorOperator) error
+
+	CreateVendorSession(ctx context.Context, s VendorSession) error
+	GetVendorSession(ctx context.Context, sessionID string) (VendorSession, error)
+	GetVendorSessionByRefreshHash(ctx context.Context, hash string) (VendorSession, error)
+	UpdateVendorSession(ctx context.Context, s VendorSession) error
+	RevokeVendorSessionFamily(ctx context.Context, familyID string, now time.Time) error
+	RevokeAllVendorSessions(ctx context.Context, operatorID string, now time.Time) error
+}
+
+// RegistrationStore abstracts persistence for enterprise registration & review records.
+type RegistrationStore interface {
+	CreateRegistration(ctx context.Context, reg EnterpriseRegistration) error
+	GetRegistration(ctx context.Context, regID string) (EnterpriseRegistration, error)
+	ListRegistrations(ctx context.Context, status string) ([]EnterpriseRegistration, error)
+	UpdateRegistration(ctx context.Context, reg EnterpriseRegistration) error
+}
+
 type healthAccumulator struct {
 	totalRequests     int64
 	successCount      int64
@@ -74,18 +98,26 @@ type healthAccumulator struct {
 	lastSuccessAt     *time.Time
 }
 
-// InMemoryStore is a concurrency-safe in-memory implementation of Store.
+// InMemoryStore is a concurrency-safe in-memory implementation of Store and VendorAuthStore.
 type InMemoryStore struct {
-	mu           sync.RWMutex
-	tenants      map[string]Tenant
-	invites      map[string][]TenantAdminInvite
-	providers    map[string]LLMProvider
-	health       map[string]*healthAccumulator
-	policies     map[string]RoutingPolicy // keyed by tier
-	usage        []UsageRecord
-	packs        map[string]OfficialPackRelease            // keyed by packID + "@" + version
-	entitlements map[string]map[string]TenantPackEntitlement // tenantID -> packID -> entitlement
-	auditLogs    []VendorAuditLog
+	mu             sync.RWMutex
+	tenants        map[string]Tenant
+	invites        map[string][]TenantAdminInvite
+	providers      map[string]LLMProvider
+	health         map[string]*healthAccumulator
+	policies       map[string]RoutingPolicy // keyed by tier
+	usage          []UsageRecord
+	packs          map[string]OfficialPackRelease            // keyed by packID + "@" + version
+	entitlements   map[string]map[string]TenantPackEntitlement // tenantID -> packID -> entitlement
+	auditLogs        []VendorAuditLog
+	operators        map[string]VendorOperator
+	vendorSessions   map[string]VendorSession
+	registrations    map[string]EnterpriseRegistration
+	providerAccounts map[string]ProviderAccount
+	modelCatalog     map[string]ModelCatalogEntry
+	fxRates          map[string]FxRate
+	pricingVersions  map[string][]ModelPricingVersion
+	scenes           map[string]Scene
 }
 
 // NewInMemoryStore initializes an empty thread-safe InMemoryStore with default routing policies.
@@ -125,10 +157,13 @@ func NewInMemoryStore() *InMemoryStore {
 				UpdatedAt:     now,
 			},
 		},
-		usage:        make([]UsageRecord, 0),
-		packs:        make(map[string]OfficialPackRelease),
-		entitlements: make(map[string]map[string]TenantPackEntitlement),
-		auditLogs:    make([]VendorAuditLog, 0),
+		usage:          make([]UsageRecord, 0),
+		packs:          make(map[string]OfficialPackRelease),
+		entitlements:   make(map[string]map[string]TenantPackEntitlement),
+		auditLogs:      make([]VendorAuditLog, 0),
+		operators:      make(map[string]VendorOperator),
+		vendorSessions: make(map[string]VendorSession),
+		registrations:  make(map[string]EnterpriseRegistration),
 	}
 }
 
@@ -529,4 +564,176 @@ func (s *InMemoryStore) ListAuditLogs(_ context.Context, limit int) ([]VendorAud
 		out = append(out, entry)
 	}
 	return out, nil
+}
+
+// --- VendorAuthStore (InMemoryStore) ---
+
+func (s *InMemoryStore) CreateOperator(_ context.Context, op VendorOperator) error {
+	if op.OperatorID == "" || op.Username == "" {
+		return ErrInvalidInput
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, existing := range s.operators {
+		if existing.Username == op.Username {
+			return ErrAlreadyExists
+		}
+	}
+	s.operators[op.OperatorID] = op
+	return nil
+}
+
+func (s *InMemoryStore) GetOperator(_ context.Context, operatorID string) (VendorOperator, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	op, ok := s.operators[operatorID]
+	if !ok {
+		return VendorOperator{}, ErrNotFound
+	}
+	return op, nil
+}
+
+func (s *InMemoryStore) GetOperatorByUsername(_ context.Context, username string) (VendorOperator, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, op := range s.operators {
+		if op.Username == username {
+			return op, nil
+		}
+	}
+	return VendorOperator{}, ErrNotFound
+}
+
+func (s *InMemoryStore) ListOperators(_ context.Context) ([]VendorOperator, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]VendorOperator, 0, len(s.operators))
+	for _, op := range s.operators {
+		out = append(out, op)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (s *InMemoryStore) UpdateOperator(_ context.Context, op VendorOperator) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.operators[op.OperatorID]; !ok {
+		return ErrNotFound
+	}
+	s.operators[op.OperatorID] = op
+	return nil
+}
+
+func (s *InMemoryStore) CreateVendorSession(_ context.Context, sess VendorSession) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.vendorSessions[sess.SessionID] = sess
+	return nil
+}
+
+func (s *InMemoryStore) GetVendorSession(_ context.Context, sessionID string) (VendorSession, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	sess, ok := s.vendorSessions[sessionID]
+	if !ok {
+		return VendorSession{}, ErrNotFound
+	}
+	return sess, nil
+}
+
+func (s *InMemoryStore) GetVendorSessionByRefreshHash(_ context.Context, hash string) (VendorSession, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, sess := range s.vendorSessions {
+		if sess.RefreshTokenHash == hash {
+			return sess, nil
+		}
+	}
+	return VendorSession{}, ErrNotFound
+}
+
+func (s *InMemoryStore) UpdateVendorSession(_ context.Context, sess VendorSession) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.vendorSessions[sess.SessionID]; !ok {
+		return ErrNotFound
+	}
+	s.vendorSessions[sess.SessionID] = sess
+	return nil
+}
+
+func (s *InMemoryStore) RevokeVendorSessionFamily(_ context.Context, familyID string, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, sess := range s.vendorSessions {
+		if sess.FamilyID == familyID && sess.RevokedAt == nil {
+			t := now
+			sess.RevokedAt = &t
+			s.vendorSessions[id] = sess
+		}
+	}
+	return nil
+}
+
+func (s *InMemoryStore) RevokeAllVendorSessions(_ context.Context, operatorID string, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, sess := range s.vendorSessions {
+		if sess.OperatorID == operatorID && sess.RevokedAt == nil {
+			t := now
+			sess.RevokedAt = &t
+			s.vendorSessions[id] = sess
+		}
+	}
+	return nil
+}
+
+func (s *InMemoryStore) CreateRegistration(_ context.Context, reg EnterpriseRegistration) error {
+	if reg.RegID == "" {
+		return ErrInvalidInput
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.registrations[reg.RegID]; exists {
+		return ErrAlreadyExists
+	}
+	s.registrations[reg.RegID] = reg
+	return nil
+}
+
+func (s *InMemoryStore) GetRegistration(_ context.Context, regID string) (EnterpriseRegistration, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	reg, ok := s.registrations[regID]
+	if !ok {
+		return EnterpriseRegistration{}, ErrNotFound
+	}
+	return reg, nil
+}
+
+func (s *InMemoryStore) ListRegistrations(_ context.Context, status string) ([]EnterpriseRegistration, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]EnterpriseRegistration, 0, len(s.registrations))
+	for _, reg := range s.registrations {
+		if status != "" && reg.Status != status {
+			continue
+		}
+		out = append(out, reg)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
+	return out, nil
+}
+
+func (s *InMemoryStore) UpdateRegistration(_ context.Context, reg EnterpriseRegistration) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.registrations[reg.RegID]; !exists {
+		return ErrNotFound
+	}
+	s.registrations[reg.RegID] = reg
+	return nil
 }

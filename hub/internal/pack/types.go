@@ -91,7 +91,25 @@ const (
 	ErrCodeExportMutationForbidden     = "EXPORT_MUTATION_FORBIDDEN"
 	ErrCodeKnowledgeMissingPermissions = "KNOWLEDGE_MISSING_PERMISSIONS"
 	ErrCodeInvalidHandoffEdge          = "INVALID_HANDOFF_EDGE"
+	ErrCodeInvalidGlobalKBRef          = "INVALID_GLOBAL_KB_REF"
+	ErrCodeInvalidSourceDocRef         = "INVALID_SOURCE_DOC_REF"
 )
+
+// GlobalKBOverridePolicy controls whether a tenant-level global rule doc is a mandatory redline or overridable default.
+type GlobalKBOverridePolicy string
+
+const (
+	GlobalKBPolicyLocked      GlobalKBOverridePolicy = "locked"
+	GlobalKBPolicyOverridable GlobalKBOverridePolicy = "overridable"
+)
+
+// GlobalKBRef declares a BusinessPack reference to a tenant-level Global Knowledge Document (data-model.md §6).
+type GlobalKBRef struct {
+	DocID              string                 `yaml:"doc_id" json:"doc_id"`
+	BaseRevision       int                    `yaml:"base_revision" json:"base_revision"`
+	OverridePolicy     GlobalKBOverridePolicy `yaml:"override_policy,omitempty" json:"override_policy,omitempty"`
+	LinkedCapabilities []string               `yaml:"linked_capabilities,omitempty" json:"linked_capabilities,omitempty"`
+}
 
 // Sentinel runtime environment-lock errors.
 var (
@@ -120,6 +138,7 @@ type BusinessPack struct {
 	Manifest      Manifest                    `yaml:"manifest" json:"manifest"`
 	ConnectorRefs []string                    `yaml:"connector_refs,omitempty" json:"connector_refs,omitempty"`
 	PackRefs      []PackRef                   `yaml:"pack_refs,omitempty" json:"pack_refs,omitempty"`
+	GlobalKBRefs  []GlobalKBRef               `yaml:"global_kb_refs,omitempty" json:"global_kb_refs,omitempty"`
 	Connectors    map[string]SystemConnector  `yaml:"connectors,omitempty" json:"connectors,omitempty"`
 	AssetPolicies map[string]AssetPolicy      `yaml:"asset_policies,omitempty" json:"asset_policies,omitempty"`
 	Capabilities  map[string]Capability       `yaml:"capabilities" json:"capabilities"`

@@ -209,6 +209,7 @@ label {
 input[type='text'],
 input[type='number'],
 input[type='password'],
+input[type='email'],
 select,
 textarea {
   background: #0b1220;

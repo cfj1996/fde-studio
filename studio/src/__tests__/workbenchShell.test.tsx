@@ -1,6 +1,15 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { setLocale } from '../i18n';
+
+beforeAll(() => {
+  setLocale('en-US');
+});
+
+afterAll(() => {
+  setLocale('zh-CN');
+});
 import {
   BENCHMARK_TEMPLATES,
   createPackFromTemplate,

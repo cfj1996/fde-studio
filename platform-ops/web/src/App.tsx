@@ -8,7 +8,9 @@ import { Sidebar } from './components/Sidebar';
 import { useI18n } from './i18n';
 import { BillingQuotaPage } from './pages/BillingQuotaPage';
 import { DistributionPage } from './pages/DistributionPage';
+import { LoginPage } from './pages/LoginPage';
 import { ModelGatewayPage } from './pages/ModelGatewayPage';
+import { OperatorsPage } from './pages/OperatorsPage';
 import { TenantsPage } from './pages/TenantsPage';
 import type {
   ApiMode,
@@ -24,19 +26,57 @@ import type {
   VendorRole,
 } from './types/platform';
 
+const VALID_OPS_TABS: NavTab[] = ['tenants', 'gateway', 'billing', 'distribution', 'operators'];
+
+function readOpsTabFromHash(fallback: NavTab): NavTab {
+  if (typeof window === 'undefined') return fallback;
+  const raw = window.location.hash.replace(/^#\/?/, '').split('?')[0] as NavTab;
+  return VALID_OPS_TABS.includes(raw) ? raw : fallback;
+}
+
+// Single-flight refresh promise prevents React 19 StrictMode double-mount from triggering RT replay revocation.
+let opsRefreshInFlight: Promise<{
+  access_token?: string;
+  operator?: { role?: string; username?: string };
+} | null> | null = null;
+
+function refreshOpsSessionOnce() {
+  if (!opsRefreshInFlight) {
+    opsRefreshInFlight = fetch('/ops/api/platform/v1/auth/refresh', {
+      method: 'POST',
+      credentials: 'include',
+    })
+      .then(async (resp) => (resp.ok ? resp.json().catch(() => null) : null))
+      .catch(() => null)
+      .finally(() => {
+        setTimeout(() => {
+          opsRefreshInFlight = null;
+        }, 0);
+      });
+  }
+  return opsRefreshInFlight;
+}
+
 export interface AppProps {
   initialClient?: PlatformApiClient;
   initialRole?: VendorRole;
   initialMode?: ApiMode;
   initialTab?: NavTab;
+  requireLogin?: boolean;
 }
 
 export function App({
   initialClient,
   initialRole = 'vendor_super_admin',
-  initialMode = 'demo',
+  initialMode = 'live',
   initialTab = 'tenants',
+  requireLogin = !initialClient,
 }: AppProps) {
+  // Access Token lives strictly in React memory (long-lived RT stays in HttpOnly SameSite=Lax cookie).
+  const [vendorToken, setVendorToken] = useState<string | null>(() =>
+    !requireLogin ? 'test-bypass' : null,
+  );
+  const [sessionChecked, setSessionChecked] = useState(!requireLogin);
   const { t } = useI18n();
   const client = useMemo(
     () =>
@@ -49,8 +89,24 @@ export function App({
   );
 
   const [role, setRole] = useState<VendorRole>(initialRole);
-  const [apiMode, setApiMode] = useState<ApiMode>(initialMode);
-  const [activeTab, setActiveTab] = useState<NavTab>(initialTab);
+  const [operatorName, setOperatorName] = useState<string>('admin');
+  const [apiMode] = useState<ApiMode>(() => initialClient?.getMode() ?? initialMode);
+  const [activeTab, setActiveTabState] = useState<NavTab>(() =>
+    readOpsTabFromHash(initialTab),
+  );
+  const setActiveTab = useCallback((tab: NavTab) => {
+    setActiveTabState(tab);
+    if (typeof window !== 'undefined' && window.location.hash !== `#/${tab}`) {
+      window.history.replaceState(null, '', `#/${tab}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onHash = () => setActiveTabState(readOpsTabFromHash(initialTab));
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [initialTab]);
   const [toast, setToast] = useState<{ kind: 'info' | 'error'; text: string } | null>(
     null,
   );
@@ -113,35 +169,86 @@ export function App({
   }, [client, role]);
 
   useEffect(() => {
+    if (vendorToken && vendorToken !== 'test-bypass') {
+      client.setToken(vendorToken);
+    }
+  }, [client, vendorToken]);
+
+  useEffect(() => {
+    if (requireLogin && !vendorToken) return;
     client.setMode(apiMode);
     void refreshAll();
-  }, [client, apiMode, refreshAll]);
+  }, [client, apiMode, refreshAll, requireLogin, vendorToken]);
 
-  function handleRoleChange(nextRole: VendorRole) {
-    client.setRole(nextRole);
-    setRole(nextRole);
-    notify('info', t('app.roleSwitched', { role: nextRole }));
+  async function handleLogout() {
+    try {
+      await fetch('/ops/api/platform/v1/auth/logout', {
+        method: 'POST',
+        credentials: 'include',
+        headers:
+          vendorToken && vendorToken !== 'test-bypass'
+            ? { Authorization: `Bearer ${vendorToken}` }
+            : undefined,
+      });
+    } catch {
+      // ignore network errors on logout
+    }
+    client.setToken('');
+    setVendorToken(null);
   }
 
-  function handleApiModeChange(nextMode: ApiMode) {
-    client.setMode(nextMode);
-    setApiMode(nextMode);
-    notify(
-      'info',
-      nextMode === 'live'
-        ? t('app.modeSwitchedLive')
-        : t('app.modeSwitchedDemo'),
+  useEffect(() => {
+    if (!requireLogin) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const data = await refreshOpsSessionOnce();
+        if (!cancelled && data?.access_token) {
+          client.setToken(data.access_token);
+          if (data.operator?.role) {
+            client.setRole(data.operator.role as VendorRole);
+            setRole(data.operator.role as VendorRole);
+          }
+          if (data.operator?.username) {
+            client.setOperator(data.operator.username);
+            setOperatorName(data.operator.username);
+          }
+          setVendorToken(data.access_token);
+        }
+      } finally {
+        if (!cancelled) setSessionChecked(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [client, requireLogin]);
+
+  if (requireLogin && !sessionChecked) {
+    return null;
+  }
+
+  if (requireLogin && !vendorToken) {
+    return (
+      <LoginPage
+        onLoginSuccess={({ token, username, role: nextRole }) => {
+          const r = (nextRole as VendorRole) || 'vendor_super_admin';
+          client.setToken(token);
+          client.setRole(r);
+          if (username) {
+            client.setOperator(username);
+            setOperatorName(username);
+          }
+          setRole(r);
+          setVendorToken(token);
+        }}
+      />
     );
   }
 
   return (
     <div className="app-shell">
-      <Header
-        role={role}
-        onRoleChange={handleRoleChange}
-        apiMode={apiMode}
-        onApiModeChange={handleApiModeChange}
-      />
+      <Header />
 
       <div className="app-body">
         <Sidebar
@@ -151,6 +258,9 @@ export function App({
           providerCount={providers.length}
           trippedCount={usage?.tripped_tenants ?? 0}
           packCount={packs.length}
+          username={operatorName}
+          role={role}
+          onLogout={() => void handleLogout()}
         />
 
         <main className="main-content">
@@ -218,6 +328,9 @@ export function App({
                   onRefresh={refreshAll}
                   onNotify={notify}
                 />
+              )}
+              {activeTab === 'operators' && role === 'vendor_super_admin' && (
+                <OperatorsPage client={client} currentUsername={operatorName} />
               )}
             </>
           )}

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
+import { Form, Input, InputNumber, Modal, Select } from 'antd';
 import {
-  Building2,
   Check,
   Copy,
   KeyRound,
@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { PlatformApiClient } from '../api/platformClient';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { RegistrationsPanel } from '../components/RegistrationsPanel';
 import { useI18n } from '../i18n';
 import type {
   KeyMode,
@@ -44,7 +45,7 @@ export function TenantsPage({
 
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState('');
-  const [plan, setPlan] = useState<TenantPlan>('enterprise');
+  const [plan] = useState<TenantPlan>('starter');
   const [seatLimit, setSeatLimit] = useState(100);
   const [keyMode, setKeyMode] = useState<KeyMode>('platform_managed');
   const [dailyBudget, setDailyBudget] = useState(120);
@@ -63,6 +64,10 @@ export function TenantsPage({
     action: 'suspend' | 'resume';
   } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+
+  const [inviteTarget, setInviteTarget] = useState<Tenant | null>(null);
+  const [inviteSubmitting, setInviteSubmitting] = useState(false);
+  const [inviteForm] = Form.useForm<{ email: string; ttl_hours: number }>();
 
   const activeCount = tenants.filter((t) => t.status === 'active').length;
   const suspendedCount = tenants.filter((t) => t.status === 'suspended').length;
@@ -145,21 +150,36 @@ export function TenantsPage({
     }
   }
 
-  async function handleIssueInvite(tenant: Tenant) {
+  function handleOpenInviteModal(tenant: Tenant) {
     if (!perms.canIssueAdminInvite) {
       onNotify('error', t('tenants.msg.noInvitePerm', { role }));
       return;
     }
+    setInviteTarget(tenant);
+    inviteForm.setFieldsValue({
+      email: '',
+      ttl_hours: 72,
+    });
+  }
+
+  async function handleSubmitInvite(values: { email: string; ttl_hours: number }) {
+    if (!inviteTarget) return;
+    setInviteSubmitting(true);
     try {
       const invite = await client.issueAdminInvite(
-        tenant.id,
-        `it-admin@${tenant.id}.enterprise.local`,
+        inviteTarget.id,
+        values.email.trim(),
+        values.ttl_hours,
       );
       setLatestInvite(invite);
+      setInviteTarget(null);
+      inviteForm.resetFields();
       await onRefresh();
-      onNotify('info', t('tenants.msg.inviteIssued', { name: tenant.name }));
+      onNotify('info', t('tenants.msg.inviteIssued', { name: inviteTarget.name }));
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : t('tenants.msg.inviteFailed'));
+    } finally {
+      setInviteSubmitting(false);
     }
   }
 
@@ -174,13 +194,14 @@ export function TenantsPage({
         </div>
         <button
           type="button"
-          className="btn btn-primary"
+          className="btn btn-secondary"
           disabled={!perms.canProvisionTenant}
           onClick={() => setShowForm((v) => !v)}
           data-testid="toggle-provision-btn"
+          title="仅用于内部跳过登记审核直接创建租户"
         >
           <Plus size={15} />
-          <span>{showForm ? t('tenants.toggleFormOpen') : t('tenants.toggleFormClose')}</span>
+          <span>内部直开租户</span>
         </button>
       </div>
 
@@ -266,24 +287,26 @@ export function TenantsPage({
             </div>
           </div>
 
-          <div>
-            <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>
-              {t('tenants.secret.inviteLabel', { email: oneTimeProvision.admin_invite.email })}
+          {oneTimeProvision.admin_invite?.invite_url && (
+            <div>
+              <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>
+                {t('tenants.secret.inviteLabel', { email: oneTimeProvision.admin_invite.email })}
+              </div>
+              <div className="secret-code-line">
+                <code data-testid="one-time-invite-link">
+                  {oneTimeProvision.admin_invite.invite_url}
+                </code>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => handleCopy('inv', oneTimeProvision.admin_invite.invite_url)}
+                >
+                  {copiedField === 'inv' ? <Check size={13} /> : <Copy size={13} />}
+                  <span>{copiedField === 'inv' ? t('tenants.secret.copied') : t('tenants.secret.copyInvite')}</span>
+                </button>
+              </div>
             </div>
-            <div className="secret-code-line">
-              <code data-testid="one-time-invite-link">
-                {oneTimeProvision.admin_invite.invite_url}
-              </code>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => handleCopy('inv', oneTimeProvision.admin_invite.invite_url)}
-              >
-                {copiedField === 'inv' ? <Check size={13} /> : <Copy size={13} />}
-                <span>{copiedField === 'inv' ? t('tenants.secret.copied') : t('tenants.secret.copyInvite')}</span>
-              </button>
-            </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -303,130 +326,136 @@ export function TenantsPage({
             </button>
           </div>
           <div className="card-body">
-            <div className="mono" style={{ wordBreak: 'break-all' }}>
-              {latestInvite.invite_url}
+            <div style={{ fontSize: 12, color: '#64748b', marginBottom: 8 }}>
+              受邀邮箱：{latestInvite.email}
+              {latestInvite.expires_at
+                ? ` · 有效期至：${new Date(latestInvite.expires_at).toLocaleString('zh-CN')}`
+                : ''}
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <div className="mono" style={{ wordBreak: 'break-all', flex: 1 }}>
+                {latestInvite.invite_url}
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => handleCopy('reissued-inv', latestInvite.invite_url)}
+              >
+                {copiedField === 'reissued-inv' ? <Check size={13} /> : <Copy size={13} />}
+                <span>{copiedField === 'reissued-inv' ? t('tenants.secret.copied') : t('tenants.secret.copyInvite')}</span>
+              </button>
             </div>
           </div>
         </div>
       )}
 
-      {showForm && (
-        <div className="card">
-          <div className="card-header">
-            <h3 className="card-title">
-              <Building2 size={16} />
-              <span>{t('tenants.form.title')}</span>
-            </h3>
+      <Modal
+        open={showForm}
+        title={t('tenants.form.title')}
+        onCancel={() => setShowForm(false)}
+        footer={null}
+        width={620}
+        destroyOnHidden
+      >
+        <form onSubmit={handleProvision} style={{ marginTop: 12 }}>
+          <div className="form-grid">
+            <div className="form-field">
+              <label htmlFor="tenant-name">{t('tenants.form.name')}</label>
+              <Input
+                id="tenant-name"
+                required
+                placeholder={t('tenants.form.namePlaceholder')}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </div>
+            <div className="form-field">
+              <label htmlFor="tenant-admin-email">{t('tenants.form.adminEmail')}</label>
+              <Input
+                id="tenant-admin-email"
+                type="email"
+                placeholder={t('tenants.form.adminEmailPlaceholder')}
+                value={adminEmail}
+                onChange={(e) => setAdminEmail(e.target.value)}
+              />
+            </div>
+            <div className="form-field">
+              <label htmlFor="tenant-seats">{t('tenants.form.seats')}</label>
+              <InputNumber
+                id="tenant-seats"
+                min={1}
+                style={{ width: '100%' }}
+                value={seatLimit}
+                onChange={(v) => setSeatLimit(Number(v ?? 1))}
+              />
+            </div>
+            <div className="form-field">
+              <label htmlFor="tenant-key-mode">{t('tenants.form.keyMode')}</label>
+              <Select
+                id="tenant-key-mode"
+                value={keyMode}
+                style={{ width: '100%' }}
+                onChange={(v) => setKeyMode(v as KeyMode)}
+                options={[
+                  { value: 'platform_managed', label: t('tenants.form.keyModeManaged') },
+                  { value: 'byo_key', label: t('tenants.form.keyModeByo') },
+                ]}
+              />
+            </div>
+            <div className="form-field">
+              <label htmlFor="tenant-daily-usd">{t('tenants.form.dailyUsd')}</label>
+              <InputNumber
+                id="tenant-daily-usd"
+                min={0}
+                step={1}
+                style={{ width: '100%' }}
+                value={dailyBudget}
+                onChange={(v) => setDailyBudget(Number(v ?? 0))}
+              />
+            </div>
+            <div className="form-field">
+              <label htmlFor="tenant-monthly-usd">{t('tenants.form.monthlyUsd')}</label>
+              <InputNumber
+                id="tenant-monthly-usd"
+                min={0}
+                step={1}
+                style={{ width: '100%' }}
+                value={monthlyBudget}
+                onChange={(v) => setMonthlyBudget(Number(v ?? 0))}
+              />
+            </div>
+            <div className="form-field">
+              <label htmlFor="tenant-daily-tokens">{t('tenants.form.dailyTokens')}</label>
+              <InputNumber
+                id="tenant-daily-tokens"
+                min={0}
+                step={10000}
+                style={{ width: '100%' }}
+                value={dailyTokenLimit}
+                onChange={(v) => setDailyTokenLimit(Number(v ?? 0))}
+              />
+            </div>
           </div>
-          <form className="card-body" onSubmit={handleProvision}>
-            <div className="form-grid">
-              <div className="form-field">
-                <label htmlFor="tenant-name">{t('tenants.form.name')}</label>
-                <input
-                  id="tenant-name"
-                  type="text"
-                  required
-                  placeholder={t('tenants.form.namePlaceholder')}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </div>
-              <div className="form-field">
-                <label htmlFor="tenant-plan">{t('tenants.form.plan')}</label>
-                <select
-                  id="tenant-plan"
-                  value={plan}
-                  onChange={(e) => setPlan(e.target.value as TenantPlan)}
-                >
-                  <option value="starter">starter</option>
-                  <option value="pro">pro</option>
-                  <option value="enterprise">enterprise</option>
-                </select>
-              </div>
-              <div className="form-field">
-                <label htmlFor="tenant-seats">{t('tenants.form.seats')}</label>
-                <input
-                  id="tenant-seats"
-                  type="number"
-                  min={1}
-                  value={seatLimit}
-                  onChange={(e) => setSeatLimit(Number(e.target.value))}
-                />
-              </div>
-              <div className="form-field">
-                <label htmlFor="tenant-key-mode">{t('tenants.form.keyMode')}</label>
-                <select
-                  id="tenant-key-mode"
-                  value={keyMode}
-                  onChange={(e) => setKeyMode(e.target.value as KeyMode)}
-                >
-                  <option value="platform_managed">{t('tenants.form.keyModeManaged')}</option>
-                  <option value="byo_key">{t('tenants.form.keyModeByo')}</option>
-                </select>
-              </div>
-              <div className="form-field">
-                <label htmlFor="tenant-daily-usd">{t('tenants.form.dailyUsd')}</label>
-                <input
-                  id="tenant-daily-usd"
-                  type="number"
-                  min={1}
-                  step="1"
-                  value={dailyBudget}
-                  onChange={(e) => setDailyBudget(Number(e.target.value))}
-                />
-              </div>
-              <div className="form-field">
-                <label htmlFor="tenant-monthly-usd">{t('tenants.form.monthlyUsd')}</label>
-                <input
-                  id="tenant-monthly-usd"
-                  type="number"
-                  min={1}
-                  step="1"
-                  value={monthlyBudget}
-                  onChange={(e) => setMonthlyBudget(Number(e.target.value))}
-                />
-              </div>
-              <div className="form-field">
-                <label htmlFor="tenant-daily-tokens">{t('tenants.form.dailyTokens')}</label>
-                <input
-                  id="tenant-daily-tokens"
-                  type="number"
-                  min={10000}
-                  step="10000"
-                  value={dailyTokenLimit}
-                  onChange={(e) => setDailyTokenLimit(Number(e.target.value))}
-                />
-              </div>
-              <div className="form-field">
-                <label htmlFor="tenant-admin-email">{t('tenants.form.adminEmail')}</label>
-                <input
-                  id="tenant-admin-email"
-                  type="email"
-                  placeholder={t('tenants.form.adminEmailPlaceholder')}
-                  value={adminEmail}
-                  onChange={(e) => setAdminEmail(e.target.value)}
-                />
-              </div>
-            </div>
-            <div className="form-actions">
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setShowForm(false)}
-              >
-                {t('common.cancel')}
-              </button>
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={submitting || !perms.canProvisionTenant}
-              >
-                {submitting ? t('tenants.form.submitting') : t('tenants.form.submit')}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+          <div className="form-actions" style={{ marginTop: 16 }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setShowForm(false)}
+            >
+              {t('common.cancel')}
+            </button>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={submitting || !perms.canProvisionTenant}
+            >
+              {submitting ? t('tenants.form.submitting') : t('tenants.form.submit')}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <RegistrationsPanel client={client} role={role} onTenantApproved={onRefresh} />
 
       <div className="card">
         <div className="card-header">
@@ -493,7 +522,7 @@ export function TenantsPage({
                         type="button"
                         className="btn btn-secondary btn-sm"
                         disabled={!perms.canIssueAdminInvite}
-                        onClick={() => handleIssueInvite(tenant)}
+                        onClick={() => handleOpenInviteModal(tenant)}
                         title={t('tenants.action.inviteTitle')}
                       >
                         <MailPlus size={13} />
@@ -535,6 +564,42 @@ export function TenantsPage({
           </table>
         </div>
       </div>
+
+      <Modal
+        open={Boolean(inviteTarget)}
+        title={`签发企业主管理员邀请 · ${inviteTarget?.name ?? ''}`}
+        okText="生成一次性邀请链接"
+        cancelText="取消"
+        confirmLoading={inviteSubmitting}
+        onOk={() => inviteForm.submit()}
+        onCancel={() => setInviteTarget(null)}
+        destroyOnHidden
+      >
+        <Form
+          form={inviteForm}
+          layout="vertical"
+          initialValues={{ email: '', ttl_hours: 72 }}
+          onFinish={handleSubmitInvite}
+        >
+          <Form.Item
+            label="企业主管理员邮箱"
+            name="email"
+            rules={[
+              { required: true, message: '请输入企业主管理员邮箱' },
+              { type: 'email', message: '请输入有效的邮箱地址' },
+            ]}
+          >
+            <Input placeholder="admin@customer-company.com" autoFocus />
+          </Form.Item>
+          <Form.Item
+            label="邀请链接有效期（小时）"
+            name="ttl_hours"
+            rules={[{ required: true, message: '请输入有效期' }]}
+          >
+            <InputNumber min={1} max={720} style={{ width: '100%' }} />
+          </Form.Item>
+        </Form>
+      </Modal>
 
       <ConfirmModal
         open={Boolean(confirmTarget)}

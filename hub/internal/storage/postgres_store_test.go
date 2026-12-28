@@ -21,8 +21,15 @@ func TestPostgresSchemaAndStoreWiring(t *testing.T) {
 		"'pack_submitter'",
 		"CREATE TABLE IF NOT EXISTS pack_submissions",
 		"CREATE TABLE IF NOT EXISTS rule_documents",
+		"PRIMARY KEY (tenant_id, doc_id)",
+		"override_policy",
 		"CREATE INDEX IF NOT EXISTS idx_rule_documents_search_tsv ON rule_documents USING GIN (search_tsv)",
 		"CREATE TABLE IF NOT EXISTS rule_document_revisions",
+		"PRIMARY KEY (tenant_id, doc_id, revision)",
+		"CREATE TABLE IF NOT EXISTS rule_document_drafts",
+		"draft_id",
+		"base_revision",
+		"submitted_by",
 		"CREATE TABLE IF NOT EXISTS widget_bundles",
 		"CREATE TABLE IF NOT EXISTS studio_policies",
 	}
@@ -47,6 +54,16 @@ func TestPostgresSchemaAndStoreWiring(t *testing.T) {
 	}
 	if !strings.Contains(sqlStr, "LIMIT $5") || len(args) != 5 {
 		t.Fatalf("expected 5 bound args with LIMIT $5, got sql=%s args=%v", sqlStr, args)
+	}
+
+	// Verify tenant-scoped search SQL builder adds tenant_id filter.
+	tenSQL, tenArgs := storage.BuildRuleSearchSQL(control.KnowledgeSearchQuery{
+		TenantID: "ten-alpha",
+		Query:    "refund",
+		Limit:    10,
+	})
+	if !strings.Contains(tenSQL, "tenant_id = $1") || len(tenArgs) != 4 {
+		t.Fatalf("expected tenant_id = $1 filter with 4 args, got sql=%s args=%v", tenSQL, tenArgs)
 	}
 
 	// Verify store bundle constructor compiles & satisfies every control store interface.
@@ -117,6 +134,98 @@ func TestPostgresSchemaAndStoreWiring(t *testing.T) {
 		}
 		if !found {
 			t.Fatalf("expected live FTS search to find %q, got %+v", docID, hits)
+		}
+
+		// Verify composite key (tenant_id, doc_id) isolation: same doc_id in two different tenants without collision.
+		sharedDocID := "pg-shared-doc-" + time.Now().UTC().Format("20060102150405")
+		docA, err := live.Knowledge.UpsertDoc(ctx, control.RuleDocument{
+			TenantID:       "pg-ten-a",
+			DocID:          sharedDocID,
+			Scope:          control.KnowledgeScopeGlobal,
+			Category:       "compliance",
+			OverridePolicy: control.KnowledgePolicyLocked,
+			Title:          "Tenant A Shared Doc",
+			Content:        "Tenant A only content",
+			RequiredPermissions: pack.PermissionRequirement{
+				ConnectorID: "order-api",
+				Keys:        []string{"policy:a"},
+			},
+			UpdatedBy: "admin-a",
+		}, control.KnowledgeSourceOnlineHotEdit, "tenant a init")
+		if err != nil || docA.Revision != 1 || docA.TenantID != "pg-ten-a" {
+			t.Fatalf("UpsertDoc ten-a failed: doc=%+v err=%v", docA, err)
+		}
+		docB, err := live.Knowledge.UpsertDoc(ctx, control.RuleDocument{
+			TenantID:       "pg-ten-b",
+			DocID:          sharedDocID,
+			Scope:          control.KnowledgeScopeGlobal,
+			Category:       "ops",
+			OverridePolicy: control.KnowledgePolicyOverridable,
+			Title:          "Tenant B Shared Doc",
+			Content:        "Tenant B only content",
+			RequiredPermissions: pack.PermissionRequirement{
+				ConnectorID: "order-api",
+				Keys:        []string{"policy:b"},
+			},
+			UpdatedBy: "admin-b",
+		}, control.KnowledgeSourceOnlineHotEdit, "tenant b init")
+		if err != nil || docB.Revision != 1 || docB.TenantID != "pg-ten-b" {
+			t.Fatalf("UpsertDoc ten-b failed: doc=%+v err=%v", docB, err)
+		}
+
+		fetchedA, err := live.Knowledge.GetDocByTenant(ctx, "pg-ten-a", sharedDocID)
+		if err != nil || fetchedA.OverridePolicy != control.KnowledgePolicyLocked || fetchedA.Category != "compliance" {
+			t.Fatalf("GetDocByTenant ten-a failed: doc=%+v err=%v", fetchedA, err)
+		}
+		listedB, err := live.Knowledge.ListDocsByTenant(ctx, control.KnowledgeListFilter{
+			TenantID: "pg-ten-b",
+			Scope:    control.KnowledgeScopeGlobal,
+			Category: "ops",
+		})
+		if err != nil || len(listedB) == 0 {
+			t.Fatalf("ListDocsByTenant ten-b failed: docs=%+v err=%v", listedB, err)
+		}
+		for _, d := range listedB {
+			if d.TenantID != "pg-ten-b" {
+				t.Fatalf("ListDocsByTenant leaked tenant %q into pg-ten-b", d.TenantID)
+			}
+		}
+
+		// Verify rule_document_drafts CRUD and cross-tenant isolation in live PostgreSQL.
+		draftID := "kbd_pg_" + time.Now().UTC().Format("20060102150405")
+		createdDraft, err := live.Knowledge.CreateDraft(ctx, control.RuleDocumentDraft{
+			DraftID:        draftID,
+			TenantID:       "pg-ten-a",
+			DocID:          sharedDocID,
+			BaseRevision:   1,
+			Title:          "Draft Update A",
+			Category:       "compliance",
+			OverridePolicy: control.KnowledgePolicyLocked,
+			Content:        "Proposed update A",
+			RequiredPermissions: pack.PermissionRequirement{
+				ConnectorID: "order-api",
+				Keys:        []string{"policy:a"},
+			},
+			DataScopes:  []string{"store_ids"},
+			ChangeNote:  "pg draft test",
+			Status:      control.KnowledgeDraftStatusPending,
+			SubmittedBy: "dev-a",
+			SubmittedAt: time.Now().UTC(),
+		})
+		if err != nil || createdDraft.DraftID != draftID {
+			t.Fatalf("CreateDraft live failed: draft=%+v err=%v", createdDraft, err)
+		}
+		if _, err := live.Knowledge.GetDraft(ctx, "pg-ten-b", draftID); err == nil {
+			t.Fatalf("expected cross-tenant GetDraft from pg-ten-b to fail")
+		}
+		now := time.Now().UTC()
+		createdDraft.Status = control.KnowledgeDraftStatusApproved
+		createdDraft.ReviewedBy = "admin-a"
+		createdDraft.ReviewedAt = &now
+		createdDraft.ReviewComment = "approved in pg"
+		updatedDraft, err := live.Knowledge.UpdateDraft(ctx, *createdDraft)
+		if err != nil || updatedDraft.Status != control.KnowledgeDraftStatusApproved {
+			t.Fatalf("UpdateDraft live failed: draft=%+v err=%v", updatedDraft, err)
 		}
 	})
 }

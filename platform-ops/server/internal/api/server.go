@@ -15,14 +15,18 @@ import (
 	"github.com/cfj1996/fde-studio/platform-ops/server/internal/catalog"
 	"github.com/cfj1996/fde-studio/platform-ops/server/internal/crypto"
 	"github.com/cfj1996/fde-studio/platform-ops/server/internal/gateway"
+	"github.com/cfj1996/fde-studio/platform-ops/server/internal/modelregistry"
 	"github.com/cfj1996/fde-studio/platform-ops/server/internal/store"
 	"github.com/cfj1996/fde-studio/platform-ops/server/internal/tenant"
+	"github.com/cfj1996/fde-studio/platform-ops/server/internal/vendorauth"
 )
 
 const (
 	RoleVendorSuperAdmin = "vendor_super_admin"
 	RoleVendorOps        = "vendor_ops"
 	RoleVendorBilling    = "vendor_billing"
+
+	RefreshCookieName = "fde_ops_rt"
 
 	maxAPIBodyBytes = 2 << 20
 )
@@ -36,26 +40,32 @@ type VendorPrincipal struct {
 
 // Config configures the Vendor Control Plane & Gateway HTTP Server.
 type Config struct {
-	Store        store.Store
-	Cipher       *crypto.EnvelopeCipher
-	Tenants      *tenant.Service
-	Catalog      *catalog.Service
-	Gateway      *gateway.Gateway
-	VendorTokens map[string]VendorPrincipal // raw vendor token -> principal
-	Now          func() time.Time
+	Store         store.Store
+	Cipher        *crypto.EnvelopeCipher
+	Tenants       *tenant.Service
+	Catalog       *catalog.Service
+	Gateway       *gateway.Gateway
+	VendorAuth    *vendorauth.Service
+	Discoverer    *modelregistry.Registry
+	SecureCookies bool
+	VendorTokens  map[string]VendorPrincipal // raw vendor token -> principal
+	Now           func() time.Time
 }
 
 // Server serves the Vendor Control Plane (/platform/v1/*), Tenant Pack Catalog (/catalog/v1/*),
 // Unified LLM Gateway (/v1/chat/completions), and health check (/healthz).
 type Server struct {
-	store          store.Store
-	cipher         *crypto.EnvelopeCipher
-	tenants        *tenant.Service
-	catalog        *catalog.Service
-	gateway        *gateway.Gateway
-	vendorByHash   map[string]VendorPrincipal
-	now            func() time.Time
-	mux            *http.ServeMux
+	store         store.Store
+	cipher        *crypto.EnvelopeCipher
+	tenants       *tenant.Service
+	catalog       *catalog.Service
+	gateway       *gateway.Gateway
+	vendorAuth    *vendorauth.Service
+	discoverer    *modelregistry.Registry
+	secureCookies bool
+	vendorByHash  map[string]VendorPrincipal
+	now           func() time.Time
+	mux           *http.ServeMux
 }
 
 // NewServer constructs an HTTP server with strict Vendor RBAC and all control plane & gateway routes mounted.
@@ -76,15 +86,22 @@ func NewServer(cfg Config) (*Server, error) {
 		vendorByHash[crypto.HashToken(rawTok)] = principal
 	}
 
+	disc := cfg.Discoverer
+	if disc == nil {
+		disc = modelregistry.NewDefaultRegistry(nil)
+	}
 	s := &Server{
-		store:        cfg.Store,
-		cipher:       cfg.Cipher,
-		tenants:      cfg.Tenants,
-		catalog:      cfg.Catalog,
-		gateway:      cfg.Gateway,
-		vendorByHash: vendorByHash,
-		now:          nowFn,
-		mux:          http.NewServeMux(),
+		store:         cfg.Store,
+		cipher:        cfg.Cipher,
+		tenants:       cfg.Tenants,
+		catalog:       cfg.Catalog,
+		gateway:       cfg.Gateway,
+		vendorAuth:    cfg.VendorAuth,
+		discoverer:    disc,
+		secureCookies: cfg.SecureCookies,
+		vendorByHash:  vendorByHash,
+		now:           nowFn,
+		mux:           http.NewServeMux(),
 	}
 	s.registerRoutes()
 	return s, nil
@@ -93,7 +110,14 @@ func NewServer(cfg Config) (*Server, error) {
 // Handler returns the root http.Handler with CORS and security headers.
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		if origin != "" {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			w.Header().Set("Vary", "Origin")
+		} else {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		}
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Vendor-Token, X-Tenant-ID")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -110,6 +134,18 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	s.mux.HandleFunc("POST /v1/chat/completions", s.gateway.HandleChatCompletions)
 
+	// Vendor Operator Authentication (EdDSA AT + rotating HttpOnly Refresh Cookie)
+	s.mux.HandleFunc("POST /platform/v1/auth/login", s.handleVendorLogin)
+	s.mux.HandleFunc("POST /platform/v1/auth/refresh", s.handleVendorRefresh)
+	s.mux.HandleFunc("POST /platform/v1/auth/logout", s.handleVendorLogout)
+	s.mux.HandleFunc("GET /platform/v1/auth/me", s.requireVendor(s.handleVendorMe, RoleVendorSuperAdmin, RoleVendorOps, RoleVendorBilling))
+
+	// Vendor Operators Management (vendor_super_admin ONLY)
+	s.mux.HandleFunc("GET /platform/v1/operators", s.requireVendor(s.handleListOperators, RoleVendorSuperAdmin))
+	s.mux.HandleFunc("POST /platform/v1/operators", s.requireVendor(s.handleCreateOperator, RoleVendorSuperAdmin))
+	s.mux.HandleFunc("PATCH /platform/v1/operators/{id}", s.requireVendor(s.handleUpdateOperator, RoleVendorSuperAdmin))
+	s.mux.HandleFunc("POST /platform/v1/operators/{id}/reset-password", s.requireVendor(s.handleResetOperatorPassword, RoleVendorSuperAdmin))
+
 	// Tenant / Hub Pack Catalog Entitlement Query
 	s.mux.HandleFunc("GET /catalog/v1/tenants/{id}/packs", s.handleCatalogTenantPacks)
 
@@ -120,6 +156,16 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /platform/v1/tenants/{id}/suspend", s.requireVendor(s.handleSuspendTenant, RoleVendorSuperAdmin, RoleVendorOps))
 	s.mux.HandleFunc("POST /platform/v1/tenants/{id}/resume", s.requireVendor(s.handleResumeTenant, RoleVendorSuperAdmin, RoleVendorOps))
 	s.mux.HandleFunc("POST /platform/v1/tenants/{id}/admin-invite", s.requireVendor(s.handleCreateAdminInvite, RoleVendorSuperAdmin, RoleVendorOps))
+
+	// Enterprise Registration & Approval Flow (public self-service + ops review)
+	s.mux.HandleFunc("POST /platform/v1/registrations", s.handlePublicCreateRegistration)
+	s.mux.HandleFunc("GET /platform/v1/registrations/inspect", s.handlePublicInspectRegistration)
+	s.mux.HandleFunc("POST /platform/v1/registrations/complete", s.handlePublicCompleteRegistration)
+	s.mux.HandleFunc("GET /platform/v1/registrations", s.requireVendor(s.handleListRegistrations, RoleVendorSuperAdmin, RoleVendorOps, RoleVendorBilling))
+	s.mux.HandleFunc("POST /platform/v1/registrations/create", s.requireVendor(s.handleOpsCreateRegistration, RoleVendorSuperAdmin, RoleVendorOps))
+	s.mux.HandleFunc("POST /platform/v1/registrations/{id}/resend", s.requireVendor(s.handleResendRegistration, RoleVendorSuperAdmin, RoleVendorOps))
+	s.mux.HandleFunc("POST /platform/v1/registrations/{id}/approve", s.requireVendor(s.handleApproveRegistration, RoleVendorSuperAdmin, RoleVendorOps))
+	s.mux.HandleFunc("POST /platform/v1/registrations/{id}/reject", s.requireVendor(s.handleRejectRegistration, RoleVendorSuperAdmin, RoleVendorOps))
 
 	// Vendor Control Plane: LLM Key Pool, KMS Rotation, Routing Policies & Health
 	s.mux.HandleFunc("GET /platform/v1/providers", s.requireVendor(s.handleListProviders, RoleVendorSuperAdmin, RoleVendorOps, RoleVendorBilling))
@@ -143,6 +189,236 @@ func (s *Server) registerRoutes() {
 
 	// Vendor Control Plane: Immutable Vendor Audit Log
 	s.mux.HandleFunc("GET /platform/v1/audit", s.requireVendor(s.handleListAuditLogs, RoleVendorSuperAdmin, RoleVendorOps, RoleVendorBilling))
+
+	// Vendor Control Plane: Multimodal Provider Accounts, Remote Model Discovery, CNY Pricing & Scenes
+	s.registerRegistryRoutes()
+}
+
+func (s *Server) setRefreshCookie(w http.ResponseWriter, rawRT string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     RefreshCookieName,
+		Value:    rawRT,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   s.secureCookies,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   int(vendorauth.DefaultRefreshTokenTTL.Seconds()),
+	})
+}
+
+func (s *Server) clearRefreshCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     RefreshCookieName,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   s.secureCookies,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
+	})
+}
+
+func (s *Server) handleVendorLogin(w http.ResponseWriter, r *http.Request) {
+	if s.vendorAuth == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "AUTH_NOT_CONFIGURED", "vendor auth service is not configured")
+		return
+	}
+	var body struct {
+		Username   string `json:"username"`
+		Password   string `json:"password"`
+		DeviceName string `json:"device_name"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxAPIBodyBytes)).Decode(&body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid JSON body")
+		return
+	}
+	op, pair, err := s.vendorAuth.Login(r.Context(), body.Username, body.Password, vendorauth.DeviceMeta{
+		DeviceName: body.DeviceName,
+		UserAgent:  r.UserAgent(),
+		IPAddr:     r.RemoteAddr,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, vendorauth.ErrTooManyAttempts):
+			writeJSONError(w, http.StatusTooManyRequests, "TOO_MANY_ATTEMPTS", "too many failed login attempts; try again later")
+		case errors.Is(err, vendorauth.ErrOperatorDisabled):
+			writeJSONError(w, http.StatusForbidden, "OPERATOR_DISABLED", "operator account is disabled")
+		default:
+			writeJSONError(w, http.StatusUnauthorized, "INVALID_CREDENTIALS", "invalid username or password")
+		}
+		return
+	}
+	s.setRefreshCookie(w, pair.RefreshToken)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"access_token": pair.AccessToken,
+		"session_id":   pair.SessionID,
+		"expires_at":   pair.ExpiresAt,
+		"expires_in":   pair.ExpiresIn,
+		"operator":     op,
+		"user": map[string]string{
+			"operator_id": op.OperatorID,
+			"username":    op.Username,
+			"role":        op.Role,
+		},
+	})
+}
+
+func (s *Server) handleVendorRefresh(w http.ResponseWriter, r *http.Request) {
+	if s.vendorAuth == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "AUTH_NOT_CONFIGURED", "vendor auth service is not configured")
+		return
+	}
+	rawRT := ""
+	if c, err := r.Cookie(RefreshCookieName); err == nil {
+		rawRT = strings.TrimSpace(c.Value)
+	}
+	if rawRT == "" {
+		writeJSONError(w, http.StatusUnauthorized, "MISSING_REFRESH_TOKEN", "refresh cookie required")
+		return
+	}
+	pair, err := s.vendorAuth.Refresh(r.Context(), rawRT, vendorauth.DeviceMeta{
+		UserAgent: r.UserAgent(),
+		IPAddr:    r.RemoteAddr,
+	})
+	if err != nil {
+		s.clearRefreshCookie(w)
+		if errors.Is(err, vendorauth.ErrRefreshTokenReused) {
+			writeJSONError(w, http.StatusUnauthorized, "REFRESH_TOKEN_REUSED", "session family revoked due to token reuse")
+			return
+		}
+		writeJSONError(w, http.StatusUnauthorized, "INVALID_REFRESH_TOKEN", "refresh token invalid or expired")
+		return
+	}
+	s.setRefreshCookie(w, pair.RefreshToken)
+	resp := map[string]any{
+		"access_token": pair.AccessToken,
+		"session_id":   pair.SessionID,
+		"expires_at":   pair.ExpiresAt,
+		"expires_in":   pair.ExpiresIn,
+	}
+	if claims, err := s.vendorAuth.VerifyAccessToken(r.Context(), pair.AccessToken); err == nil {
+		resp["operator"] = map[string]string{
+			"operator_id": claims.Subject,
+			"username":    claims.Username,
+			"role":        claims.Role,
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleVendorLogout(w http.ResponseWriter, r *http.Request) {
+	if s.vendorAuth != nil {
+		if raw := extractBearer(r.Header.Get("Authorization")); raw != "" {
+			if claims, err := s.vendorAuth.VerifyAccessToken(r.Context(), raw); err == nil {
+				_ = s.vendorAuth.Logout(r.Context(), claims.SessionID)
+			}
+		}
+	}
+	s.clearRefreshCookie(w)
+	writeJSON(w, http.StatusOK, map[string]any{"status": "logged_out"})
+}
+
+func (s *Server) handleVendorMe(w http.ResponseWriter, _ *http.Request, p VendorPrincipal) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"operator": map[string]string{
+			"username": p.Actor,
+			"role":     p.Role,
+		},
+	})
+}
+
+func (s *Server) handleListOperators(w http.ResponseWriter, r *http.Request, _ VendorPrincipal) {
+	if s.vendorAuth == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "AUTH_NOT_CONFIGURED", "vendor auth service is not configured")
+		return
+	}
+	ops, err := s.vendorAuth.ListOperators(r.Context())
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"operators": ops})
+}
+
+func (s *Server) handleCreateOperator(w http.ResponseWriter, r *http.Request, p VendorPrincipal) {
+	if s.vendorAuth == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "AUTH_NOT_CONFIGURED", "vendor auth service is not configured")
+		return
+	}
+	var req struct {
+		Username    string `json:"username"`
+		Email       string `json:"email"`
+		DisplayName string `json:"display_name"`
+		Password    string `json:"password"`
+		Role        string `json:"role"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
+		return
+	}
+	op, err := s.vendorAuth.CreateOperator(r.Context(), vendorauth.CreateOperatorInput{
+		Username:    req.Username,
+		Email:       req.Email,
+		DisplayName: req.DisplayName,
+		Password:    req.Password,
+		Role:        req.Role,
+	})
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	s.appendAudit(r.Context(), p, "operator.create", "vendor_operator", op.OperatorID,
+		fmt.Sprintf("Created vendor operator %s (%s)", op.Username, op.Role),
+		map[string]string{"role": op.Role})
+	writeJSON(w, http.StatusCreated, map[string]any{"operator": op})
+}
+
+func (s *Server) handleUpdateOperator(w http.ResponseWriter, r *http.Request, p VendorPrincipal) {
+	if s.vendorAuth == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "AUTH_NOT_CONFIGURED", "vendor auth service is not configured")
+		return
+	}
+	opID := strings.TrimSpace(r.PathValue("id"))
+	var req vendorauth.UpdateOperatorInput
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
+		return
+	}
+	op, err := s.vendorAuth.UpdateOperator(r.Context(), opID, req)
+	if err != nil {
+		if errors.Is(err, vendorauth.ErrLastSuperAdminForbidden) || errors.Is(err, vendorauth.ErrSelfDisableForbidden) {
+			writeJSONError(w, http.StatusConflict, "OPERATOR_PROTECTED", err.Error())
+			return
+		}
+		writeServiceError(w, err)
+		return
+	}
+	s.appendAudit(r.Context(), p, "operator.update", "vendor_operator", op.OperatorID,
+		fmt.Sprintf("Updated vendor operator %s (role=%s, status=%s)", op.Username, op.Role, op.Status),
+		map[string]string{"role": op.Role, "status": op.Status})
+	writeJSON(w, http.StatusOK, map[string]any{"operator": op})
+}
+
+func (s *Server) handleResetOperatorPassword(w http.ResponseWriter, r *http.Request, p VendorPrincipal) {
+	if s.vendorAuth == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "AUTH_NOT_CONFIGURED", "vendor auth service is not configured")
+		return
+	}
+	opID := strings.TrimSpace(r.PathValue("id"))
+	var body struct {
+		NewPassword string `json:"new_password"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
+		return
+	}
+	if err := s.vendorAuth.ResetOperatorPassword(r.Context(), opID, body.NewPassword); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	s.appendAudit(r.Context(), p, "operator.reset_password", "vendor_operator", opID,
+		fmt.Sprintf("Reset password for vendor operator %s", opID), nil)
+	writeJSON(w, http.StatusOK, map[string]any{"status": "password_reset"})
 }
 
 type vendorHandler func(w http.ResponseWriter, r *http.Request, p VendorPrincipal)
@@ -174,8 +450,15 @@ func (s *Server) authenticateVendor(r *http.Request) (VendorPrincipal, bool) {
 	if rawTok == "" {
 		return VendorPrincipal{}, false
 	}
-	p, ok := s.vendorByHash[crypto.HashToken(rawTok)]
-	return p, ok
+	if p, ok := s.vendorByHash[crypto.HashToken(rawTok)]; ok {
+		return p, true
+	}
+	if s.vendorAuth != nil {
+		if claims, err := s.vendorAuth.VerifyAccessToken(r.Context(), rawTok); err == nil && isValidVendorRole(claims.Role) {
+			return VendorPrincipal{Actor: claims.Username, Role: claims.Role}, true
+		}
+	}
+	return VendorPrincipal{}, false
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {

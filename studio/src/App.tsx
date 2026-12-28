@@ -1,322 +1,221 @@
-import React, { useEffect, useState } from 'react';
-import {
-  createDepsLockFromTemplate,
-  createPackFromTemplate,
-  type BenchmarkTemplateId,
-} from './data/benchmarkTemplates';
+import React, { useState } from 'react';
 import {
   fdeCliV2Bridge,
-  FdeSidecarUnavailableError,
   type FdeCliV2Bridge,
 } from './ipc/fdeCliBridge';
-import type {
-  BusinessPack,
-  EffectiveStudioPolicy,
-  LocalOverrides,
-  PackDepsLock,
-  PackValidationError,
-  WidgetBuildResult,
-} from './types/packContract';
-import { parseModularPack } from './utils/packSerializer';
-import {
-  WorkbenchShell,
-  type WorkbenchView,
-} from './components/shell/WorkbenchShell';
-import type { HubConnectionConfig } from './components/shell/ProjectLauncher';
-import type { L2EditorSection, RightDrawerTab } from './components/shell/RightDynamicDrawer';
-import {
-  CapabilityNodeEditor,
-  type L2EditorStep,
-} from './components/editor/CapabilityNodeEditor';
-import {
-  MultiTierSimulator,
-  type SimulationRegressionSummary,
-} from './components/simulator/MultiTierSimulator';
-import { LocalOverrideModal } from './components/simulator/LocalOverrideModal';
-import { AiDraftDrawer } from './components/AiDraftDrawer';
-import { GitSubmitPanel } from './components/ship/GitSubmitPanel';
-import { useI18n } from './i18n';
-
-const DEFAULT_HUB_CONFIG: HubConnectionConfig = {
-  hubUrl: 'https://hub.internal.example.com',
-  profile: 'dev',
-  submitterToken: '',
-};
-
-function l2SectionToStep(section: L2EditorSection): L2EditorStep {
-  if (section === 'pipeline') return 2;
-  if (section === 'surface_guardrails') return 3;
-  return 1;
-}
+import type { StudioEngineBridge } from './ipc/studioEngineBridge';
+import type { BusinessPack, EffectiveStudioPolicy } from './types/packContract';
+import type { TenantProfile } from './types/workbench';
+import { StudioAuthClient, type StudioAuthSession } from './auth/studioAuth';
+import { HubKnowledgeClient } from './ipc/hubKnowledgeClient';
+import { DEFAULT_TENANTS } from './state/tenantStore';
+import { useWorkspaceAppController } from './hooks/useWorkspaceAppController';
+import { useGlobalKnowledgeController } from './hooks/useGlobalKnowledgeController';
+import { TopEntryShell } from './components/shell/TopEntryShell';
+import { ProjectGridPage } from './components/shell/ProjectGridPage';
+import { StudioAuthModal } from './components/shell/StudioAuthModal';
+import { FullscreenMapStage } from './components/map/FullscreenMapStage';
+import { GlobalKnowledgePage } from './components/kb/GlobalKnowledgePage';
 
 export interface AppProps {
   initialPack?: BusinessPack | null;
   initialPackDir?: string;
   initialStudioPolicy?: EffectiveStudioPolicy | null;
+  initialTenants?: TenantProfile[];
+  requireLogin?: boolean;
   bridge?: FdeCliV2Bridge;
+  engineBridge?: StudioEngineBridge;
 }
 
 export const App: React.FC<AppProps> = ({
   initialPack = null,
   initialPackDir = './packs/order-refund-pack',
   initialStudioPolicy = null,
+  initialTenants = DEFAULT_TENANTS,
+  requireLogin = false,
   bridge = fdeCliV2Bridge,
+  engineBridge: injectedEngineBridge,
 }) => {
-  const { t } = useI18n();
-  const [shellKey, setShellKey] = useState(0);
-  const [pack, setPack] = useState<BusinessPack | null>(initialPack);
-  const [packDir, setPackDir] = useState<string>(initialPackDir);
-  const [depsLock, setDepsLock] = useState<PackDepsLock | null>(() =>
-    initialPack ? createDepsLockFromTemplate('order-refund-pack') : null,
-  );
-  const [hubConfig, setHubConfig] = useState<HubConnectionConfig>(DEFAULT_HUB_CONFIG);
-  const [isSyncingHub, setIsSyncingHub] = useState(false);
-  const [launcherError, setLauncherError] = useState<string | null>(null);
-  const [recentLocalPaths, setRecentLocalPaths] = useState<string[]>([
-    './packs/order-refund-pack',
-    './packs/store-replenish-pack',
-    './packs/mall-listing-pack',
-  ]);
+  const [authClient] = useState(() => new StudioAuthClient());
+  const [kbClient] = useState(() => new HubKnowledgeClient(authClient));
+  const [authSession, setAuthSession] = useState<StudioAuthSession | null>(null);
+  const [offlineBypass, setOfflineBypass] = useState(!requireLogin);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
 
-  const [activeView, setActiveView] = useState<WorkbenchView>('graph');
-  const [rightDrawer, setRightDrawer] = useState<RightDrawerTab>('inspector');
-  const [l2Step, setL2Step] = useState<L2EditorStep>(1);
-
-  const [localOverrides, setLocalOverrides] = useState<LocalOverrides>({
-    connector_urls: {},
-    connector_headers: {},
-    prod_domain_blocklist: ['*.prod.internal', 'prod.api.internal', 'api.prod.example.com'],
-    pack_mounts: {},
-    step_overrides: {},
-    simulated_permissions: ['order-api::order:read', 'order-api::order:refund', 'wms-api::stock:read'],
-    simulated_data_scopes: { store_ids: ['STORE-042'] },
-    simulate_approver_confirm: false,
+  const ws = useWorkspaceAppController({
+    initialPack,
+    initialPackDir,
+    initialStudioPolicy,
+    initialTenants,
+    cliBridge: bridge,
+    injectedEngineBridge,
   });
 
-  const [externalDiagnostics, setExternalDiagnostics] = useState<
-    PackValidationError[] | undefined
-  >(undefined);
-  const [studioPolicy, setStudioPolicy] = useState<EffectiveStudioPolicy | null>(
-    initialStudioPolicy,
-  );
-  const [simulationSummary, setSimulationSummary] = useState<SimulationRegressionSummary | null>(
-    null,
-  );
-  const [aiDraftedNodes, setAiDraftedNodes] = useState<string[]>([]);
-  const [widgetBuildResults] = useState<Record<string, WidgetBuildResult>>({});
+  const kb = useGlobalKnowledgeController({
+    activeTenant: ws.activeTenant,
+    activeEntry: ws.activeEntry,
+    authSession,
+    kbClient,
+    projects: ws.projects,
+    activeProjectName: ws.activeProject?.name,
+  });
 
-  // Load cached offline Hub StudioPolicy on startup (Review Focus #4)
-  useEffect(() => {
-    if (initialStudioPolicy) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const policy = await bridge.getCachedStudioPolicy();
-        if (!cancelled && policy) {
-          setStudioPolicy(policy);
-        }
-      } catch {
-        // Sidecar unavailable in pure browser mode
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [bridge, initialStudioPolicy]);
-
-  const handleOpenLocalPack = async (localPath: string) => {
-    const trimmed = localPath.trim();
-    if (!trimmed) return;
-    setLauncherError(null);
-    setPackDir(trimmed);
-
-    try {
-      const files = await bridge.readLocalGitPack(trimmed);
-      const loaded = parseModularPack(files);
-      setPack(loaded);
-      setExternalDiagnostics(undefined);
-      setRecentLocalPaths((prev) => [trimmed, ...prev.filter((p) => p !== trimmed)].slice(0, 6));
-      setShellKey((k) => k + 1);
-      // Best-effort load .fde-local.json overrides
-      try {
-        const diskOverrides = await bridge.readLocalOverrides(trimmed);
-        if (diskOverrides && Object.keys(diskOverrides).length > 0) {
-          setLocalOverrides((prev) => ({ ...prev, ...diskOverrides }));
-        }
-      } catch {
-        // Optional
-      }
-    } catch (err) {
-      if (err instanceof FdeSidecarUnavailableError) {
-        // Standalone browser preview fallback: load matching benchmark template so UI stays navigable
-        const fallbackId: BenchmarkTemplateId = trimmed.includes('store')
-          ? 'store-replenish-pack'
-          : trimmed.includes('mall')
-            ? 'mall-listing-pack'
-            : 'order-refund-pack';
-        setPack(createPackFromTemplate(fallbackId));
-        setDepsLock(createDepsLockFromTemplate(fallbackId));
-        setRecentLocalPaths((prev) => [trimmed, ...prev.filter((p) => p !== trimmed)].slice(0, 6));
-        setShellKey((k) => k + 1);
-      } else {
-        setLauncherError(err instanceof Error ? err.message : String(err));
-      }
-    }
+  const handleAuthenticated = (session: StudioAuthSession) => {
+    setAuthSession(session);
+    setOfflineBypass(false);
+    ws.tenantStore.upsertTenant(
+      {
+        tenantId: session.tenantId,
+        tenantName: session.user?.tenant_id || session.tenantId,
+        hubUrl: session.hubUrl,
+        role: session.user?.role ?? 'fde_developer',
+        displayName: session.user?.display_name || session.user?.email,
+        offline: false,
+      },
+      true,
+    );
+    setAuthModalOpen(false);
   };
 
-  const handleCreateFromTemplate = (
-    templateId: BenchmarkTemplateId,
-    createdPack: BusinessPack,
-  ) => {
-    setLauncherError(null);
-    setPack(createdPack);
-    setDepsLock(createDepsLockFromTemplate(templateId));
-    setPackDir(`./packs/${templateId}`);
-    setExternalDiagnostics(undefined);
-    setSimulationSummary(null);
-    setAiDraftedNodes([]);
-  };
+  if (requireLogin && !authSession && !offlineBypass) {
+    return (
+      <StudioAuthModal
+        open
+        variant="page"
+        initialHubUrl={ws.activeTenant.hubUrl || 'http://127.0.0.1'}
+        client={authClient}
+        onClose={() => {}}
+        onAuthenticated={handleAuthenticated}
+      />
+    );
+  }
 
-  const handleSyncHubCatalog = async (cfg: HubConnectionConfig) => {
-    setIsSyncingHub(true);
-    setLauncherError(null);
-    try {
-      const res = await bridge.syncHubCatalog({
-        hubUrl: cfg.hubUrl,
-        token: cfg.submitterToken,
-        packDir,
-      });
-      if (res.studioPolicy) {
-        setStudioPolicy(res.studioPolicy);
-      }
-    } catch (err) {
-      if (!(err instanceof FdeSidecarUnavailableError)) {
-        setLauncherError(err instanceof Error ? err.message : String(err));
-      }
-    } finally {
-      setIsSyncingHub(false);
-    }
-  };
+  if (ws.activeProject && ws.activePack) {
+    const currentProject = ws.activeProject;
+    return (
+      <FullscreenMapStage
+        project={currentProject}
+        pack={ws.activePack}
+        depsLock={ws.depsLock}
+        globalDocs={kb.currentGlobalDocs}
+        localOverrides={ws.localOverrides}
+        studioPolicy={ws.studioPolicy}
+        isOffline={!authSession && Boolean(ws.activeTenant.offline)}
+        hubUrl={authSession?.hubUrl || ws.activeTenant.hubUrl}
+        accessToken={authSession?.accessToken}
+        initialViewport={ws.activeViewport}
+        engineBridge={ws.engineBridge}
+        cliBridge={bridge}
+        onPackChange={(next) => {
+          ws.setActivePack(next);
+          if (ws.engineBridge.saveProjectPack) {
+            void ws.engineBridge.saveProjectPack(currentProject.packDir, next);
+          }
+        }}
+        onLocalOverridesChange={ws.setLocalOverrides}
+        onBackToProjects={() => {
+          ws.setActiveProject(null);
+          ws.setActivePack(null);
+          ws.setActiveEntry('projects');
+          void ws.reloadProjects();
+        }}
+        onOpenGlobalKb={() => {
+          ws.setActiveProject(null);
+          ws.setActivePack(null);
+          ws.setActiveEntry('global_kb');
+        }}
+        onPromoteToGlobalKb={kb.promoteToGlobalKb}
+        onL3DirtyChange={(dirty) => ws.tenantStore.setL3DraftDirty(dirty)}
+        onProjectStatsUpdated={(stats) => {
+          ws.setActiveProject((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  litCount: stats.litCount,
+                  totalCount: stats.totalCount,
+                  pendingProposalCount: stats.pendingProposals,
+                }
+              : prev,
+          );
+        }}
+      />
+    );
+  }
 
   return (
-    <WorkbenchShell
-      key={shellKey}
-      pack={pack}
-      depsLock={depsLock}
-      hubConfig={hubConfig}
-      recentLocalPaths={recentLocalPaths}
-      isSyncingHub={isSyncingHub}
-      launcherError={launcherError}
-      diagnostics={externalDiagnostics}
-      activeView={activeView}
-      rightDrawer={rightDrawer}
-      onPackChange={(next) => {
-        setPack(next);
-        setExternalDiagnostics(undefined);
-      }}
-      onOpenLocalPack={(p) => void handleOpenLocalPack(p)}
-      onCreateFromTemplate={handleCreateFromTemplate}
-      onHubConfigChange={setHubConfig}
-      onSyncHubCatalog={(cfg) => void handleSyncHubCatalog(cfg)}
-      onActiveViewChange={setActiveView}
-      onRightDrawerChange={setRightDrawer}
-      onDiagnosticJump={(target) => {
-        if (target.l2Section) {
-          setL2Step(l2SectionToStep(target.l2Section));
-        }
-      }}
-      renderNodeEditor={(ctx) => {
-        const capId = ctx.selectedCapabilityId ?? Object.keys(ctx.pack.capabilities)[0];
-        if (!capId) {
-          return (
-            <section className="card">
-              <p className="small muted">{t('app.selectCapForL2')}</p>
-            </section>
-          );
-        }
-        return (
-          <CapabilityNodeEditor
-            pack={ctx.pack}
-            capabilityId={capId}
-            packDir={packDir}
-            packDepsLock={ctx.depsLock ?? undefined}
-            activeStep={l2Step}
-            onStepChange={setL2Step}
-            onChangePack={ctx.onPackChange}
-            onBackToGraph={() => ctx.onChangeView('graph')}
-            onOpenSimulator={() => ctx.onChangeView('simulator')}
-            onSyncKnowledgeFromHub={() => handleSyncHubCatalog(hubConfig)}
-            syncingHub={isSyncingHub}
-            bridge={bridge}
-          />
-        );
-      }}
-      renderSimulator={(ctx) => {
-        const capId = ctx.selectedCapabilityId ?? Object.keys(ctx.pack.capabilities)[0];
-        if (!capId) {
-          return (
-            <section className="card">
-              <p className="small muted">{t('app.selectCapForSim')}</p>
-            </section>
-          );
-        }
-        return (
-          <MultiTierSimulator
-            pack={ctx.pack}
-            capabilityId={capId}
-            packDir={packDir}
-            overrides={localOverrides}
-            onChangeOverrides={setLocalOverrides}
-            onHandoffNavigate={(node) => {
-              if (ctx.pack.capabilities[node.capabilityId]) {
-                ctx.onSelectNode({ kind: 'capability', id: node.capabilityId });
-              }
+    <>
+      <TopEntryShell
+        tenants={ws.tenantState.tenants}
+        activeTenant={ws.activeTenant}
+        activeEntry={ws.activeEntry}
+        authSession={authSession}
+        pendingSwitchTenant={ws.pendingSwitchTenant}
+        onSelectEntry={ws.setActiveEntry}
+        onRequestSwitchTenant={(nextId) => ws.tenantStore.requestTenantSwitch(nextId)}
+        onConfirmSwitchTenant={(saveFirst) => {
+          if (saveFirst && ws.activeProject && ws.activePack && ws.engineBridge.saveProjectPack) {
+            void ws.engineBridge.saveProjectPack(ws.activeProject.packDir, ws.activePack);
+          }
+          ws.tenantStore.confirmPendingSwitch();
+        }}
+        onCancelSwitchTenant={() => ws.tenantStore.cancelPendingSwitch()}
+        onOpenAuth={() => setAuthModalOpen(true)}
+        onLogout={() => {
+          void authClient.logout().then(() => setAuthSession(null));
+        }}
+      >
+        {ws.activeEntry === 'projects' ? (
+          <ProjectGridPage
+            tenant={ws.activeTenant}
+            projects={ws.projects}
+            isOffline={!authSession && Boolean(ws.activeTenant.offline)}
+            errorMessage={ws.pageError}
+            onCreateProject={async (input) => {
+              const { project } = await ws.engineBridge.workspaceCreateProject(input);
+              await ws.reloadProjects();
+              await ws.handleOpenProject(project);
             }}
-            onSimulationSummaryChange={setSimulationSummary}
-            bridge={bridge}
+            onOpenProject={(proj) => void ws.handleOpenProject(proj)}
+            onImportArchive={async (input) => {
+              const res = await ws.engineBridge.workspaceImportArchive(input);
+              await ws.reloadProjects();
+              await ws.handleOpenProject(res.project);
+            }}
+            onRenameProject={async (projectId, newName) => {
+              await ws.engineBridge.workspaceRenameProject(ws.activeTenant.tenantId, projectId, newName);
+              await ws.reloadProjects();
+            }}
+            onRemoveProject={async (projectId) => {
+              await ws.engineBridge.workspaceRemoveProject(ws.activeTenant.tenantId, projectId);
+              await ws.reloadProjects();
+            }}
+            onOpenAuth={() => setAuthModalOpen(true)}
           />
-        );
-      }}
-      renderAiDrawer={(ctx) => (
-        <AiDraftDrawer
-          embedded
-          pack={ctx.pack}
-          packDir={packDir}
-          selectedCapabilityId={ctx.selectedCapabilityId}
-          studioPolicy={studioPolicy}
-          aiDraftedNodes={aiDraftedNodes}
-          onApplyDraft={(nextPack, appliedNodes) => {
-            ctx.onPackChange(nextPack);
-            setAiDraftedNodes((prev) => Array.from(new Set([...prev, ...appliedNodes])));
-          }}
-          bridge={bridge}
-        />
-      )}
-      renderGitDrawer={(ctx) => (
-        <GitSubmitPanel
-          pack={ctx.pack}
-          packDir={packDir}
-          hubConfig={hubConfig}
-          simulationSummary={simulationSummary}
-          aiDraftedNodes={aiDraftedNodes}
-          onMarkAiNodesReviewed={() => setAiDraftedNodes([])}
-          widgetBuildResults={widgetBuildResults}
-          onJumpToSimulator={() => ctx.onChangeView('simulator')}
-          bridge={bridge}
-        />
-      )}
-      renderLocalOverridesOverlay={(ctx) => (
-        <LocalOverrideModal
-          pack={ctx.pack}
-          capabilityId={ctx.selectedCapabilityId}
-          packDir={packDir}
-          overrides={localOverrides}
-          onChangeOverrides={setLocalOverrides}
-          onClose={ctx.onClose}
-          bridge={bridge}
-        />
-      )}
-    />
+        ) : (
+          <GlobalKnowledgePage
+            tenant={ws.activeTenant}
+            docs={kb.currentGlobalDocs}
+            drafts={kb.currentGlobalDrafts}
+            impacts={kb.impacts}
+            isOffline={!authSession && Boolean(ws.activeTenant.offline)}
+            apiError={kb.kbApiError}
+            onOpenAuth={() => setAuthModalOpen(true)}
+            onSubmitDraft={kb.submitDraft}
+            onDirectPublish={kb.directPublish}
+            onApproveDraft={kb.approveDraft}
+            onRejectDraft={kb.rejectDraft}
+          />
+        )}
+      </TopEntryShell>
+
+      <StudioAuthModal
+        open={authModalOpen}
+        initialHubUrl={ws.activeTenant.hubUrl}
+        client={authClient}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={handleAuthenticated}
+      />
+    </>
   );
 };
 

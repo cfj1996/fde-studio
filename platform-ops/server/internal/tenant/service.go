@@ -1,10 +1,17 @@
 package tenant
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -65,8 +72,23 @@ type UpdateRequest struct {
 
 // Service manages tenant lifecycle, one-time credential issuance, and real-time LLM authorization.
 type Service struct {
-	store store.Store
-	now   func() time.Time
+	store        store.Store
+	now          func() time.Time
+	hubURL       string
+	hubSecret    string
+	hubHTTP      *http.Client
+}
+
+// ConfigureHubInviteSync enables HMAC-SHA256 signed sync of initial tenant_admin invites to FDE Hub.
+// Raw invite tokens are NEVER sent over the wire; only token_hash is transmitted.
+func (s *Service) ConfigureHubInviteSync(hubURL, sharedSecret string, client *http.Client) {
+	s.hubURL = strings.TrimRight(strings.TrimSpace(hubURL), "/")
+	s.hubSecret = strings.TrimSpace(sharedSecret)
+	if client != nil {
+		s.hubHTTP = client
+	} else if s.hubHTTP == nil {
+		s.hubHTTP = &http.Client{Timeout: 5 * time.Second}
+	}
 }
 
 // NewService constructs a tenant Service backed by store.Store.
@@ -161,7 +183,7 @@ func (s *Service) ProvisionTenant(ctx context.Context, req ProvisionRequest) (*P
 	}
 
 	if email := strings.TrimSpace(req.AdminEmail); email != "" {
-		inv, err := s.IssueAdminInvite(ctx, t.ID, email, "enterprise_admin", 72*time.Hour)
+		inv, err := s.IssueAdminInvite(ctx, t.ID, email, "tenant_admin", 72*time.Hour)
 		if err != nil {
 			return nil, err
 		}
@@ -181,8 +203,8 @@ func (s *Service) IssueAdminInvite(ctx context.Context, tenantID, email, role st
 		return nil, err
 	}
 	role = strings.TrimSpace(role)
-	if role == "" {
-		role = "enterprise_admin"
+	if role == "" || role == "enterprise_admin" {
+		role = "tenant_admin"
 	}
 	if ttl <= 0 {
 		ttl = 72 * time.Hour
@@ -201,7 +223,7 @@ func (s *Service) IssueAdminInvite(ctx context.Context, tenantID, email, role st
 	inv := store.TenantAdminInvite{
 		InviteID:  inviteID,
 		TenantID:  tenantID,
-		Email:     email,
+		Email:     strings.ToLower(email),
 		Role:      role,
 		TokenHash: crypto.HashToken(rawToken),
 		Status:    store.InviteStatusPending,
@@ -211,11 +233,58 @@ func (s *Service) IssueAdminInvite(ctx context.Context, tenantID, email, role st
 	if err := s.store.CreateAdminInvite(ctx, inv); err != nil {
 		return nil, err
 	}
+	if s.hubURL != "" && s.hubSecret != "" {
+		if err := s.syncInviteToHub(ctx, inv); err != nil {
+			return nil, fmt.Errorf("tenant: sync admin invite to hub: %w", err)
+		}
+	}
 	return &AdminInviteResult{
 		Invite:      inv,
 		InviteToken: rawToken,
-		InviteURL:   fmt.Sprintf("/admin-onboarding/accept?tenant_id=%s&invite_id=%s&token=%s", tenantID, inviteID, rawToken),
+		InviteURL:   fmt.Sprintf("/hub/?tenant_id=%s&invite_id=%s&token=%s", tenantID, inviteID, rawToken),
 	}, nil
+}
+
+func (s *Service) syncInviteToHub(ctx context.Context, inv store.TenantAdminInvite) error {
+	payload := map[string]any{
+		"tenant_id":    inv.TenantID,
+		"invite_id":    inv.InviteID,
+		"email":        inv.Email,
+		"display_name": "租户主管理员",
+		"token_hash":   inv.TokenHash,
+		"expires_at":   inv.ExpiresAt.UTC().Format(time.RFC3339),
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	ts := strconv.FormatInt(s.now().Unix(), 10)
+	mac := hmac.New(sha256.New, []byte(s.hubSecret))
+	mac.Write([]byte(ts + "."))
+	mac.Write(body)
+	sig := hex.EncodeToString(mac.Sum(nil))
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.hubURL+"/internal/v1/onboarding/admin-invite", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Ops-Timestamp", ts)
+	req.Header.Set("X-Ops-Signature", sig)
+
+	client := s.hubHTTP
+	if client == nil {
+		client = &http.Client{Timeout: 5 * time.Second}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		return fmt.Errorf("hub returned status %d", resp.StatusCode)
+	}
+	return nil
 }
 
 // UpdateTenant patches plan, seat limits, key mode, budgets, or expiration on an existing tenant.

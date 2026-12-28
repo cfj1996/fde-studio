@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="FDE 业务助理工作台">
+  <defs>
+    <linearGradient id="fde-assistant-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E40AF"/>
+      <stop offset="60%" stop-color="#1D4ED8"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <linearGradient id="fde-assistant-rim" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#fde-assistant-bg)"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="13.25" stroke="url(#fde-assistant-rim)" stroke-width="1.5"/>
+  <path d="M17 19.5C17 17.0147 19.0147 15 21.5 15H42.5C44.9853 15 47 17.0147 47 19.5C47 21.9853 44.9853 24 42.5 24H26V44.5C26 46.9853 23.9853 49 21.5 49C19.0147 49 17 46.9853 17 44.5V19.5Z" fill="#FFFFFF"/>
+  <rect x="29.5" y="29" width="15.5" height="8" rx="4" fill="#6EE7B7"/>
+  <circle cx="42.5" cy="44.5" r="4.5" fill="#34D399"/>
+</svg>

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/hex"
@@ -31,6 +32,7 @@ import (
 	"github.com/cfj1996/fde-studio/hub/internal/security"
 	"github.com/cfj1996/fde-studio/hub/internal/storage"
 	"github.com/cfj1996/fde-studio/hub/internal/workspace"
+	"github.com/redis/go-redis/v9"
 )
 
 // AppConfig configures the complete Enterprise Hub runtime (zero LLM loop, zero container sandbox).
@@ -40,12 +42,17 @@ type AppConfig struct {
 	ResourceURI         string
 	BaseURL             string
 	DatabaseURL         string
+	RedisURL            string
+	AuthEd25519KeyHex   string
+	OpsHubSharedSecret  string
 	SigningSecret       string
 	AdminToken          string
 	OperatorToken       string
 	AuditorToken        string
 	SubmitterToken      string
 	AllowPersonalBYOKey *bool
+	LLMGatewayURL       string
+	LLMGatewayKey       string
 	Issuer              string
 	AuthServers         []string
 	JWKSURL             string
@@ -87,6 +94,9 @@ type App struct {
 	EnvelopeCipher *security.EnvelopeCipher
 	SecretResolver *auth.EncryptedSecretResolver
 	AuthStore      auth.AuthStore
+	AccountService *auth.AccountService
+	SessionManager *auth.SessionManager
+	AuthHTTP       *auth.AuthHTTPHandler
 	Verifier       *auth.Verifier
 	DownstreamAuth auth.DownstreamAuthProvider
 	Permissions    *auth.PermissionClient
@@ -368,8 +378,26 @@ func BuildApp(cfg AppConfig) (*App, error) {
 	}
 
 	authStore := cfg.AuthStore
+	var rateLimiter auth.LoginRateLimiter
 	if authStore == nil {
-		authStore = auth.NewInMemoryAuthStore()
+		if rurl := strings.TrimSpace(cfg.RedisURL); rurl != "" {
+			ropts, err := redis.ParseURL(rurl)
+			if err != nil {
+				return nil, fmt.Errorf("hub: parse HUB_REDIS_URL: %w", err)
+			}
+			rc := redis.NewClient(ropts)
+			if err := rc.Ping(context.Background()).Err(); err != nil {
+				_ = rc.Close()
+				return nil, fmt.Errorf("hub: ping redis: %w", err)
+			}
+			authStore = auth.NewRedisAuthStore(rc, "fde:auth")
+			rateLimiter = auth.NewRedisLoginRateLimiter(rc, auth.DefaultLoginMaxFailures, auth.DefaultLoginWindow)
+		} else {
+			authStore = auth.NewInMemoryAuthStore()
+		}
+	}
+	if rateLimiter == nil {
+		rateLimiter = auth.NewInMemoryLoginRateLimiter(auth.DefaultLoginMaxFailures, auth.DefaultLoginWindow)
 	}
 
 	httpClient := cfg.HTTPClient
@@ -646,9 +674,63 @@ func BuildApp(cfg AppConfig) (*App, error) {
 		adminAuth = control.NewStaticTokenAuthenticator(adminTokens)
 	}
 
+	var edPriv ed25519.PrivateKey
+	if keyHex := strings.TrimSpace(cfg.AuthEd25519KeyHex); keyHex != "" {
+		raw, decErr := hex.DecodeString(keyHex)
+		if decErr != nil || (len(raw) != ed25519.PrivateKeySize && len(raw) != ed25519.SeedSize) {
+			if pgStores != nil {
+				pgStores.Close()
+			}
+			return nil, fmt.Errorf("hub: invalid HUB_AUTH_ED25519_KEY_HEX")
+		}
+		if len(raw) == ed25519.SeedSize {
+			edPriv = ed25519.NewKeyFromSeed(raw)
+		} else {
+			edPriv = ed25519.PrivateKey(raw)
+		}
+	} else {
+		_, edPriv, err = ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			if pgStores != nil {
+				pgStores.Close()
+			}
+			return nil, fmt.Errorf("hub: generate ed25519 session key: %w", err)
+		}
+	}
+
+	var accountStore auth.AccountStore = auth.NewInMemoryAccountStore()
+	var sessionStore auth.SessionStore = auth.NewInMemorySessionStore()
+	if pgStores != nil {
+		accountStore = storage.NewPostgresAccountStore(pgStores.Pool)
+		sessionStore = storage.NewPostgresSessionStore(pgStores.Pool)
+	}
+	accountSvc := auth.NewAccountService(accountStore, authStore)
+	accountSvc.SetSessionStore(sessionStore)
+	sessionMgr, err := auth.NewSessionManager(sessionStore, authStore, auth.SessionConfig{
+		PrivateKey: edPriv,
+		Issuer:     cfg.BaseURL,
+	})
+	if err != nil {
+		if pgStores != nil {
+			pgStores.Close()
+		}
+		return nil, fmt.Errorf("hub: init session manager: %w", err)
+	}
+	authHTTP := auth.NewAuthHTTPHandler(accountSvc, sessionMgr)
+	authHTTP.RateLimiter = rateLimiter
+	authHTTP.OpsHubSharedSecret = cfg.OpsHubSharedSecret
+	authHTTP.SecureCookies = strings.HasPrefix(strings.ToLower(cfg.BaseURL), "https://")
+
+	// Composite authenticator: static operator tokens + Hub EdDSA JWTs + revocable fdetok_* developer tokens.
+	compositeAuth := &control.CompositeAuthenticator{
+		Static:   adminAuth,
+		Sessions: sessionMgr,
+		Accounts: accountSvc,
+	}
+
 	controlAPI, err := control.NewAPI(control.Config{
 		HubEnv:              cfg.Env,
-		Authenticator:       adminAuth,
+		Authenticator:       compositeAuth,
 		PackStore:           packBridge,
 		ConnectorStore:      connectorStore,
 		UserMappingStore:    userMappingStore,
@@ -666,6 +748,8 @@ func BuildApp(cfg AppConfig) (*App, error) {
 		Sanitizer:           sanitizer,
 		SigningSecret:       cfg.SigningSecret,
 		AllowPersonalBYOKey: cfg.AllowPersonalBYOKey,
+		LLMGatewayURL:       cfg.LLMGatewayURL,
+		LLMGatewayKey:       cfg.LLMGatewayKey,
 		Now:                 cfg.Now,
 	})
 	if err != nil {
@@ -708,6 +792,9 @@ func BuildApp(cfg AppConfig) (*App, error) {
 		EnvelopeCipher: envelopeCipher,
 		SecretResolver: encSecrets,
 		AuthStore:      authStore,
+		AccountService: accountSvc,
+		SessionManager: sessionMgr,
+		AuthHTTP:       authHTTP,
 		Verifier:       verifier,
 		DownstreamAuth: downstreamAuth,
 		Permissions:    permClient,
@@ -724,7 +811,7 @@ func BuildApp(cfg AppConfig) (*App, error) {
 		Scheduler:      scheduler,
 		Postgres:       pgStores,
 	}
-	app.handler = app.buildMux()
+	app.handler = withStudioCORS(app.buildMux())
 	return app, nil
 }
 
@@ -787,6 +874,12 @@ func (a *App) buildMux() http.Handler {
 	mux.HandleFunc("GET /api/v1/inbox/approvals", a.handleInboxApprovals)
 	mux.HandleFunc("GET /api/v1/inbox/history", a.handleInboxHistory)
 
+	// Tenant Identity, Login (EdDSA + Rotating RT), Invites & Access Requests
+	if a.AuthHTTP != nil {
+		a.AuthHTTP.RegisterPublicRoutes(mux)
+		a.AuthHTTP.RegisterAdminRoutes(mux)
+	}
+
 	// Control Plane API, Hosted CustomWidgetSlot Assets & Prometheus /metrics
 	controlHandler := a.ControlAPI.Handler()
 	mux.Handle("/control/v1/", controlHandler)
@@ -796,13 +889,39 @@ func (a *App) buildMux() http.Handler {
 	// Optional static hosting for Admin Console & Hosted H5 UI
 	if adminDir := strings.TrimSpace(a.Config.StaticAdminDir); adminDir != "" {
 		mux.Handle("/admin/", http.StripPrefix("/admin/", spaFileServer(adminDir)))
+		mux.Handle("/hub/", http.StripPrefix("/hub/", spaFileServer(adminDir)))
 	}
 	if uiDir := strings.TrimSpace(a.Config.StaticUIDir); uiDir != "" {
 		uiFS := spaFileServer(uiDir)
 		mux.Handle("/h5/", http.StripPrefix("/h5/", uiFS))
 	}
 
-	return mux
+	return stripServicePrefix(mux, "/hub/api", "/hub")
+}
+
+func stripServicePrefix(next http.Handler, prefixes ...string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, p := range prefixes {
+			if r.URL.Path == p || strings.HasPrefix(r.URL.Path, p+"/") {
+				r2 := r.Clone(r.Context())
+				trimmed := strings.TrimPrefix(r.URL.Path, p)
+				if trimmed == "" {
+					trimmed = "/"
+				}
+				r2.URL.Path = trimmed
+				if r.URL.RawPath != "" {
+					rawTrimmed := strings.TrimPrefix(r.URL.RawPath, p)
+					if rawTrimmed == "" {
+						rawTrimmed = "/"
+					}
+					r2.URL.RawPath = rawTrimmed
+				}
+				next.ServeHTTP(w, r2)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (a *App) authenticateMCPPrincipal(w http.ResponseWriter, r *http.Request) (*auth.Principal, bool) {

@@ -1,0 +1,76 @@
+/* ==========================================================================
+ * FDE Studio — Unified Visual Identity (VI) Design Tokens
+ * Single source of truth for brand palette, typography, elevation & radii.
+ * ========================================================================== */
+
+:root {
+  /* Core Neutral Scale (Cool Slate) */
+  --fde-neutral-0: #ffffff;
+  --fde-neutral-50: #f8fafc;
+  --fde-neutral-100: #f1f5f9;
+  --fde-neutral-200: #e2e8f0;
+  --fde-neutral-300: #cbd5e1;
+  --fde-neutral-400: #94a3b8;
+  --fde-neutral-500: #64748b;
+  --fde-neutral-600: #475569;
+  --fde-neutral-700: #334155;
+  --fde-neutral-800: #1e293b;
+  --fde-neutral-900: #0f172a;
+  --fde-neutral-950: #090e1a;
+
+  /* Primary Brand Palette — Precision Cobalt + Signal Cyan */
+  --fde-brand-primary: #2563eb;
+  --fde-brand-primary-hover: #1d4ed8;
+  --fde-brand-primary-deep: #1e3a8a;
+  --fde-brand-cyan: #06b6d4;
+  --fde-brand-sky: #38bdf8;
+  --fde-brand-gradient: linear-gradient(135deg, #1e40af 0%, #2563eb 52%, #06b6d4 100%);
+
+  /* Role-Coded Sub-Brand Accents (Prevent Cross-Console Confusion) */
+  --fde-role-studio: #2563eb;       /* Studio 研发工作台: Cobalt → Cyan */
+  --fde-role-hub: #1d4ed8;          /* Enterprise Hub 管理后台: Royal Blue → Sky */
+  --fde-role-assistant: #1d4ed8;    /* 业务助理工作台: Trust Blue → Emerald */
+  --fde-role-assistant-2: #10b981;
+  --fde-role-ops: #f59e0b;          /* Platform Ops 厂商总控台: Amber → Orange */
+  --fde-role-ops-2: #ea580c;
+  --fde-role-workspace: #4f46e5;    /* Hosted A2UI Renderer: Cobalt → Indigo */
+
+  /* Semantic Status */
+  --fde-status-ok: #047857;
+  --fde-status-ok-bright: #10b981;
+  --fde-status-ok-bg: #ecfdf5;
+  --fde-status-ok-border: #a7f3d0;
+
+  --fde-status-warn: #b45309;
+  --fde-status-warn-bright: #f59e0b;
+  --fde-status-warn-bg: #fffbeb;
+  --fde-status-warn-border: #fde68a;
+
+  --fde-status-danger: #b91c1c;
+  --fde-status-danger-bright: #ef4444;
+  --fde-status-danger-bg: #fef2f2;
+  --fde-status-danger-border: #fecaca;
+
+  --fde-status-info: #1d4ed8;
+  --fde-status-info-bright: #3b82f6;
+  --fde-status-info-bg: #eff6ff;
+  --fde-status-info-border: #bfdbfe;
+
+  /* Typography */
+  --fde-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', Roboto, sans-serif;
+  --fde-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Spacing & Radii */
+  --fde-radius-xs: 4px;
+  --fde-radius-sm: 6px;
+  --fde-radius-md: 10px;
+  --fde-radius-lg: 14px;
+  --fde-radius-icon: 22.5%; /* Squircle proportion for app icons */
+
+  /* Elevation */
+  --fde-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --fde-shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.08);
+  --fde-shadow-md: 0 10px 26px rgba(15, 23, 42, 0.12);
+  --fde-shadow-brand: 0 4px 14px rgba(37, 99, 235, 0.28);
+}

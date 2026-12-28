@@ -7,6 +7,7 @@ import {
   PackageCheck,
   PowerOff,
   Server,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import {
@@ -22,6 +23,11 @@ import { IdentityOpsPage } from './pages/IdentityOpsPage';
 import { AuditKillSwitchPage } from './pages/AuditKillSwitchPage';
 import { SubmissionsReviewPage } from './pages/SubmissionsReviewPage';
 import { KnowledgeBasePage } from './pages/KnowledgeBasePage';
+import { AccountsPage } from './pages/AccountsPage';
+import { AcceptInvitePage } from './pages/AcceptInvitePage';
+import { LoginPage } from './pages/LoginPage';
+import { RegisterPage } from './pages/RegisterPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 
 export type WorkspaceTab =
   | 'connectors'
@@ -29,20 +35,76 @@ export type WorkspaceTab =
   | 'packs'
   | 'knowledge'
   | 'identity'
+  | 'accounts'
   | 'audit';
+
+const VALID_HUB_TABS: WorkspaceTab[] = [
+  'connectors',
+  'submissions',
+  'packs',
+  'knowledge',
+  'identity',
+  'accounts',
+  'audit',
+];
+
+function readHubTabFromHash(fallback: WorkspaceTab): WorkspaceTab {
+  if (typeof window === 'undefined') return fallback;
+  const raw = window.location.hash.replace(/^#\/?/, '').split('?')[0] as WorkspaceTab;
+  return VALID_HUB_TABS.includes(raw) ? raw : fallback;
+}
+
+// Single-flight refresh promise prevents React 19 StrictMode double-mount from triggering RT replay revocation.
+let hubRefreshInFlight: Promise<{ access_token?: string } | null> | null = null;
+
+function refreshHubSessionOnce() {
+  if (!hubRefreshInFlight) {
+    hubRefreshInFlight = fetch('/hub/api/api/v1/auth/refresh', {
+      method: 'POST',
+      credentials: 'include',
+    })
+      .then(async (resp) => (resp.ok ? resp.json().catch(() => null) : null))
+      .catch(() => null)
+      .finally(() => {
+        setTimeout(() => {
+          hubRefreshInFlight = null;
+        }, 0);
+      });
+  }
+  return hubRefreshInFlight;
+}
 
 export interface AppProps {
   client?: ControlPlaneClient;
   initialTab?: WorkspaceTab;
+  requireLogin?: boolean;
 }
 
-export function App({ client: injectedClient, initialTab = 'connectors' }: AppProps) {
+export function App({
+  client: injectedClient,
+  initialTab = 'connectors',
+  requireLogin = !injectedClient,
+}: AppProps) {
+  // Access Token lives strictly in React memory; HttpOnly SameSite=Lax cookie restores session via /refresh.
+  const [authToken, setAuthToken] = useState<string | null>(() =>
+    !requireLogin ? 'bypass' : null,
+  );
+  const [sessionChecked, setSessionChecked] = useState(!requireLogin);
+  const [isDemoSession, setIsDemoSession] = useState(false);
+  const [inviteDismissed, setInviteDismissed] = useState(false);
+  const [regDismissed, setRegDismissed] = useState(false);
+  const [resetDismissed, setResetDismissed] = useState(false);
+  const [showRegister, setShowRegister] = useState(false);
+  const [loginPrefill, setLoginPrefill] = useState<{
+    tenantId?: string;
+    email?: string;
+  } | null>(null);
   const { t } = useI18n();
   const client = useMemo(
     () =>
       injectedClient ??
       createControlClient({
-        baseUrl: import.meta.env.VITE_HUB_CONTROL_URL ?? '',
+        baseUrl: import.meta.env.VITE_HUB_CONTROL_URL ?? '/hub/api',
         mode: import.meta.env.VITE_HUB_CONTROL_MODE === 'live' ? 'live' : 'demo',
         fallbackToDemoOnNetworkError: true,
         initialHubEnv: 'prod',
@@ -50,7 +112,22 @@ export function App({ client: injectedClient, initialTab = 'connectors' }: AppPr
     [injectedClient],
   );
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>(initialTab);
+  const [activeTab, setActiveTabState] = useState<WorkspaceTab>(() =>
+    readHubTabFromHash(initialTab),
+  );
+  const setActiveTab = useCallback((tab: WorkspaceTab) => {
+    setActiveTabState(tab);
+    if (typeof window !== 'undefined' && window.location.hash !== `#/${tab}`) {
+      window.history.replaceState(null, '', `#/${tab}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onHash = () => setActiveTabState(readHubTabFromHash(initialTab));
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [initialTab]);
   const [status, setStatus] = useState<HubStatusSummaryDTO | null>(null);
   const [mode, setMode] = useState<'live' | 'demo'>(client.getMode());
 
@@ -75,13 +152,155 @@ export function App({ client: injectedClient, initialTab = 'connectors' }: AppPr
     void refreshStatus();
   };
 
+  // Detect one-time invite link: ?invite_id=...&token=...
+  const inviteParams = useMemo(() => {
+    if (typeof window === 'undefined') return null;
+    const sp = new URLSearchParams(window.location.search);
+    const inviteId = sp.get('invite_id');
+    const token = sp.get('token');
+    if (inviteId && token) {
+      return { inviteId, token, tenantId: sp.get('tenant_id') ?? undefined };
+    }
+    return null;
+  }, []);
+
+  // Detect one-time enterprise registration link: ?reg_id=...&token=...
+  const regParams = useMemo(() => {
+    if (typeof window === 'undefined') return null;
+    const sp = new URLSearchParams(window.location.search);
+    const regId = sp.get('reg_id');
+    const token = sp.get('token');
+    if (regId && token) {
+      return { regId, token };
+    }
+    return null;
+  }, []);
+
+  // Detect one-time password reset link: ?reset_id=...&token=...
+  const resetParams = useMemo(() => {
+    if (typeof window === 'undefined') return null;
+    const sp = new URLSearchParams(window.location.search);
+    const resetId = sp.get('reset_id');
+    const token = sp.get('token');
+    if (resetId && token) {
+      return { resetId, token };
+    }
+    return null;
+  }, []);
+
+  useEffect(() => {
+    if (
+      !requireLogin ||
+      (inviteParams && !inviteDismissed) ||
+      (regParams && !regDismissed) ||
+      (resetParams && !resetDismissed) ||
+      showRegister
+    ) {
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const data = await refreshHubSessionOnce();
+        if (!cancelled && data?.access_token) {
+          client.configure({ mode: 'live', adminToken: data.access_token });
+          setAuthToken(data.access_token);
+          setMode('live');
+        }
+      } finally {
+        if (!cancelled) setSessionChecked(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [client, requireLogin, inviteParams, inviteDismissed, regParams, regDismissed, resetParams, resetDismissed, showRegister]);
+
+  if (resetParams && !resetDismissed) {
+    return (
+      <ResetPasswordPage
+        resetId={resetParams.resetId}
+        token={resetParams.token}
+        onDone={(info) => {
+          window.history.replaceState({}, '', window.location.pathname);
+          if (info) {
+            setLoginPrefill({ tenantId: info.tenantId, email: info.email });
+          }
+          setResetDismissed(true);
+        }}
+      />
+    );
+  }
+
+  if ((regParams && !regDismissed) || showRegister) {
+    return (
+      <RegisterPage
+        initialRegId={regParams && !regDismissed ? regParams.regId : undefined}
+        initialToken={regParams && !regDismissed ? regParams.token : undefined}
+        onBackToLogin={() => {
+          if (regParams) {
+            window.history.replaceState({}, '', window.location.pathname);
+          }
+          setRegDismissed(true);
+          setShowRegister(false);
+        }}
+      />
+    );
+  }
+
+  if (inviteParams && !inviteDismissed) {
+    return (
+      <AcceptInvitePage
+        inviteId={inviteParams.inviteId}
+        token={inviteParams.token}
+        tenantId={inviteParams.tenantId}
+        onDone={(activated) => {
+          window.history.replaceState({}, '', window.location.pathname);
+          if (activated) {
+            setLoginPrefill({
+              tenantId: activated.tenantId,
+              email: activated.email,
+            });
+          }
+          setInviteDismissed(true);
+        }}
+      />
+    );
+  }
+
+  if (requireLogin && !sessionChecked && !isDemoSession) {
+    return null;
+  }
+
+  if (requireLogin && !authToken && !isDemoSession) {
+    return (
+      <LoginPage
+        defaultTenantId={loginPrefill?.tenantId}
+        defaultEmail={loginPrefill?.email}
+        onLoginSuccess={({ accessToken }) => {
+          setAuthToken(accessToken);
+          setIsDemoSession(false);
+          client.configure({ mode: 'live', adminToken: accessToken });
+          setMode('live');
+          void refreshStatus();
+        }}
+        onEnterDemo={() => {
+          setIsDemoSession(true);
+          client.configure({ mode: 'demo' });
+          setMode('demo');
+        }}
+        onOpenRegister={() => setShowRegister(true)}
+      />
+    );
+  }
+
   return (
     <div className="console-shell">
       {/* Left Sidebar Navigation */}
       <aside className="sidebar" aria-label={t('app.nav.aria')}>
         <div className="sidebar-brand">
           <img
-            src="/icon.svg"
+            src={`${import.meta.env.BASE_URL}icon.svg`}
             alt=""
             width={34}
             height={34}
@@ -142,6 +361,16 @@ export function App({ client: injectedClient, initialTab = 'connectors' }: AppPr
           >
             <BookOpen size={16} />
             <span>{t('app.nav.knowledge')}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeTab === 'accounts' ? 'active' : ''}`}
+            onClick={() => setActiveTab('accounts')}
+            aria-current={activeTab === 'accounts' ? 'page' : undefined}
+          >
+            <UserPlus size={16} />
+            <span>账号与邀请</span>
           </button>
 
           <button
@@ -257,6 +486,12 @@ export function App({ client: injectedClient, initialTab = 'connectors' }: AppPr
           )}
           {activeTab === 'knowledge' && (
             <KnowledgeBasePage client={client} onDataMutated={refreshStatus} />
+          )}
+          {activeTab === 'accounts' && (
+            <AccountsPage
+              accessToken={authToken === 'bypass' ? null : authToken}
+              mode={mode}
+            />
           )}
           {activeTab === 'identity' && (
             <IdentityOpsPage client={client} onDataMutated={refreshStatus} />

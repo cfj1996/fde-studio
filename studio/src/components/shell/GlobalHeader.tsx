@@ -6,6 +6,7 @@ import {
   type PackValidationError,
 } from '../../types/packContract';
 import { LanguageSwitcher, useI18n } from '../../i18n';
+import type { StudioAuthSession } from '../../auth/studioAuth';
 
 export interface GlobalHeaderProps {
   pack: BusinessPack;
@@ -14,6 +15,9 @@ export interface GlobalHeaderProps {
   diagnostics: PackValidationError[];
   isSyncingHub?: boolean;
   aiDrawerOpen?: boolean;
+  authSession?: StudioAuthSession | null;
+  onOpenAuth?: () => void;
+  onLogout?: () => void;
   onOpenLauncher?: () => void;
   onOpenDiagnostics: () => void;
   onSyncHubCatalog: () => void;
@@ -43,6 +47,9 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({
   diagnostics,
   isSyncingHub = false,
   aiDrawerOpen = false,
+  authSession = null,
+  onOpenAuth,
+  onLogout,
   onOpenLauncher,
   onOpenDiagnostics,
   onSyncHubCatalog,
@@ -100,7 +107,7 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({
             }}
           >
             <img
-              src="/icon.svg"
+              src={`${import.meta.env.BASE_URL}icon.svg`}
               alt="FDE Studio"
               width={32}
               height={32}
@@ -109,7 +116,7 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({
           </button>
         ) : (
           <img
-            src="/icon.svg"
+            src={`${import.meta.env.BASE_URL}icon.svg`}
             alt="FDE Studio"
             width={32}
             height={32}
@@ -215,6 +222,45 @@ export const GlobalHeader: React.FC<GlobalHeaderProps> = ({
         >
           {t('header.preSubmit')}
         </button>
+
+        {authSession ? (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span
+              className={authSession.mode === 'password' ? 'pill pill-ok' : 'pill pill-info'}
+              data-testid="header-auth-badge"
+              title={
+                authSession.mode === 'password' && authSession.user
+                  ? `${authSession.user.email} (${authSession.user.tenant_id})`
+                  : `令牌直连 · ${authSession.hubUrl}`
+              }
+            >
+              {authSession.mode === 'password' && authSession.user
+                ? `${authSession.user.display_name || authSession.user.email} · ${authSession.user.role}`
+                : '令牌直连'}
+            </span>
+            {onLogout && (
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                data-testid="header-logout-btn"
+                onClick={onLogout}
+              >
+                退出
+              </button>
+            )}
+          </div>
+        ) : (
+          onOpenAuth && (
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              data-testid="header-login-btn"
+              onClick={onOpenAuth}
+            >
+              登录 Hub
+            </button>
+          )
+        )}
 
         <LanguageSwitcher />
       </div>

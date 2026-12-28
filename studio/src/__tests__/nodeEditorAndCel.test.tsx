@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { setLocale } from '../i18n';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import {
   DRAFT_VERSION_SENTINEL,
@@ -221,6 +222,14 @@ const TEST_DEPS_LOCK: PackDepsLock = {
     },
   },
 };
+
+beforeAll(() => {
+  setLocale('en-US');
+});
+
+afterAll(() => {
+  setLocale('zh-CN');
+});
 
 afterEach(() => {
   vi.useRealTimers();

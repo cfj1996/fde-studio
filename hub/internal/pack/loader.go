@@ -763,6 +763,59 @@ func (p *Pack) ResolvePackRef(refName string) (PackRef, bool) {
 	return PackRef{}, false
 }
 
+// ResolveGlobalKBRef looks up a declared GlobalKBRef by doc_id.
+func (p *Pack) ResolveGlobalKBRef(docID string) (GlobalKBRef, bool) {
+	if p == nil {
+		return GlobalKBRef{}, false
+	}
+	needle := strings.TrimSpace(docID)
+	if needle == "" {
+		return GlobalKBRef{}, false
+	}
+	for _, ref := range p.GlobalKBRefs {
+		if strings.TrimSpace(ref.DocID) == needle {
+			return ref, true
+		}
+	}
+	return GlobalKBRef{}, false
+}
+
+// ParseSourceDocRef parses a GuardrailRule.SourceDocRef into (scope, docID, anchor).
+// Supported forms:
+//   - "global://<doc_id>[#<anchor>]" -> scope "global"
+//   - "pack://<doc_id>[#<anchor>]"   -> scope "pack"
+//   - "<doc_id>[#<anchor>]"          -> scope "pack" (backward-compatible default)
+// Any other URI scheme (e.g. "http://") or empty doc_id returns an error.
+func ParseSourceDocRef(raw string) (scope, docID, anchor string, err error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", "", "", nil
+	}
+	var rest string
+	switch {
+	case strings.HasPrefix(trimmed, "global://"):
+		scope = "global"
+		rest = strings.TrimPrefix(trimmed, "global://")
+	case strings.HasPrefix(trimmed, "pack://"):
+		scope = "pack"
+		rest = strings.TrimPrefix(trimmed, "pack://")
+	case strings.Contains(trimmed, "://"):
+		return "", "", "", fmt.Errorf("unsupported source_doc_ref scheme in %q (must be global://, pack://, or unprefixed)", trimmed)
+	default:
+		scope = "pack"
+		rest = trimmed
+	}
+	parts := strings.SplitN(rest, "#", 2)
+	docID = strings.TrimSpace(parts[0])
+	if len(parts) == 2 {
+		anchor = strings.TrimSpace(parts[1])
+	}
+	if docID == "" {
+		return "", "", "", fmt.Errorf("source_doc_ref %q must specify a non-empty doc_id", trimmed)
+	}
+	return scope, docID, anchor, nil
+}
+
 // ParseCrossPackCall extracts (packRef, exportID, isCrossPack) from a StepSpec.
 func ParseCrossPackCall(step StepSpec) (string, string, bool) {
 	if strings.TrimSpace(step.PackRef) != "" || strings.TrimSpace(step.ExportID) != "" {
@@ -853,6 +906,27 @@ func ValidatePackWithOptions(p *Pack, opts ValidateOptions) []ValidationError {
 	}
 	if cycle := detectCrossPackCycle(p, opts.DepsLock); len(cycle) > 0 {
 		addErr(ErrCodeCrossPackCycle, "pack_refs", fmt.Sprintf("cross-pack dependency cycle detected: %s", strings.Join(cycle, " -> ")))
+	}
+
+	// 2b. GlobalKBRefs validation (data-model.md §6)
+	seenGlobalKB := make(map[string]struct{}, len(p.GlobalKBRefs))
+	for i, ref := range p.GlobalKBRefs {
+		gPath := fmt.Sprintf("global_kb_refs[%d]", i)
+		docID := strings.TrimSpace(ref.DocID)
+		if docID == "" {
+			addErr(ErrCodeInvalidGlobalKBRef, gPath+".doc_id", "global_kb_ref.doc_id is required")
+		} else {
+			if _, dup := seenGlobalKB[docID]; dup {
+				addErr(ErrCodeInvalidGlobalKBRef, gPath+".doc_id", fmt.Sprintf("duplicate global_kb_ref doc_id %q", docID))
+			}
+			seenGlobalKB[docID] = struct{}{}
+		}
+		if ref.BaseRevision < 0 {
+			addErr(ErrCodeInvalidGlobalKBRef, gPath+".base_revision", fmt.Sprintf("global_kb_ref.base_revision (%d) must be >= 0", ref.BaseRevision))
+		}
+		if ref.OverridePolicy != "" && ref.OverridePolicy != GlobalKBPolicyLocked && ref.OverridePolicy != GlobalKBPolicyOverridable {
+			addErr(ErrCodeInvalidGlobalKBRef, gPath+".override_policy", fmt.Sprintf("invalid override_policy %q (must be locked or overridable)", ref.OverridePolicy))
+		}
 	}
 
 	// 3. SystemConnectors validation
@@ -978,6 +1052,29 @@ func ValidatePackWithOptions(p *Pack, opts ValidateOptions) []ValidationError {
 			validatePipelineWithOptions(p, cap.QueryPipeline, capPath+".query_pipeline", opts, &pipeMutations, &errs)
 			if mutationCount+pipeMutations > 1 {
 				addErr(ErrCodeMultipleWriteEndpoints, capPath, "strict single-write-endpoint rule violated: capability cannot invoke multiple mutation endpoints")
+			}
+		}
+
+		// Guardrails source_doc_ref validation (supports global://, pack://, and backward-compatible unprefixed refs)
+		for gi, gr := range cap.Guardrails {
+			rawRef := strings.TrimSpace(gr.SourceDocRef)
+			if rawRef == "" {
+				continue
+			}
+			gPath := fmt.Sprintf("%s.guardrails[%d].source_doc_ref", capPath, gi)
+			scope, docID, _, err := ParseSourceDocRef(rawRef)
+			if err != nil {
+				addErr(ErrCodeInvalidSourceDocRef, gPath, err.Error())
+				continue
+			}
+			if scope == "global" {
+				if _, ok := p.ResolveGlobalKBRef(docID); !ok {
+					addErr(ErrCodeInvalidSourceDocRef, gPath, fmt.Sprintf("global source_doc_ref %q references undeclared global_kb_refs doc_id %q", rawRef, docID))
+				}
+			} else if strings.HasPrefix(rawRef, "pack://") {
+				if _, ok := p.KnowledgeDocs[docID]; !ok {
+					addErr(ErrCodeInvalidSourceDocRef, gPath, fmt.Sprintf("pack source_doc_ref %q references undeclared knowledge_docs doc_id %q", rawRef, docID))
+				}
 			}
 		}
 

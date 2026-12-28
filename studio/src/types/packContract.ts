@@ -285,6 +285,15 @@ export interface TriggerSpec {
   recipients?: string[];
 }
 
+export type GlobalKBOverridePolicy = 'locked' | 'overridable';
+
+export interface GlobalKBRef {
+  doc_id: string;
+  base_revision: number;
+  override_policy?: GlobalKBOverridePolicy;
+  linked_capabilities?: string[];
+}
+
 export interface BusinessPack {
   manifest: PackManifest;
   connector_refs?: string[];
@@ -295,6 +304,7 @@ export interface BusinessPack {
   exports?: Record<string, ExportedNode>;
   surfaces?: Record<string, A2UISurface>;
   knowledge_docs?: Record<string, KnowledgeDocSpec>;
+  global_kb_refs?: GlobalKBRef[];
   triggers?: TriggerSpec[];
 }
 

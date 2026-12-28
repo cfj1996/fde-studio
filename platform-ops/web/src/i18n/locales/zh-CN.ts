@@ -13,10 +13,7 @@ export const zhCN = {
   'header.roleLabel': '厂商角色',
   'header.roleSelectAria': '切换厂商角色',
   'header.modeGroupAria': 'API 运行模式',
-  'header.modeDemo': 'Demo 模式',
   'header.modeLive': 'Live API',
-  'header.privacyNotice': '严禁查看客户业务明文与内网私钥 · 仅汇总计量与健康指标',
-  'header.isolationTag': '与客户侧 admin-console 物理隔离 · 零 Prompt 落库',
   'header.langSwitchAria': '切换界面语言',
 
   // App toasts & errors
@@ -36,10 +33,6 @@ export const zhCN = {
   'sidebar.billing.sub': 'Metering & Circuit-Breaker',
   'sidebar.distribution.label': '能力包分发与审计',
   'sidebar.distribution.sub': 'Packs & Vendor Audit',
-  'sidebar.footerTitle': '边界隔离声明',
-  'sidebar.footerBodyPrefix': '独立运行于 ',
-  'sidebar.footerBodyMid': ' 控制面，与客户侧 ',
-  'sidebar.footerBodySuffix': ' 物理隔离，无客户业务库连接权限。',
 
   // Tenants Page
   'tenants.sectionAria': '租户与开通管理',

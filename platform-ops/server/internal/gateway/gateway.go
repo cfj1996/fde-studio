@@ -113,6 +113,11 @@ func (g *Gateway) HandleChatCompletions(w http.ResponseWriter, r *http.Request) 
 		requestedModel = "tier:" + store.TierStrong
 	}
 
+	if strings.HasPrefix(requestedModel, "scene:") {
+		g.handleSceneChatCompletions(w, r, ten, payload, strings.TrimPrefix(requestedModel, "scene:"))
+		return
+	}
+
 	candidates, policy, resolvedTier, err := g.resolveCandidates(ctx, ten, requestedModel)
 	if err != nil {
 		writeOpenAIError(w, http.StatusServiceUnavailable, "routing_error", "NO_AVAILABLE_PROVIDER", err.Error())

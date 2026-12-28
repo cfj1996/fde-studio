@@ -1,5 +1,14 @@
 import React, { useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { setLocale } from '../i18n';
+
+beforeAll(() => {
+  setLocale('en-US');
+});
+
+afterAll(() => {
+  setLocale('zh-CN');
+});
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { computeSha256Sri } from '@fde-studio/ui';
 import {

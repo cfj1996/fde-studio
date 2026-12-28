@@ -41,7 +41,77 @@ const (
 	InviteStatusAccepted = "accepted"
 	InviteStatusExpired  = "expired"
 	InviteStatusRevoked  = "revoked"
+
+	OperatorStatusActive   = "active"
+	OperatorStatusDisabled = "disabled"
+
+	RegistrationStatusLinkIssued    = "link_issued"
+	RegistrationStatusPendingReview = "pending_review"
+	RegistrationStatusApproved      = "approved"
+	RegistrationStatusRejected      = "rejected"
+	RegistrationStatusRevoked       = "revoked"
+
+	RegistrationSourceSelfService = "self_service"
+	RegistrationSourceOpsAssisted = "ops_assisted"
 )
+
+// EnterpriseRegistration tracks the redesigned enterprise onboarding lifecycle:
+//
+//	register (company + email) -> registration link -> complete registration -> ops review -> login.
+//
+// Security invariants:
+//   - TokenHash stores ONLY the SHA-256 hex digest of the one-time registration token.
+//   - PasswordHash stores ONLY the bcrypt digest chosen during registration completion.
+type EnterpriseRegistration struct {
+	RegID        string     `json:"reg_id"`
+	CompanyName  string     `json:"company_name"`
+	Email        string     `json:"email"`
+	TokenHash    string     `json:"-"`
+	Source       string     `json:"source"`
+	Status       string     `json:"status"`
+	DisplayName  string     `json:"display_name,omitempty"`
+	PasswordHash string     `json:"-"`
+	ExpiresAt    time.Time  `json:"expires_at"`
+	RegisteredAt *time.Time `json:"registered_at,omitempty"`
+	ReviewedBy   string     `json:"reviewed_by,omitempty"`
+	ReviewedAt   *time.Time `json:"reviewed_at,omitempty"`
+	RejectReason string     `json:"reject_reason,omitempty"`
+	TenantID     string     `json:"tenant_id,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+}
+
+// VendorOperator represents a platform vendor operator account in fde_ops.
+// Strictly isolated from customer enterprise accounts.
+type VendorOperator struct {
+	OperatorID   string     `json:"operator_id"`
+	Username     string     `json:"username"`
+	Email        string     `json:"email,omitempty"`
+	DisplayName  string     `json:"display_name,omitempty"`
+	PasswordHash string     `json:"-"`
+	Role         string     `json:"role"`
+	Status       string     `json:"status"`
+	LastLoginAt  *time.Time `json:"last_login_at,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+}
+
+// VendorSession represents a rotating refresh token session for a vendor operator.
+type VendorSession struct {
+	SessionID        string     `json:"session_id"`
+	FamilyID         string     `json:"family_id"`
+	OperatorID       string     `json:"operator_id"`
+	Role             string     `json:"role"`
+	RefreshTokenHash string     `json:"-"`
+	DeviceName       string     `json:"device_name,omitempty"`
+	UserAgent        string     `json:"user_agent,omitempty"`
+	IPAddr           string     `json:"ip_addr,omitempty"`
+	LastActiveAt     time.Time  `json:"last_active_at"`
+	ExpiresAt        time.Time  `json:"expires_at"`
+	RotatedAt        *time.Time `json:"rotated_at,omitempty"`
+	RevokedAt        *time.Time `json:"revoked_at,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
+}
 
 // Tenant represents an enterprise customer or subsidiary provisioned in the Vendor Control Plane.
 type Tenant struct {

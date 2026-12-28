@@ -4,3 +4,6 @@ src-tauri/target/
 coverage/
 .vite/
 *.local
+.fde-local.json
+.fde/index.sqlite*
+.fde/remote-repos/

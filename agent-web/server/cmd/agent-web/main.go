@@ -35,14 +35,14 @@ type Config struct {
 
 func loadConfigFromEnv() Config {
 	return Config{
-		ListenAddr:    envOrDefault("AGENT_WEB_ADDR", ":8090"),
-		HubBaseURL:    envOrDefault("ENTERPRISE_HUB_URL", "http://127.0.0.1:8080"),
+		ListenAddr:    envOrDefault("AGENT_WEB_ADDR", ":8092"),
+		HubBaseURL:    envOrDefault("ENTERPRISE_HUB_URL", "http://127.0.0.1:8090"),
 		HubToken:      envOrDefault("HUB_ACCESS_TOKEN", "dev-read-stage-token"),
 		LLMBaseURL:    strings.TrimSpace(os.Getenv("LLM_BASE_URL")),
 		LLMAPIKey:     strings.TrimSpace(os.Getenv("LLM_API_KEY")),
 		LLMModel:      envOrDefault("LLM_MODEL", "gpt-4o-mini"),
 		StaticDir:     strings.TrimSpace(os.Getenv("AGENT_WEB_STATIC_DIR")),
-		WebBaseURL:    envOrDefault("AGENT_WEB_BASE_URL", "http://127.0.0.1:8090"),
+		WebBaseURL:    envOrDefault("AGENT_WEB_BASE_URL", "http://127.0.0.1:8092/agent"),
 		SecureCookies: strings.EqualFold(strings.TrimSpace(os.Getenv("AGENT_WEB_SECURE_COOKIES")), "true"),
 	}
 }
@@ -52,6 +52,31 @@ func envOrDefault(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func stripServicePrefix(next http.Handler, prefixes ...string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, p := range prefixes {
+			if r.URL.Path == p || strings.HasPrefix(r.URL.Path, p+"/") {
+				r2 := r.Clone(r.Context())
+				trimmed := strings.TrimPrefix(r.URL.Path, p)
+				if trimmed == "" {
+					trimmed = "/"
+				}
+				r2.URL.Path = trimmed
+				if r.URL.RawPath != "" {
+					rawTrimmed := strings.TrimPrefix(r.URL.RawPath, p)
+					if rawTrimmed == "" {
+						rawTrimmed = "/"
+					}
+					r2.URL.RawPath = rawTrimmed
+				}
+				next.ServeHTTP(w, r2)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // App bundles all wired subsystems of the agent-web server.
@@ -229,7 +254,7 @@ func main() {
 
 	httpSrv := &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           app.HTTPAPI,
+		Handler:           stripServicePrefix(app.HTTPAPI, "/agent/api", "/agent"),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

@@ -931,4 +931,121 @@ func TestValidatePack_InvalidHandoffEdge(t *testing.T) {
 	}
 }
 
+func TestGlobalKBRefsAndSourceDocRefValidation(t *testing.T) {
+	// 1. ParseSourceDocRef supports global://, pack://, and backward-compatible unprefixed refs.
+	scope, docID, anchor, err := ParseSourceDocRef("global://refund-compliance-2026#section-1")
+	if err != nil || scope != "global" || docID != "refund-compliance-2026" || anchor != "section-1" {
+		t.Fatalf("ParseSourceDocRef(global) = (%q,%q,%q,%v)", scope, docID, anchor, err)
+	}
+	scope, docID, anchor, err = ParseSourceDocRef("pack://local-rule#sec-2")
+	if err != nil || scope != "pack" || docID != "local-rule" || anchor != "sec-2" {
+		t.Fatalf("ParseSourceDocRef(pack) = (%q,%q,%q,%v)", scope, docID, anchor, err)
+	}
+	scope, docID, anchor, err = ParseSourceDocRef("legacy-rule#s3")
+	if err != nil || scope != "pack" || docID != "legacy-rule" || anchor != "s3" {
+		t.Fatalf("ParseSourceDocRef(legacy) = (%q,%q,%q,%v)", scope, docID, anchor, err)
+	}
+	if _, _, _, err := ParseSourceDocRef("http://evil.local/doc#s1"); err == nil {
+		t.Fatal("expected ParseSourceDocRef to reject unknown http:// scheme")
+	}
+	if _, _, _, err := ParseSourceDocRef("global://#missing-doc"); err == nil {
+		t.Fatal("expected ParseSourceDocRef to reject empty doc_id")
+	}
+
+	// 2. Valid YAML pack with global_kb_refs + global:// and pack:// guardrail source_doc_ref.
+	rawYAML := `
+manifest:
+  id: mall-aftersales
+  namespace: mall
+  version: "1.0.0"
+global_kb_refs:
+  - doc_id: refund-compliance-2026
+    base_revision: 5
+    override_policy: locked
+    linked_capabilities:
+      - mall.orders.refund
+connectors:
+  mall-api:
+    env: dev
+    base_url: http://mall.internal:8080
+    auth_mode: service_account
+    endpoints:
+      get_order:
+        method: GET
+        path: /api/orders/{id}
+        kind: query
+knowledge_docs:
+  local-refund-guide:
+    doc_id: local-refund-guide
+    title: Local Refund Guide
+    required_permissions:
+      connector_id: mall-api
+      keys: ["order:refund"]
+    content: Local guidance
+capabilities:
+  mall.orders.refund:
+    name: Refund Order
+    query_pipeline:
+      timeout: 5s
+      steps:
+        - id: fetch
+          op: call
+          call: mall-api.get_order
+    guardrails:
+      - id: g_global
+        expr: "draft.amount <= 500"
+        message: "exceeds company limit"
+        source_doc_ref: "global://refund-compliance-2026#section-1"
+      - id: g_pack
+        expr: "draft.reason != ''"
+        message: "reason required"
+        source_doc_ref: "pack://local-refund-guide#section-2"
+      - id: g_legacy
+        expr: "draft.order_id != ''"
+        message: "order_id required"
+        source_doc_ref: "local-refund-guide#section-3"
+`
+	p, err := LoadPackFromBytes([]byte(rawYAML))
+	if err != nil {
+		t.Fatalf("LoadPackFromBytes error = %v", err)
+	}
+	if len(p.GlobalKBRefs) != 1 || p.GlobalKBRefs[0].DocID != "refund-compliance-2026" ||
+		p.GlobalKBRefs[0].BaseRevision != 5 || p.GlobalKBRefs[0].OverridePolicy != GlobalKBPolicyLocked {
+		t.Fatalf("unexpected GlobalKBRefs parsed: %+v", p.GlobalKBRefs)
+	}
+	if errs := ValidatePack(p); len(errs) != 0 {
+		t.Fatalf("expected valid pack with global_kb_refs and global:// / pack:// refs, got %+v", errs)
+	}
+
+	// 3. Invalid GlobalKBRefs and invalid source_doc_ref must fail validation.
+	bad := validMinimalPack()
+	bad.GlobalKBRefs = []GlobalKBRef{
+		{DocID: "", BaseRevision: 1},
+		{DocID: "dup-doc", BaseRevision: -1, OverridePolicy: "unknown_policy"},
+		{DocID: "dup-doc", BaseRevision: 2, OverridePolicy: GlobalKBPolicyOverridable},
+	}
+	capSpec := bad.Capabilities["store.replenish.submit"]
+	capSpec.Guardrails = []GuardrailRule{
+		{ID: "bad_global", Expr: "true", Message: "m", SourceDocRef: "global://undeclared-global#s1"},
+		{ID: "bad_pack", Expr: "true", Message: "m", SourceDocRef: "pack://undeclared-pack#s1"},
+		{ID: "bad_scheme", Expr: "true", Message: "m", SourceDocRef: "https://evil.example/doc"},
+	}
+	bad.Capabilities["store.replenish.submit"] = capSpec
+
+	errs := ValidatePack(bad)
+	if !hasErrorCode(errs, ErrCodeInvalidGlobalKBRef) {
+		t.Fatalf("expected %s for invalid global_kb_refs, got %+v", ErrCodeInvalidGlobalKBRef, errs)
+	}
+	srcErrCount := 0
+	for _, e := range errs {
+		if e.Code == ErrCodeInvalidSourceDocRef {
+			srcErrCount++
+		}
+	}
+	if srcErrCount < 3 {
+		t.Fatalf("expected >= 3 %s errors (undeclared global://, undeclared pack://, bad scheme), got %d: %+v", ErrCodeInvalidSourceDocRef, srcErrCount, errs)
+	}
+}
+
+
 

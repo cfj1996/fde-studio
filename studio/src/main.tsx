@@ -7,7 +7,7 @@ import './styles.css';
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <I18nProvider>
-      <App />
+      <App requireLogin initialTenants={[]} />
     </I18nProvider>
   </React.StrictMode>,
 );

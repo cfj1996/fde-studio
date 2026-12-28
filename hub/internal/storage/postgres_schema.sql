@@ -200,9 +200,13 @@ CREATE TABLE IF NOT EXISTS pack_submissions (
 CREATE INDEX IF NOT EXISTS idx_pack_submissions_status_submitted ON pack_submissions (status, submitted_at DESC);
 CREATE INDEX IF NOT EXISTS idx_pack_submissions_pack_id ON pack_submissions (pack_id, submitted_at DESC);
 
--- 9. Independent Governed Rule KB Documents (decoupled from BusinessPack code versions & rollbacks).
+-- 9. Independent Governed Rule KB Documents (multi-tenant composite PK, decoupled from BusinessPack code versions & rollbacks).
 CREATE TABLE IF NOT EXISTS rule_documents (
-    doc_id               TEXT PRIMARY KEY,
+    tenant_id            TEXT NOT NULL DEFAULT 'default',
+    doc_id               TEXT NOT NULL,
+    scope                TEXT NOT NULL DEFAULT 'global' CHECK (scope IN ('global', 'pack')),
+    category             TEXT NOT NULL DEFAULT 'general',
+    override_policy      TEXT NOT NULL DEFAULT 'overridable' CHECK (override_policy IN ('locked', 'overridable')),
     title                TEXT NOT NULL DEFAULT '',
     revision             INTEGER NOT NULL DEFAULT 1,
     content              TEXT NOT NULL DEFAULT '',
@@ -216,16 +220,14 @@ CREATE TABLE IF NOT EXISTS rule_documents (
     updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     search_tsv           TSVECTOR GENERATED ALWAYS AS (
         to_tsvector('simple', coalesce(title, '') || ' ' || coalesce(content, ''))
-    ) STORED
+    ) STORED,
+    PRIMARY KEY (tenant_id, doc_id)
 );
-
-CREATE INDEX IF NOT EXISTS idx_rule_documents_search_tsv ON rule_documents USING GIN (search_tsv);
-CREATE INDEX IF NOT EXISTS idx_rule_documents_entities ON rule_documents USING GIN (linked_entities);
-CREATE INDEX IF NOT EXISTS idx_rule_documents_capabilities ON rule_documents USING GIN (linked_capabilities);
 
 -- 10. Immutable Rule KB Revision Audit History.
 CREATE TABLE IF NOT EXISTS rule_document_revisions (
-    doc_id               TEXT NOT NULL REFERENCES rule_documents(doc_id) ON DELETE CASCADE,
+    tenant_id            TEXT NOT NULL DEFAULT 'default',
+    doc_id               TEXT NOT NULL,
     revision             INTEGER NOT NULL,
     title                TEXT NOT NULL DEFAULT '',
     content              TEXT NOT NULL DEFAULT '',
@@ -238,8 +240,129 @@ CREATE TABLE IF NOT EXISTS rule_document_revisions (
     change_note          TEXT NOT NULL DEFAULT '',
     updated_by           TEXT NOT NULL DEFAULT '',
     updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (doc_id, revision)
+    PRIMARY KEY (tenant_id, doc_id, revision),
+    CONSTRAINT fk_rule_document_revisions_doc
+        FOREIGN KEY (tenant_id, doc_id)
+        REFERENCES rule_documents(tenant_id, doc_id)
+        ON DELETE CASCADE
 );
+
+-- Idempotent upgrade path for pre-004 databases.
+ALTER TABLE rule_documents ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE rule_documents ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT 'global';
+ALTER TABLE rule_documents ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'general';
+ALTER TABLE rule_documents ADD COLUMN IF NOT EXISTS override_policy TEXT NOT NULL DEFAULT 'overridable';
+ALTER TABLE rule_document_revisions ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+
+DO $$
+DECLARE
+    doc_pk_cols TEXT;
+    rev_pk_cols TEXT;
+    pk_name     TEXT;
+    fk_rec      RECORD;
+BEGIN
+    SELECT string_agg(a.attname, ',' ORDER BY u.ord)
+      INTO doc_pk_cols
+      FROM pg_constraint c
+      CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY AS u(attnum, ord)
+      JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = u.attnum
+     WHERE c.conrelid = 'rule_documents'::regclass AND c.contype = 'p';
+
+    IF doc_pk_cols IS DISTINCT FROM 'tenant_id,doc_id' THEN
+        FOR fk_rec IN
+            SELECT conname FROM pg_constraint
+             WHERE conrelid = 'rule_document_revisions'::regclass
+               AND confrelid = 'rule_documents'::regclass
+               AND contype = 'f'
+        LOOP
+            EXECUTE format('ALTER TABLE rule_document_revisions DROP CONSTRAINT IF EXISTS %I', fk_rec.conname);
+        END LOOP;
+
+        SELECT conname INTO pk_name
+          FROM pg_constraint
+         WHERE conrelid = 'rule_documents'::regclass AND contype = 'p'
+         LIMIT 1;
+        IF pk_name IS NOT NULL THEN
+            EXECUTE format('ALTER TABLE rule_documents DROP CONSTRAINT %I', pk_name);
+        END IF;
+
+        ALTER TABLE rule_documents ADD CONSTRAINT rule_documents_pkey PRIMARY KEY (tenant_id, doc_id);
+    END IF;
+
+    SELECT string_agg(a.attname, ',' ORDER BY u.ord)
+      INTO rev_pk_cols
+      FROM pg_constraint c
+      CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY AS u(attnum, ord)
+      JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = u.attnum
+     WHERE c.conrelid = 'rule_document_revisions'::regclass AND c.contype = 'p';
+
+    IF rev_pk_cols IS DISTINCT FROM 'tenant_id,doc_id,revision' THEN
+        SELECT conname INTO pk_name
+          FROM pg_constraint
+         WHERE conrelid = 'rule_document_revisions'::regclass AND contype = 'p'
+         LIMIT 1;
+        IF pk_name IS NOT NULL THEN
+            EXECUTE format('ALTER TABLE rule_document_revisions DROP CONSTRAINT %I', pk_name);
+        END IF;
+
+        ALTER TABLE rule_document_revisions ADD CONSTRAINT rule_document_revisions_pkey PRIMARY KEY (tenant_id, doc_id, revision);
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+         WHERE conrelid = 'rule_document_revisions'::regclass
+           AND conname = 'fk_rule_document_revisions_doc'
+           AND contype = 'f'
+    ) THEN
+        FOR fk_rec IN
+            SELECT conname FROM pg_constraint
+             WHERE conrelid = 'rule_document_revisions'::regclass
+               AND confrelid = 'rule_documents'::regclass
+               AND contype = 'f'
+        LOOP
+            EXECUTE format('ALTER TABLE rule_document_revisions DROP CONSTRAINT IF EXISTS %I', fk_rec.conname);
+        END LOOP;
+
+        ALTER TABLE rule_document_revisions
+            ADD CONSTRAINT fk_rule_document_revisions_doc
+            FOREIGN KEY (tenant_id, doc_id)
+            REFERENCES rule_documents(tenant_id, doc_id)
+            ON DELETE CASCADE;
+    END IF;
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_rule_documents_search_tsv ON rule_documents USING GIN (search_tsv);
+CREATE INDEX IF NOT EXISTS idx_rule_documents_entities ON rule_documents USING GIN (linked_entities);
+CREATE INDEX IF NOT EXISTS idx_rule_documents_capabilities ON rule_documents USING GIN (linked_capabilities);
+CREATE INDEX IF NOT EXISTS idx_rule_documents_tenant_scope_cat ON rule_documents (tenant_id, scope, category);
+
+-- 10b. Company Global Knowledge Drafts (004_global_kb_drafts_and_policy.sql).
+CREATE TABLE IF NOT EXISTS rule_document_drafts (
+    draft_id             TEXT PRIMARY KEY,
+    tenant_id            TEXT NOT NULL,
+    doc_id               TEXT NOT NULL,
+    base_revision        INTEGER NOT NULL DEFAULT 0,
+    title                TEXT NOT NULL,
+    category             TEXT NOT NULL DEFAULT 'general',
+    override_policy      TEXT NOT NULL DEFAULT 'overridable' CHECK (override_policy IN ('locked', 'overridable')),
+    content              TEXT NOT NULL,
+    required_permissions JSONB NOT NULL,
+    data_scopes          JSONB NOT NULL DEFAULT '[]'::jsonb,
+    linked_entities      JSONB NOT NULL DEFAULT '[]'::jsonb,
+    linked_capabilities  JSONB NOT NULL DEFAULT '[]'::jsonb,
+    change_note          TEXT NOT NULL DEFAULT '',
+    status               TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+    submitted_by         TEXT NOT NULL,
+    submitted_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    reviewed_by          TEXT,
+    reviewed_at          TIMESTAMPTZ,
+    review_comment       TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_rule_document_drafts_tenant_status
+    ON rule_document_drafts (tenant_id, status, submitted_at DESC);
+CREATE INDEX IF NOT EXISTS idx_rule_document_drafts_tenant_doc
+    ON rule_document_drafts (tenant_id, doc_id);
 
 -- 11. Hosted Precompiled CustomWidgetSlot Bundles (served with zero-network CSP + SHA-256 SRI).
 CREATE TABLE IF NOT EXISTS widget_bundles (
@@ -262,4 +385,154 @@ CREATE TABLE IF NOT EXISTS studio_policies (
     updated_by             TEXT NOT NULL DEFAULT '',
     updated_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- 13. Enterprise Organization Tree & Module Grants (merged from 001_initial_schema.sql).
+CREATE TABLE IF NOT EXISTS org_nodes (
+    id           TEXT PRIMARY KEY,
+    name         TEXT NOT NULL,
+    type         TEXT NOT NULL CHECK (type IN ('company', 'bu', 'platform', 'team', 'user')),
+    parent_id    TEXT REFERENCES org_nodes(id) ON DELETE SET NULL,
+    legacy_roles JSONB,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_nodes_parent_id ON org_nodes (parent_id);
+
+CREATE TABLE IF NOT EXISTS org_grants (
+    grant_id    TEXT PRIMARY KEY,
+    org_node_id TEXT NOT NULL REFERENCES org_nodes(id) ON DELETE CASCADE,
+    module_id   TEXT NOT NULL,
+    actions     JSONB NOT NULL,
+    site_ids    JSONB NOT NULL,
+    granted_by  TEXT NOT NULL,
+    granted_at  TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_grants_org_node_id ON org_grants (org_node_id);
+CREATE INDEX IF NOT EXISTS idx_org_grants_module_id ON org_grants (module_id);
+
+CREATE TABLE IF NOT EXISTS user_policy_epochs (
+    user_id      TEXT PRIMARY KEY,
+    policy_epoch INTEGER NOT NULL DEFAULT 0 CHECK (policy_epoch >= 0),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS kill_switches (
+    rule_id    TEXT PRIMARY KEY,
+    scope_type TEXT NOT NULL CHECK (scope_type IN ('system', 'module', 'site')),
+    target_id  TEXT NOT NULL,
+    mode       TEXT NOT NULL CHECK (mode IN ('readonly', 'disabled')),
+    reason     TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_kill_switches_scope_target ON kill_switches (scope_type, target_id);
+
+-- 14. Tenant-Scoped Identity, Invitations, Developer Tokens, Access Requests & Sessions
+--     (merged from 003_identity_accounts.sql; passwords as bcrypt, tokens as SHA-256 hex digests).
+CREATE TABLE IF NOT EXISTS users (
+    user_id       TEXT PRIMARY KEY,
+    tenant_id     TEXT NOT NULL,
+    email         TEXT NOT NULL,
+    display_name  TEXT NOT NULL,
+    password_hash TEXT,
+    role          TEXT NOT NULL CHECK (role IN ('tenant_admin', 'operator', 'auditor', 'fde_developer', 'member')),
+    status        TEXT NOT NULL CHECK (status IN ('invited', 'active', 'disabled')) DEFAULT 'active',
+    auth_source   TEXT NOT NULL CHECK (auth_source IN ('local', 'oidc', 'wecom', 'dingtalk', 'feishu')) DEFAULT 'local',
+    external_sub  TEXT,
+    org_node_id   TEXT REFERENCES org_nodes(id) ON DELETE SET NULL,
+    last_login_at TIMESTAMPTZ,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (tenant_id, email)
+);
+
+CREATE INDEX IF NOT EXISTS idx_users_tenant_role ON users (tenant_id, role);
+CREATE INDEX IF NOT EXISTS idx_users_tenant_status ON users (tenant_id, status);
+
+CREATE TABLE IF NOT EXISTS user_invites (
+    invite_id    TEXT PRIMARY KEY,
+    tenant_id    TEXT NOT NULL,
+    email        TEXT NOT NULL,
+    display_name TEXT,
+    role         TEXT NOT NULL CHECK (role IN ('tenant_admin', 'operator', 'auditor', 'fde_developer', 'member')),
+    org_node_id  TEXT REFERENCES org_nodes(id) ON DELETE SET NULL,
+    token_hash   TEXT NOT NULL UNIQUE,
+    invited_by   TEXT NOT NULL,
+    expires_at   TIMESTAMPTZ NOT NULL,
+    accepted_at  TIMESTAMPTZ,
+    revoked_at   TIMESTAMPTZ,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_invites_tenant ON user_invites (tenant_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS developer_tokens (
+    token_id     TEXT PRIMARY KEY,
+    tenant_id    TEXT NOT NULL,
+    user_id      TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    token_hash   TEXT NOT NULL UNIQUE,
+    scopes       JSONB NOT NULL DEFAULT '["pack:submit","catalog:read"]'::jsonb,
+    expires_at   TIMESTAMPTZ NOT NULL,
+    last_used_at TIMESTAMPTZ,
+    revoked_at   TIMESTAMPTZ,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_developer_tokens_user ON developer_tokens (tenant_id, user_id);
+
+CREATE TABLE IF NOT EXISTS access_requests (
+    request_id        TEXT PRIMARY KEY,
+    tenant_id         TEXT NOT NULL,
+    user_id           TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    module_id         TEXT NOT NULL,
+    requested_actions JSONB NOT NULL DEFAULT '["read"]'::jsonb,
+    reason            TEXT NOT NULL DEFAULT '',
+    status            TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected')) DEFAULT 'pending',
+    decided_by        TEXT,
+    decided_at        TIMESTAMPTZ,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_access_requests_tenant_status ON access_requests (tenant_id, status);
+
+CREATE TABLE IF NOT EXISTS user_sessions (
+    session_id         TEXT PRIMARY KEY,
+    family_id          TEXT NOT NULL,
+    tenant_id          TEXT NOT NULL,
+    user_id            TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    role               TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('tenant_admin', 'operator', 'auditor', 'fde_developer', 'member')),
+    refresh_token_hash TEXT NOT NULL UNIQUE,
+    device_name        TEXT,
+    user_agent         TEXT,
+    ip_addr            TEXT,
+    last_active_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at         TIMESTAMPTZ NOT NULL,
+    rotated_at         TIMESTAMPTZ,
+    revoked_at         TIMESTAMPTZ,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_sessions_family ON user_sessions (family_id);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_user_active
+    ON user_sessions (user_id, revoked_at) WHERE revoked_at IS NULL;
+
+-- One-time password reset tokens (SHA-256 digest ONLY, never plaintext).
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+    reset_id   TEXT PRIMARY KEY,
+    tenant_id  TEXT NOT NULL,
+    user_id    TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    issued_by  TEXT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_at    TIMESTAMPTZ,
+    revoked_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_tenant_user
+    ON password_reset_tokens (tenant_id, user_id);
 

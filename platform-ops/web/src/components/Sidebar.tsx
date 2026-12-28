@@ -1,6 +1,6 @@
-import { Building2, Cpu, Gauge, PackageCheck } from 'lucide-react';
+import { Building2, Cpu, Gauge, LogOut, PackageCheck, ShieldCheck, UserCircle2 } from 'lucide-react';
 import { useI18n } from '../i18n';
-import type { NavTab } from '../types/platform';
+import type { NavTab, VendorRole } from '../types/platform';
 
 interface SidebarProps {
   activeTab: NavTab;
@@ -9,7 +9,16 @@ interface SidebarProps {
   providerCount: number;
   trippedCount: number;
   packCount: number;
+  username: string;
+  role: VendorRole;
+  onLogout: () => void;
 }
+
+const ROLE_LABELS: Record<VendorRole, { zh: string; en: string }> = {
+  vendor_super_admin: { zh: '超级管理员', en: 'Super Admin' },
+  vendor_ops: { zh: '运维人员', en: 'Ops' },
+  vendor_billing: { zh: '计费专员', en: 'Billing' },
+};
 
 export function Sidebar({
   activeTab,
@@ -18,8 +27,11 @@ export function Sidebar({
   providerCount,
   trippedCount,
   packCount,
+  username,
+  role,
+  onLogout,
 }: SidebarProps) {
-  const { t } = useI18n();
+  const { locale, setLocale, t } = useI18n();
   const items: Array<{
     id: NavTab;
     label: string;
@@ -57,7 +69,20 @@ export function Sidebar({
       icon: PackageCheck,
       badge: packCount,
     },
+    ...(role === 'vendor_super_admin'
+      ? [
+          {
+            id: 'operators' as NavTab,
+            label: locale === 'zh-CN' ? '操作员管理' : 'Operators',
+            sub: locale === 'zh-CN' ? '厂商账号与权限' : 'Vendor accounts',
+            icon: ShieldCheck,
+            badge: 0,
+          },
+        ]
+      : []),
   ];
+
+  const roleText = locale === 'zh-CN' ? ROLE_LABELS[role].zh : ROLE_LABELS[role].en;
 
   return (
     <nav className="vendor-sidebar" aria-label={t('sidebar.navAria')}>
@@ -86,11 +111,73 @@ export function Sidebar({
         );
       })}
 
-      <div className="sidebar-footer">
-        <div style={{ fontWeight: 700, color: '#e2e8f0', marginBottom: 4 }}>
-          {t('sidebar.footerTitle')}
+      <div className="sidebar-footer" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <UserCircle2 size={20} color="#cbd5e1" aria-hidden="true" />
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div
+              style={{
+                fontWeight: 600,
+                color: '#f8fafc',
+                fontSize: 13,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+              data-testid="sidebar-username"
+            >
+              {username || 'admin'}
+            </div>
+            <div style={{ fontSize: 11, color: '#94a3b8' }}>{roleText}</div>
+          </div>
         </div>
-        {t('sidebar.footerBodyPrefix')}<code>platform-ops</code>{t('sidebar.footerBodyMid')}<code>admin-console</code>{t('sidebar.footerBodySuffix')}
+
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <div
+            className="mode-toggle"
+            role="group"
+            aria-label={t('header.langSwitchAria')}
+            data-testid="locale-switcher"
+          >
+            <button
+              type="button"
+              className={locale === 'zh-CN' ? 'active' : ''}
+              onClick={() => setLocale('zh-CN')}
+              aria-pressed={locale === 'zh-CN'}
+            >
+              中文
+            </button>
+            <button
+              type="button"
+              className={locale === 'en-US' ? 'active' : ''}
+              onClick={() => setLocale('en-US')}
+              aria-pressed={locale === 'en-US'}
+            >
+              EN
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={onLogout}
+            data-testid="logout-btn"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '5px 10px',
+              borderRadius: 6,
+              border: '1px solid rgba(148, 163, 184, 0.35)',
+              background: 'transparent',
+              color: '#e2e8f0',
+              fontSize: 12,
+              cursor: 'pointer',
+            }}
+          >
+            <LogOut size={13} aria-hidden="true" />
+            <span>{locale === 'zh-CN' ? '登出' : 'Logout'}</span>
+          </button>
+        </div>
       </div>
     </nav>
   );

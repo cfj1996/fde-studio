@@ -15,10 +15,7 @@ export const enUS: Record<TranslationKey, string> = {
   'header.roleLabel': 'Vendor Role',
   'header.roleSelectAria': 'Switch vendor role',
   'header.modeGroupAria': 'API runtime mode',
-  'header.modeDemo': 'Demo Mode',
   'header.modeLive': 'Live API',
-  'header.privacyNotice': 'Customer business plaintext & private keys strictly prohibited · Aggregated metering & health only',
-  'header.isolationTag': 'ISOLATED FROM CUSTOMER admin-console · ZERO PROMPT STORAGE',
   'header.langSwitchAria': 'Switch interface language',
 
   // App toasts & errors
@@ -38,10 +35,6 @@ export const enUS: Record<TranslationKey, string> = {
   'sidebar.billing.sub': 'Tokens & Hard Caps',
   'sidebar.distribution.label': 'Packs & Vendor Audit',
   'sidebar.distribution.sub': 'Releases & Audit Logs',
-  'sidebar.footerTitle': 'Boundary Isolation Notice',
-  'sidebar.footerBodyPrefix': 'Runs independently in the ',
-  'sidebar.footerBodyMid': ' control plane, physically isolated from customer ',
-  'sidebar.footerBodySuffix': ', with no access to customer business databases.',
 
   // Tenants Page
   'tenants.sectionAria': 'Tenants & Provisioning',

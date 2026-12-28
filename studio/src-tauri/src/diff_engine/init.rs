@@ -1,0 +1,300 @@
+use rusqlite::params;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+
+use crate::layout_engine::run_domain_layout_core;
+use crate::map_db::{
+    evaluate_node_lighting, load_lighting_context_from_pack, MapDb, UpsertMapNode,
+};
+
+use super::types::{
+    infer_domain_and_slug, load_baselines, load_facts_filtered, save_baselines,
+    CandidateMapNodeDraft, FactBaselineEntry, LoadedFactRow, MapGenerateOrDiffResponse,
+    ProposalSummary,
+};
+
+/// Anti-hallucination FK guard: verifies every `fact_id` exists in `source_facts`.
+pub fn validate_fact_ids_exist(db: &MapDb, fact_ids: &[String]) -> Result<(), String> {
+    if fact_ids.is_empty() {
+        return Err("Candidate node must reference at least one real source_fact".to_string());
+    }
+    let mut stmt = db
+        .conn()
+        .prepare("SELECT 1 FROM source_facts WHERE fact_id = ?1")
+        .map_err(|e| format!("prepare fact FK check: {e}"))?;
+    for fid in fact_ids {
+        let exists = stmt
+            .exists(params![fid])
+            .map_err(|e| format!("execute fact FK check '{fid}': {e}"))?;
+        if !exists {
+            return Err(format!(
+                "Anti-hallucination FK check failed: fact_id '{fid}' does not exist in source_facts"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Commits validated candidate node drafts into SQLite (enforcing `fact_id` FK existence).
+pub fn commit_validated_drafts(
+    pack_dir: &Path,
+    drafts: &[CandidateMapNodeDraft],
+    origin: &str,
+) -> Result<usize, String> {
+    let db = MapDb::open_for_pack(pack_dir)?;
+    for draft in drafts {
+        validate_fact_ids_exist(&db, &draft.fact_ids)?;
+    }
+
+    let ctx = load_lighting_context_from_pack(pack_dir);
+    let mut baselines = load_baselines(pack_dir);
+    let mut created = 0usize;
+    let mut ensured_domains: HashSet<String> = HashSet::new();
+    let mut ensured_modules: HashSet<String> = HashSet::new();
+
+    for draft in drafts {
+        if !ensured_domains.contains(&draft.domain_id) {
+            if db.get_node_view(&draft.domain_id)?.is_none() {
+                let dom_title = draft
+                    .domain_title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .unwrap_or_else(|| {
+                        crate::llm::zh_naming::humanize_domain_title(&draft.domain_id, None)
+                    });
+                db.upsert_node(&UpsertMapNode {
+                    node_id: draft.domain_id.clone(),
+                    parent_id: None,
+                    level: 0,
+                    domain_id: draft.domain_id.clone(),
+                    title: dom_title,
+                    subtitle: Some("业务能力域".to_string()),
+                    light_state: "warm".into(),
+                    excluded: false,
+                    origin: origin.to_string(),
+                    review_status: "unreviewed".into(),
+                    locked_fields: vec![],
+                    missing: vec![],
+                    fact_count: 0,
+                    x: 0.0,
+                    y: 0.0,
+                    w: 1000.0,
+                    h: 600.0,
+                    last_released_version: None,
+                })?;
+            }
+            ensured_domains.insert(draft.domain_id.clone());
+        }
+
+        if !ensured_modules.contains(&draft.module_id) {
+            if db.get_node_view(&draft.module_id)?.is_none() {
+                let dom_title = draft
+                    .domain_title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .unwrap_or_else(|| {
+                        crate::llm::zh_naming::humanize_domain_title(&draft.domain_id, None)
+                    });
+                let mod_label = draft
+                    .module_title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .unwrap_or_else(|| {
+                        crate::llm::zh_naming::humanize_module_title(
+                            &draft.module_id,
+                            &dom_title,
+                            draft.module_id.rsplit('.').next().unwrap_or("core"),
+                        )
+                    });
+                db.upsert_node(&UpsertMapNode {
+                    node_id: draft.module_id.clone(),
+                    parent_id: Some(draft.domain_id.clone()),
+                    level: 1,
+                    domain_id: draft.domain_id.clone(),
+                    title: mod_label,
+                    subtitle: None,
+                    light_state: "warm".into(),
+                    excluded: false,
+                    origin: origin.to_string(),
+                    review_status: "unreviewed".into(),
+                    locked_fields: vec![],
+                    missing: vec![],
+                    fact_count: 0,
+                    x: 40.0,
+                    y: 80.0,
+                    w: 400.0,
+                    h: 240.0,
+                    last_released_version: None,
+                })?;
+            }
+            ensured_modules.insert(draft.module_id.clone());
+        }
+
+        let eval = evaluate_node_lighting(
+            &draft.node_id,
+            &draft.domain_id,
+            &draft.title,
+            false,
+            "unreviewed",
+            "warm",
+            None,
+            &ctx,
+        );
+
+        db.upsert_node(&UpsertMapNode {
+            node_id: draft.node_id.clone(),
+            parent_id: Some(draft.module_id.clone()),
+            level: 2,
+            domain_id: draft.domain_id.clone(),
+            title: draft.title.clone(),
+            subtitle: draft.subtitle.clone(),
+            light_state: eval.next_state,
+            excluded: false,
+            origin: origin.to_string(),
+            review_status: "unreviewed".into(),
+            locked_fields: vec![],
+            missing: eval.missing,
+            fact_count: draft.fact_ids.len(),
+            x: 40.0,
+            y: 80.0,
+            w: 240.0,
+            h: 104.0,
+            last_released_version: None,
+        })?;
+        created += 1;
+
+        for fid in &draft.fact_ids {
+            db.link_node_fact(&draft.node_id, fid, &draft.role)?;
+            if let Ok((src_id, digest, title, payload_str)) = db.conn().query_row(
+                "SELECT source_id, digest, title, payload_json FROM source_facts WHERE fact_id = ?1",
+                params![fid],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                },
+            ) {
+                baselines.entries.insert(
+                    fid.clone(),
+                    FactBaselineEntry {
+                        fact_id: fid.clone(),
+                        source_id: src_id,
+                        node_id: draft.node_id.clone(),
+                        domain_id: draft.domain_id.clone(),
+                        digest,
+                        title,
+                        payload_json: serde_json::from_str(&payload_str)
+                            .unwrap_or(serde_json::Value::Null),
+                    },
+                );
+            }
+        }
+    }
+
+    db.recompute_parent_aggregates(None)?;
+    save_baselines(pack_dir, &baselines)?;
+    Ok(created)
+}
+
+pub(crate) fn run_initialize_mode(
+    pack_dir: &Path,
+    source_ids: Option<&[String]>,
+    ns: &str,
+    origin: &str,
+) -> Result<MapGenerateOrDiffResponse, String> {
+    let db = MapDb::open_for_pack(pack_dir)?;
+    let facts = load_facts_filtered(&db, source_ids)?;
+    drop(db);
+
+    let mut buckets: BTreeMap<String, Vec<LoadedFactRow>> = BTreeMap::new();
+    for f in facts {
+        if f.mapped_count > 0 || f.ignored != 0 {
+            continue;
+        }
+        if !matches!(f.fact_type.as_str(), "endpoint" | "rpc_method" | "mcp_tool") {
+            continue;
+        }
+        let (dom_id, _) = infer_domain_and_slug(&f.fact_id, &f.title, &f.payload);
+        buckets.entry(dom_id).or_default().push(f);
+    }
+
+    let mut drafts = Vec::new();
+    let mut used_node_ids: HashSet<String> = HashSet::new();
+
+    for (dom_id, dom_facts) in buckets {
+        let dom_slug = dom_id.trim_start_matches("dom.");
+        for (chunk_idx, chunk) in dom_facts.chunks(40).enumerate() {
+            let mod_id = if chunk_idx == 0 {
+                format!("mod.{dom_slug}.core")
+            } else {
+                format!("mod.{dom_slug}.group_{}", chunk_idx + 1)
+            };
+            for f in chunk {
+                let (_, action_slug) = infer_domain_and_slug(&f.fact_id, &f.title, &f.payload);
+                let mut node_id = format!("{ns}.{dom_slug}.{action_slug}");
+                if !used_node_ids.insert(node_id.clone()) {
+                    let h = hex::encode(Sha256::digest(f.fact_id.as_bytes()));
+                    node_id = format!("{ns}.{dom_slug}.{action_slug}_{}", &h[..6]);
+                    used_node_ids.insert(node_id.clone());
+                }
+                let is_mut = f
+                    .payload
+                    .get("kind")
+                    .and_then(|v| v.as_str())
+                    .map(|k| k == "mutation")
+                    .unwrap_or(false);
+                let role = if is_mut { "save" } else { "query" };
+                let raw_tag = f
+                    .payload
+                    .get("tags")
+                    .and_then(|v| v.as_array())
+                    .and_then(|a| a.first())
+                    .and_then(|v| v.as_str());
+                let dom_title = crate::llm::zh_naming::humanize_domain_title(&dom_id, raw_tag);
+                let mod_title = crate::llm::zh_naming::humanize_module_title(&mod_id, &dom_title, role);
+                let (zh_title, zh_sub) = crate::llm::zh_naming::humanize_capability_copy(
+                    &f.title,
+                    f.payload.get("method").and_then(|v| v.as_str()),
+                    f.payload.get("path").and_then(|v| v.as_str()),
+                    f.payload.get("summary").and_then(|v| v.as_str()),
+                    None,
+                    role,
+                );
+                drafts.push(CandidateMapNodeDraft {
+                    node_id,
+                    domain_id: dom_id.clone(),
+                    domain_title: Some(dom_title),
+                    module_id: mod_id.clone(),
+                    module_title: Some(mod_title),
+                    title: zh_title,
+                    subtitle: Some(zh_sub),
+                    fact_ids: vec![f.fact_id.clone()],
+                    role: role.to_string(),
+                });
+            }
+        }
+    }
+
+    let created_nodes = if drafts.is_empty() {
+        0
+    } else {
+        let count = commit_validated_drafts(pack_dir, &drafts, origin)?;
+        let _ = run_domain_layout_core(pack_dir, None);
+        count
+    };
+
+    Ok(MapGenerateOrDiffResponse {
+        created_nodes,
+        proposal_summary: ProposalSummary::default(),
+    })
+}

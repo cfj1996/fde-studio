@@ -62,7 +62,7 @@ export function scrubCloudPromptSecrets(input: string): SecretScrubResult {
     },
     {
       kind: 'api_key',
-      regex: /\b(?:sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{10,}|AKIA[0-9A-Z]{16})\b/g,
+      regex: /\b(?:sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{10,}|AKIA[0-9A-Z]{16}|fdetok_[A-Za-z0-9_-]{6,}|pat_submitter_[A-Za-z0-9_-]{6,})\b/g,
       replacement: '[REDACTED_API_KEY]',
     },
     {

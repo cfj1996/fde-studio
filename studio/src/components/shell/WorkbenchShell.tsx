@@ -20,6 +20,7 @@ import { PackTopologyGraph } from '../graph/PackTopologyGraph';
 import { AssetTreeSidebar } from './AssetTreeSidebar';
 import { GlobalHeader } from './GlobalHeader';
 import { ProjectLauncher, type HubConnectionConfig } from './ProjectLauncher';
+import type { StudioAuthSession } from '../../auth/studioAuth';
 import {
   RightDynamicDrawer,
   type DiagnosticJumpTarget,
@@ -58,6 +59,9 @@ export interface WorkbenchShellProps {
   recentLocalPaths?: string[];
   isSyncingHub?: boolean;
   launcherError?: string | null;
+  authSession?: StudioAuthSession | null;
+  onOpenAuth?: () => void;
+  onLogout?: () => void;
 
   /** Controlled navigation state (optional — works seamlessly in uncontrolled mode too). */
   activeView?: WorkbenchView;
@@ -242,6 +246,9 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
   recentLocalPaths = [],
   isSyncingHub = false,
   launcherError = null,
+  authSession = null,
+  onOpenAuth,
+  onLogout,
   activeView: controlledActiveView,
   selectedCapabilityId: controlledCapId,
   selectedNodeRef: controlledNodeRef,
@@ -444,6 +451,9 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         recentLocalPaths={recentLocalPaths}
         isLoading={isSyncingHub}
         errorMessage={launcherError}
+        authSession={authSession}
+        onOpenAuth={onOpenAuth}
+        onLogout={onLogout}
         onHubConfigChange={setHubConfig}
         onOpenLocalPack={handleOpenLocalPack}
         onCreateFromTemplate={handleCreateFromTemplate}
@@ -477,6 +487,9 @@ export const WorkbenchShell: React.FC<WorkbenchShellProps> = ({
         diagnostics={diagnostics}
         isSyncingHub={isSyncingHub}
         aiDrawerOpen={rightDrawer === 'ai'}
+        authSession={authSession}
+        onOpenAuth={onOpenAuth}
+        onLogout={onLogout}
         onOpenLauncher={() => setShowLauncher(true)}
         onOpenDiagnostics={() => setRightDrawer('diagnostics')}
         onSyncHubCatalog={() => onSyncHubCatalog?.(hubConfig)}

@@ -1,0 +1,16 @@
+{
+  "module_id": "mall.orders.after-sale-list",
+  "system_id": "mall",
+  "domain": "orders",
+  "title": "售后列表查询",
+  "kind": "read",
+  "version": "1.0.0",
+  "status": "runtime_validated",
+  "contract_digest": "sha256:after-sale-list-v1",
+  "keywords": ["售后列表", "售后记录", "查售后", "退款列表", "退款记录"],
+  "required_permissions": ["mall:orders:read"],
+  "unauthorized_policy": "explain",
+  "pii_fields": ["buyer_phone", "receiver_mobile", "receiver_address"],
+  "upstream": [],
+  "downstream": ["mall.orders.after-sale-detail"]
+}

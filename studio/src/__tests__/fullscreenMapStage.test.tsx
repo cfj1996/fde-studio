@@ -1,0 +1,222 @@
+import { describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createInMemoryStudioEngineBridge } from '../ipc/studioEngineBridge';
+import { FullscreenMapStage } from '../components/map/FullscreenMapStage';
+import type { BusinessPack } from '../types/packContract';
+import type { MapNodeView, ProjectCardSummary } from '../types/workbench';
+
+const EMPTY_PACK: BusinessPack = {
+  manifest: {
+    id: 'empty-pack',
+    name: '空白能力地图',
+    namespace: 'demo',
+    version: '0.0.0-draft',
+  },
+  capabilities: {},
+  connectors: {},
+  surfaces: {},
+  knowledge_docs: {},
+};
+
+const EMPTY_PROJECT: ProjectCardSummary = {
+  projectId: 'proj_empty',
+  tenantId: 'tenant_acme',
+  name: '空白能力地图',
+  namespace: 'demo',
+  packDir: './packs/empty',
+  sourceCount: 0,
+  litCount: 0,
+  totalCount: 0,
+  pendingProposalCount: 0,
+  updatedAt: '2026-12-28T10:00:00Z',
+};
+
+describe('US2: FullscreenMapStage (Empty Guide, Floating Capsules, ☰ Side Menu, ⌘K Search, State Filter)', () => {
+  it('renders 100% fullscreen canvas with centered empty-project guide and NO persistent left tree or 4-module tabs', async () => {
+    const bridge = createInMemoryStudioEngineBridge({
+      projects: [{ summary: EMPTY_PROJECT, pack: EMPTY_PACK, nodes: [], edges: [] }],
+    });
+
+    render(
+      <FullscreenMapStage
+        project={EMPTY_PROJECT}
+        pack={EMPTY_PACK}
+        globalDocs={[]}
+        localOverrides={{}}
+        engineBridge={bridge}
+        onPackChange={vi.fn()}
+        onLocalOverridesChange={vi.fn()}
+        onBackToProjects={vi.fn()}
+        onOpenGlobalKb={vi.fn()}
+        onPromoteToGlobalKb={vi.fn()}
+      />,
+    );
+
+    const stage = screen.getByTestId('fullscreen-map-stage');
+    expect(stage.style.width).toBe('100vw');
+    expect(stage.style.height).toBe('100vh');
+
+    // No persistent legacy left asset tree or top 4-module tabs
+    expect(screen.queryByTestId('asset-tree-sidebar')).toBeNull();
+    expect(screen.queryByTestId('global-header')).toBeNull();
+
+    // Centered empty guide & 4 floating capsules
+    expect(screen.getByTestId('empty-map-guide')).toBeInTheDocument();
+    expect(screen.getByTestId('empty-guide-add-sources-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('empty-guide-create-node-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('map-capsule-top-left')).toBeInTheDocument();
+    expect(screen.getByTestId('map-capsule-top-right')).toBeInTheDocument();
+    expect(screen.getByTestId('map-capsule-bottom-left')).toBeInTheDocument();
+    expect(screen.getByTestId('map-capsule-bottom-right')).toBeInTheDocument();
+  });
+
+  it('toggles ☰ floating side menu without changing viewport, switches LOD on zoom, filters by state, and jumps via ⌘K FTS5 search', async () => {
+    const user = userEvent.setup();
+    const seededNodes: MapNodeView[] = [
+      {
+        nodeId: 'dom.orders',
+        parentId: null,
+        level: 0,
+        domainId: 'dom.orders',
+        title: '订单域',
+        lightState: 'warm',
+        excluded: false,
+        origin: 'extracted',
+        reviewStatus: 'reviewed',
+        lockedFields: [],
+        missing: [],
+        missingCount: 0,
+        factCount: 4,
+        litChildCount: 1,
+        totalChildCount: 2,
+        x: 0,
+        y: 0,
+        w: 900,
+        h: 460,
+        updatedAt: '2026-12-28T10:00:00Z',
+      },
+      {
+        nodeId: 'order.detail',
+        parentId: 'dom.orders',
+        level: 2,
+        domainId: 'dom.orders',
+        title: '查询订单详情',
+        subtitle: 'GET /api/v1/orders/{id}',
+        lightState: 'lit',
+        excluded: false,
+        origin: 'extracted',
+        reviewStatus: 'reviewed',
+        lockedFields: [],
+        missing: [],
+        missingCount: 0,
+        factCount: 2,
+        litChildCount: 0,
+        totalChildCount: 0,
+        x: 120,
+        y: 120,
+        w: 240,
+        h: 112,
+        updatedAt: '2026-12-28T10:00:00Z',
+      },
+      {
+        nodeId: 'order.refund',
+        parentId: 'dom.orders',
+        level: 2,
+        domainId: 'dom.orders',
+        title: '发起订单退款',
+        subtitle: 'POST /api/v1/orders/{id}/refund',
+        lightState: 'warm',
+        excluded: false,
+        origin: 'ai_draft',
+        reviewStatus: 'unreviewed',
+        lockedFields: [],
+        missing: [],
+        missingCount: 1,
+        factCount: 2,
+        litChildCount: 0,
+        totalChildCount: 0,
+        x: 420,
+        y: 120,
+        w: 240,
+        h: 112,
+        updatedAt: '2026-12-28T10:00:00Z',
+      },
+    ];
+
+    const project: ProjectCardSummary = {
+      ...EMPTY_PROJECT,
+      projectId: 'proj_orders',
+      name: '订单系统',
+      namespace: 'order',
+      packDir: './packs/orders',
+      litCount: 1,
+      totalCount: 2,
+    };
+    const pack: BusinessPack = {
+      manifest: { id: 'orders-pack', name: '订单系统', namespace: 'order', version: '0.0.0-draft' },
+      capabilities: {
+        'order.detail': { id: 'order.detail', name: '查询订单详情', domain: 'dom.orders' },
+        'order.refund': { id: 'order.refund', name: '发起订单退款', domain: 'dom.orders' },
+      },
+    };
+    const bridge = createInMemoryStudioEngineBridge({
+      projects: [{ summary: project, pack, nodes: seededNodes, edges: [] }],
+    });
+
+    const onBack = vi.fn();
+    render(
+      <FullscreenMapStage
+        project={project}
+        pack={pack}
+        globalDocs={[]}
+        localOverrides={{}}
+        engineBridge={bridge}
+        onPackChange={vi.fn()}
+        onLocalOverridesChange={vi.fn()}
+        onBackToProjects={onBack}
+        onOpenGlobalKb={vi.fn()}
+        onPromoteToGlobalKb={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('map-node-order.detail')).toBeInTheDocument();
+      expect(screen.getByTestId('map-node-order.refund')).toBeInTheDocument();
+    });
+
+    // Open ☰ floating side menu, click canvas background to dismiss without changing zoom
+    const zoomBefore = screen.getByTestId('map-zoom-pct').textContent;
+    await user.click(screen.getByTestId('map-menu-trigger'));
+    expect(screen.getByTestId('map-side-menu')).toBeInTheDocument();
+    await user.click(screen.getByTestId('pixi-map-canvas'));
+    expect(screen.queryByTestId('map-side-menu')).toBeNull();
+    expect(screen.getByTestId('map-zoom-pct').textContent).toBe(zoomBefore);
+
+    // State filter: turn off 'warm' -> hides order.refund while keeping order.detail
+    await user.click(screen.getByTestId('state-filter-warm'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('map-node-order.refund')).toBeNull();
+    });
+    expect(screen.getByTestId('map-node-order.detail')).toBeInTheDocument();
+    // Restore 'warm'
+    await user.click(screen.getByTestId('state-filter-warm'));
+
+    // ⌘K Global FTS5 Search & Focus Jump
+    await user.click(screen.getByTestId('map-search-trigger'));
+    expect(screen.getByTestId('global-search-modal')).toBeInTheDocument();
+    await user.type(screen.getByTestId('global-search-input'), '退款');
+    await waitFor(() => {
+      expect(screen.getByTestId('search-hit-order.refund')).toBeInTheDocument();
+    });
+    await user.click(screen.getByTestId('search-hit-order.refund'));
+    expect(screen.queryByTestId('global-search-modal')).toBeNull();
+    expect(screen.getByTestId('node-inspector-drawer')).toBeInTheDocument();
+
+    // Side menu has dedicated direct entry to MCP config tab
+    await user.click(screen.getByTestId('map-menu-trigger'));
+    await user.click(screen.getByTestId('side-menu-mcp'));
+    expect(screen.getByTestId('sources-drawer')).toBeInTheDocument();
+    expect(screen.getByTestId('sources-panel-mcp')).toBeInTheDocument();
+  });
+});

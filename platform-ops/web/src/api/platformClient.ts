@@ -44,6 +44,37 @@ export class PlatformApiError extends Error {
   }
 }
 
+type RawAdminInviteResponse =
+  | TenantAdminInvite
+  | {
+      invite: {
+        invite_id: string;
+        tenant_id: string;
+        email: string;
+        role?: string;
+        status?: 'pending' | 'accepted' | 'expired';
+        expires_at: string;
+      };
+      invite_token?: string;
+      invite_url: string;
+    };
+
+function normalizeAdminInvite(raw?: RawAdminInviteResponse | null): TenantAdminInvite | null {
+  if (!raw) return null;
+  if ('invite' in raw && raw.invite) {
+    return {
+      invite_id: raw.invite.invite_id,
+      tenant_id: raw.invite.tenant_id,
+      email: raw.invite.email,
+      role: 'enterprise_admin',
+      invite_url: raw.invite_url,
+      status: raw.invite.status ?? 'pending',
+      expires_at: raw.invite.expires_at,
+    };
+  }
+  return raw as TenantAdminInvite;
+}
+
 export function computeCircuitBreaker(
   dailyTokens: number,
   dailyTokenLimit: number,
@@ -98,7 +129,7 @@ export class PlatformApiClient {
 
   constructor(options: PlatformClientOptions = {}) {
     this.mode = options.mode ?? 'demo';
-    this.baseUrl = (options.baseUrl ?? '').replace(/\/$/, '');
+    this.baseUrl = (options.baseUrl ?? '/ops/api').replace(/\/$/, '');
     this.role = options.role ?? 'vendor_super_admin';
     this.operator = options.operator ?? 'ops-admin@vendor.io';
     this.token = options.token ?? '';
@@ -127,6 +158,14 @@ export class PlatformApiClient {
 
   setOperator(operator: string): void {
     this.operator = operator;
+  }
+
+  setToken(token: string): void {
+    this.token = token;
+  }
+
+  getToken(): string {
+    return this.token;
   }
 
   private assertPermission(allowed: boolean, actionName: string): void {
@@ -167,7 +206,7 @@ export class PlatformApiClient {
     });
   }
 
-  private async liveFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  private async liveFetch<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'X-Vendor-Role': this.role,
@@ -182,6 +221,7 @@ export class PlatformApiClient {
     try {
       response = await fetch(`${this.baseUrl}${path}`, {
         ...init,
+        credentials: 'include',
         headers,
       });
     } catch (err) {
@@ -193,11 +233,38 @@ export class PlatformApiClient {
       );
     }
 
+    if (response.status === 401 && !retried && !path.includes('/auth/')) {
+      try {
+        const refResp = await fetch('/ops/api/platform/v1/auth/refresh', {
+          method: 'POST',
+          credentials: 'include',
+        });
+        if (refResp.ok) {
+          const refData = (await refResp.json().catch(() => ({}))) as { access_token?: string };
+          if (refData.access_token) {
+            this.token = refData.access_token;
+            return this.liveFetch<T>(path, init, true);
+          }
+        }
+      } catch {
+        // fall through to 401 error
+      }
+    }
+
     if (!response.ok) {
       let detail = response.statusText;
       try {
-        const body = (await response.json()) as { error?: string; message?: string };
-        detail = body.error || body.message || detail;
+        const body = (await response.json()) as {
+          error?: string | { code?: string; message?: string };
+          message?: string;
+        };
+        if (typeof body.error === 'string') {
+          detail = body.error;
+        } else if (body.error && typeof body.error === 'object' && body.error.message) {
+          detail = body.error.message;
+        } else if (body.message) {
+          detail = body.message;
+        }
       } catch {
         // ignore JSON parse failure on non-JSON error responses
       }
@@ -219,10 +286,27 @@ export class PlatformApiClient {
 
   async provisionTenant(req: ProvisionTenantRequest): Promise<ProvisionTenantResponse> {
     if (this.mode === 'live') {
-      return this.liveFetch<ProvisionTenantResponse>('/platform/v1/tenants', {
+      const raw = await this.liveFetch<{
+        tenant: Tenant;
+        gateway_key: string;
+        admin_invite?: RawAdminInviteResponse;
+      }>('/platform/v1/tenants', {
         method: 'POST',
         body: JSON.stringify(req),
       });
+      return {
+        tenant: raw.tenant,
+        gateway_key: raw.gateway_key,
+        admin_invite: normalizeAdminInvite(raw.admin_invite) ?? {
+          invite_id: '',
+          tenant_id: raw.tenant.id,
+          email: req.admin_email,
+          role: 'enterprise_admin',
+          invite_url: '',
+          status: 'pending',
+          expires_at: '',
+        },
+      };
     }
 
     const perms = getRolePermissions(this.role);
@@ -297,10 +381,14 @@ export class PlatformApiClient {
 
   async updateTenant(tenantId: string, patch: UpdateTenantRequest): Promise<Tenant> {
     if (this.mode === 'live') {
-      return this.liveFetch<Tenant>(`/platform/v1/tenants/${encodeURIComponent(tenantId)}`, {
-        method: 'PATCH',
-        body: JSON.stringify(patch),
-      });
+      const raw = await this.liveFetch<Tenant | { tenant: Tenant }>(
+        `/platform/v1/tenants/${encodeURIComponent(tenantId)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        },
+      );
+      return 'tenant' in raw ? raw.tenant : raw;
     }
 
     const perms = getRolePermissions(this.role);
@@ -338,13 +426,14 @@ export class PlatformApiClient {
 
   async suspendTenant(tenantId: string, reason = 'Vendor operator manual freeze'): Promise<Tenant> {
     if (this.mode === 'live') {
-      return this.liveFetch<Tenant>(
+      const raw = await this.liveFetch<Tenant | { tenant: Tenant }>(
         `/platform/v1/tenants/${encodeURIComponent(tenantId)}/suspend`,
         {
           method: 'POST',
           body: JSON.stringify({ reason }),
         },
       );
+      return 'tenant' in raw ? raw.tenant : raw;
     }
 
     const perms = getRolePermissions(this.role);
@@ -366,12 +455,13 @@ export class PlatformApiClient {
 
   async resumeTenant(tenantId: string): Promise<Tenant> {
     if (this.mode === 'live') {
-      return this.liveFetch<Tenant>(
+      const raw = await this.liveFetch<Tenant | { tenant: Tenant }>(
         `/platform/v1/tenants/${encodeURIComponent(tenantId)}/resume`,
         {
           method: 'POST',
         },
       );
+      return 'tenant' in raw ? raw.tenant : raw;
     }
 
     const perms = getRolePermissions(this.role);
@@ -391,15 +481,24 @@ export class PlatformApiClient {
     return { ...tenant };
   }
 
-  async issueAdminInvite(tenantId: string, email: string): Promise<TenantAdminInvite> {
+  async issueAdminInvite(
+    tenantId: string,
+    email: string,
+    ttlHours = 72,
+  ): Promise<TenantAdminInvite> {
     if (this.mode === 'live') {
-      return this.liveFetch<TenantAdminInvite>(
+      const raw = await this.liveFetch<RawAdminInviteResponse>(
         `/platform/v1/tenants/${encodeURIComponent(tenantId)}/admin-invite`,
         {
           method: 'POST',
-          body: JSON.stringify({ email }),
+          body: JSON.stringify({ email, ttl_hours: ttlHours }),
         },
       );
+      const normalized = normalizeAdminInvite(raw);
+      if (!normalized) {
+        throw new PlatformApiError('管理员邀请响应格式无效', 500, 'INVALID_RESPONSE');
+      }
+      return normalized;
     }
 
     const perms = getRolePermissions(this.role);
@@ -418,7 +517,7 @@ export class PlatformApiClient {
       role: 'enterprise_admin',
       invite_url: `https://admin.fde-studio.local/onboarding/accept?tenant=${tenantId}&invite=${inviteId}&token=once_${this.demo.sequence}k9p`,
       status: 'pending',
-      expires_at: new Date(Date.now() + 72 * 3600 * 1000).toISOString(),
+      expires_at: new Date(Date.now() + ttlHours * 3600 * 1000).toISOString(),
     };
     this.appendDemoAudit(
       'tenant.admin_invite',

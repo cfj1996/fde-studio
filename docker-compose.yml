@@ -73,6 +73,19 @@ services:
     networks:
       - fde-net
 
+  nginx:
+    image: nginx:alpine
+    container_name: fde-nginx
+    restart: unless-stopped
+    ports:
+      - "${NGINX_PORT:-80}:80"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - fde-net
+
 networks:
   fde-net:
     driver: bridge
