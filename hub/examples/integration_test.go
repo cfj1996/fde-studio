@@ -1771,8 +1771,8 @@ func TestE2E_ControlPlaneEnvLockAndKMSRotation(t *testing.T) {
 	}))
 	defer mockProdJava.Close()
 
-	// Start Enterprise Hub in PROD env!
-	hub := startHubProcess(t, pack.EnvProd, jwks.srv.URL, nil)
+	// Start Enterprise Hub in PROD env (explicit HUB_DEMO_MODE=true for zero-DB in-memory KMS rotation test).
+	hub := startHubProcess(t, pack.EnvProd, jwks.srv.URL, map[string]string{"HUB_DEMO_MODE": "true"})
 
 	// 1. Attempting to install dev Benchmark A pack into prod Hub MUST fail with 400 ENV_MISMATCH!
 	devPackBytes, err := os.ReadFile("packs/store-replenish/pack.yaml")

@@ -29,6 +29,11 @@ func run(parentCtx context.Context) error {
 	if err != nil {
 		return err
 	}
+	demoMode := strings.EqualFold(strings.TrimSpace(os.Getenv("HUB_DEMO_MODE")), "true") ||
+		strings.TrimSpace(os.Getenv("HUB_DEMO_MODE")) == "1"
+	if err := ValidateHubStartupConfig(cfg, demoMode); err != nil {
+		return err
+	}
 
 	app, err := BuildApp(cfg)
 	if err != nil {
@@ -36,7 +41,21 @@ func run(parentCtx context.Context) error {
 	}
 	defer app.Close()
 
+	capRuntime, err := NewCAPv1Runtime(CAPv1RuntimeConfig{
+		Env:           cfg.Env,
+		BaseURL:       cfg.BaseURL,
+		SigningSecret: cfg.SigningSecret,
+		Verifier:      app.Verifier,
+	})
+	if err != nil {
+		return fmt.Errorf("init CAP v1 runtime: %w", err)
+	}
+
 	// Optionally bootstrap local pack directories when HUB_PACK_DIRS is set (strictly env-locked).
+	defaultTenant := strings.TrimSpace(os.Getenv("HUB_DEFAULT_TENANT"))
+	if defaultTenant == "" {
+		defaultTenant = "default"
+	}
 	if rawDirs := strings.TrimSpace(os.Getenv("HUB_PACK_DIRS")); rawDirs != "" {
 		for _, dir := range strings.Split(rawDirs, ",") {
 			dir = strings.TrimSpace(dir)
@@ -56,13 +75,14 @@ func run(parentCtx context.Context) error {
 			if _, err := app.PackBridge.InstallPack(parentCtx, p, "bootstrap", true); err != nil {
 				return fmt.Errorf("install startup pack %q: %w", dir, err)
 			}
+			capRuntime.RegisterPack(defaultTenant, cfg.Env, p)
 			app.Logger.Info("installed startup pack", "pack_id", p.Manifest.ID, "version", p.Manifest.Version, "env", cfg.Env)
 		}
 	}
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           app.Handler(),
+		Handler:           capRuntime.WrapHandler(app.Handler()),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

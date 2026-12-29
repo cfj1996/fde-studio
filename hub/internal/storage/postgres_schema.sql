@@ -536,3 +536,63 @@ CREATE TABLE IF NOT EXISTS password_reset_tokens (
 CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_tenant_user
     ON password_reset_tokens (tenant_id, user_id);
 
+-- ============================================================================
+-- Spec Kit 006: Full-Stack (tenant_id, env) Hard Isolation & CAP v1 Columns
+-- ============================================================================
+ALTER TABLE system_connectors ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE system_connectors ADD COLUMN IF NOT EXISTS connector_kind TEXT NOT NULL DEFAULT 'http_api';
+CREATE INDEX IF NOT EXISTS idx_system_connectors_tenant_env ON system_connectors (tenant_id, env, connector_id);
+
+ALTER TABLE installed_packs ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+CREATE INDEX IF NOT EXISTS idx_installed_packs_tenant_env ON installed_packs (tenant_id, env, pack_id, version);
+
+ALTER TABLE change_plans ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE change_plans ADD COLUMN IF NOT EXISTS env TEXT NOT NULL DEFAULT 'prod';
+ALTER TABLE change_plans ADD COLUMN IF NOT EXISTS snapshot_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE change_plans ADD COLUMN IF NOT EXISTS review_digest TEXT NOT NULL DEFAULT '';
+ALTER TABLE change_plans ADD COLUMN IF NOT EXISTS review_json JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE change_plans ADD COLUMN IF NOT EXISTS revision_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE change_plans ADD COLUMN IF NOT EXISTS bound_pack_digest TEXT NOT NULL DEFAULT '';
+ALTER TABLE change_plans ADD COLUMN IF NOT EXISTS bound_spec_hash TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_change_plans_tenant_env_id ON change_plans (tenant_id, env, change_id);
+CREATE INDEX IF NOT EXISTS idx_change_plans_tenant_env_obj ON change_plans (tenant_id, env, business_object_key, status);
+
+ALTER TABLE business_object_locks ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE business_object_locks ADD COLUMN IF NOT EXISTS env TEXT NOT NULL DEFAULT 'prod';
+CREATE INDEX IF NOT EXISTS idx_business_object_locks_tenant_env ON business_object_locks (tenant_id, env, business_object_key);
+
+ALTER TABLE audit_records ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE audit_records ADD COLUMN IF NOT EXISTS env TEXT NOT NULL DEFAULT 'prod';
+CREATE INDEX IF NOT EXISTS idx_audit_records_tenant_env_created ON audit_records (tenant_id, env, created_at DESC);
+
+ALTER TABLE kill_switches ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE kill_switches ADD COLUMN IF NOT EXISTS env TEXT NOT NULL DEFAULT 'prod';
+CREATE INDEX IF NOT EXISTS idx_kill_switches_tenant_env ON kill_switches (tenant_id, env, scope_type, target_id);
+
+ALTER TABLE pack_submissions ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+CREATE INDEX IF NOT EXISTS idx_pack_submissions_tenant_status ON pack_submissions (tenant_id, status, submitted_at DESC);
+
+DO $$
+DECLARE
+    tbl TEXT;
+    cname TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY['system_connectors','installed_packs','change_plans','business_object_locks','audit_records','kill_switches']
+    LOOP
+        cname := format('chk_%s_env_enum', tbl);
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint WHERE conrelid = tbl::regclass AND conname = cname
+        ) THEN
+            EXECUTE format('ALTER TABLE %I ADD CONSTRAINT %I CHECK (env IN (''dev'',''staging'',''prod''))', tbl, cname);
+        END IF;
+    END LOOP;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conrelid = 'system_connectors'::regclass AND conname = 'chk_system_connectors_kind_enum'
+    ) THEN
+        ALTER TABLE system_connectors
+            ADD CONSTRAINT chk_system_connectors_kind_enum
+            CHECK (connector_kind IN ('http_api','managed_mcp','wasm_extension'));
+    END IF;
+END $$;
+
+
