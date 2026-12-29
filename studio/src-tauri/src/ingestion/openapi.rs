@@ -1,4 +1,5 @@
 use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -10,6 +11,8 @@ use super::{
 pub struct OpenApiExtractor;
 
 const HTTP_METHODS: [&str; 7] = ["get", "post", "put", "patch", "delete", "head", "options"];
+const MAX_OP_SCHEMA_BYTES: usize = 16 * 1024;
+const MAX_REF_DEPTH: usize = 2;
 
 /// Heuristic check for whether a YAML/JSON snippet looks like an OpenAPI / Swagger specification.
 pub fn is_openapi_text_heuristic(text: &str) -> bool {
@@ -37,14 +40,67 @@ fn sanitize_relative_api_path(raw: &str) -> String {
     }
 }
 
-/// Recursively strips external `$ref` URLs and server host URLs from OpenAPI schema objects to prevent SSRF.
-fn strip_ssrf_fields(val: &serde_json::Value) -> serde_json::Value {
+/// Collects local `#/definitions/<Name>` (Swagger 2.0) and `#/components/schemas/<Name>` (OpenAPI 3.0)
+/// for shallow, cycle-safe `$ref` resolution.
+fn collect_local_schema_defs(doc: &serde_json::Value) -> HashMap<String, &serde_json::Value> {
+    let mut map = HashMap::new();
+    if let Some(defs) = doc.get("definitions").and_then(|v| v.as_object()) {
+        for (k, v) in defs {
+            map.insert(format!("#/definitions/{k}"), v);
+        }
+    }
+    if let Some(schemas) = doc
+        .get("components")
+        .and_then(|c| c.get("schemas"))
+        .and_then(|s| s.as_object())
+    {
+        for (k, v) in schemas {
+            map.insert(format!("#/components/schemas/{k}"), v);
+        }
+    }
+    map
+}
+
+/// Recursively strips external `$ref` URLs, server host URLs (SSRF), and `example`/`examples`/`default`
+/// payload values (PII/token hygiene — Spec 008), while performing shallow (`depth <= 2`), cycle-safe
+/// local `$ref` resolution against Swagger 2.0 `definitions` & OpenAPI 3.0 `components.schemas`.
+fn resolve_and_scrub_schema(
+    val: &serde_json::Value,
+    defs: &HashMap<String, &serde_json::Value>,
+    depth: usize,
+    visited: &mut HashSet<String>,
+) -> serde_json::Value {
     match val {
         serde_json::Value::Object(map) => {
+            if let Some(ref_str) = map.get("$ref").and_then(|v| v.as_str()) {
+                if ref_str.starts_with("http://") || ref_str.starts_with("https://") {
+                    return serde_json::json!({});
+                }
+                if depth < MAX_REF_DEPTH && !visited.contains(ref_str) {
+                    if let Some(target) = defs.get(ref_str) {
+                        visited.insert(ref_str.to_string());
+                        let resolved = resolve_and_scrub_schema(target, defs, depth + 1, visited);
+                        visited.remove(ref_str);
+                        return resolved;
+                    }
+                }
+            }
             let mut clean = serde_json::Map::new();
             for (k, v) in map {
                 let kl = k.to_ascii_lowercase();
-                if kl == "servers" || kl == "host" || kl == "schemes" || kl == "base_url" {
+                if matches!(
+                    kl.as_str(),
+                    "servers"
+                        | "host"
+                        | "schemes"
+                        | "base_url"
+                        | "example"
+                        | "examples"
+                        | "default"
+                        | "x-example"
+                        | "x-examples"
+                        | "$schema"
+                ) {
                     continue;
                 }
                 if k == "$ref" {
@@ -54,15 +110,73 @@ fn strip_ssrf_fields(val: &serde_json::Value) -> serde_json::Value {
                         }
                     }
                 }
-                clean.insert(k.clone(), strip_ssrf_fields(v));
+                clean.insert(k.clone(), resolve_and_scrub_schema(v, defs, depth, visited));
             }
             serde_json::Value::Object(clean)
         }
-        serde_json::Value::Array(arr) => {
-            serde_json::Value::Array(arr.iter().map(strip_ssrf_fields).collect())
+        serde_json::Value::Array(arr) => serde_json::Value::Array(
+            arr.iter()
+                .map(|item| resolve_and_scrub_schema(item, defs, depth, visited))
+                .collect(),
+        ),
+        serde_json::Value::String(s) => {
+            serde_json::Value::String(super::scrub::scrub_cloud_context(s).text)
         }
         other => other.clone(),
     }
+}
+
+/// Guards SQLite & memory against giant resolved Swagger schemas (> 16KB per op) by pruning
+/// deeply nested subtrees while preserving top-level DTO field keys and types.
+fn prune_schema_to_budget(val: serde_json::Value, max_depth: usize) -> serde_json::Value {
+    let raw_len = serde_json::to_string(&val).map(|s| s.len()).unwrap_or(0);
+    if raw_len <= MAX_OP_SCHEMA_BYTES {
+        return val;
+    }
+    fn trim_depth(v: &serde_json::Value, depth: usize, limit: usize) -> serde_json::Value {
+        match v {
+            serde_json::Value::Object(map) => {
+                if depth >= limit {
+                    let ty = map
+                        .get("type")
+                        .and_then(|t| t.as_str())
+                        .unwrap_or("object");
+                    return serde_json::json!({ "type": ty, "truncated": true });
+                }
+                let mut out = serde_json::Map::new();
+                for (k, child) in map.iter().take(80) {
+                    if k == "description" {
+                        if let Some(s) = child.as_str() {
+                            let short: String = s.chars().take(64).collect();
+                            out.insert(k.clone(), serde_json::Value::String(short));
+                            continue;
+                        }
+                    }
+                    out.insert(k.clone(), trim_depth(child, depth + 1, limit));
+                }
+                serde_json::Value::Object(out)
+            }
+            serde_json::Value::Array(arr) => serde_json::Value::Array(
+                arr.iter()
+                    .take(40)
+                    .map(|item| trim_depth(item, depth + 1, limit))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+    let pruned = trim_depth(&val, 0, max_depth);
+    if serde_json::to_string(&pruned).map(|s| s.len()).unwrap_or(0) <= MAX_OP_SCHEMA_BYTES {
+        pruned
+    } else {
+        trim_depth(&val, 0, 2)
+    }
+}
+
+fn strip_ssrf_fields(val: &serde_json::Value) -> serde_json::Value {
+    let empty = HashMap::new();
+    let mut visited = HashSet::new();
+    resolve_and_scrub_schema(val, &empty, MAX_REF_DEPTH, &mut visited)
 }
 
 fn infer_domain_from_operation(tags: &[String], rel_path: &str) -> String {
@@ -130,6 +244,7 @@ pub fn extract_openapi_from_str(
     }
     let total_ops = total_ops.max(1);
 
+    let defs = collect_local_schema_defs(&doc);
     let mut facts = Vec::new();
     let mut processed = 0usize;
 
@@ -171,17 +286,20 @@ pub fn extract_openapi_from_str(
             let is_mutation = matches!(method, "post" | "put" | "patch" | "delete");
             let domain_hint = infer_domain_from_operation(&tags, &rel_path);
 
+            let mut visited = HashSet::new();
             let clean_params = op_val
                 .get("parameters")
-                .map(strip_ssrf_fields)
+                .map(|v| prune_schema_to_budget(resolve_and_scrub_schema(v, &defs, 0, &mut visited), 5))
                 .unwrap_or_else(|| serde_json::json!([]));
+            visited.clear();
             let clean_req_body = op_val
                 .get("requestBody")
-                .map(strip_ssrf_fields)
+                .map(|v| prune_schema_to_budget(resolve_and_scrub_schema(v, &defs, 0, &mut visited), 5))
                 .unwrap_or(serde_json::Value::Null);
+            visited.clear();
             let clean_responses = op_val
                 .get("responses")
-                .map(strip_ssrf_fields)
+                .map(|v| prune_schema_to_budget(resolve_and_scrub_schema(v, &defs, 0, &mut visited), 5))
                 .unwrap_or_else(|| serde_json::json!({}));
 
             let payload = serde_json::json!({
@@ -225,26 +343,35 @@ pub fn extract_openapi_from_str(
         }
     }
 
-    // Also extract component schemas as entity_schema facts (SSRF-stripped)
-    if let Some(schemas) = doc
-        .get("components")
-        .and_then(|c| c.get("schemas"))
-        .and_then(|s| s.as_object())
-    {
+    // Also extract OpenAPI 3.0 `components.schemas` & Swagger 2.0 `definitions` as entity_schema facts (SSRF/PII-scrubbed)
+    let schema_sources: [(&str, Option<&serde_json::Map<String, serde_json::Value>>); 2] = [
+        (
+            "#/components/schemas",
+            doc.get("components")
+                .and_then(|c| c.get("schemas"))
+                .and_then(|s| s.as_object()),
+        ),
+        (
+            "#/definitions",
+            doc.get("definitions").and_then(|s| s.as_object()),
+        ),
+    ];
+    for (ref_prefix, maybe_map) in schema_sources {
+        let Some(schemas) = maybe_map else { continue };
         for (schema_name, schema_val) in schemas {
             control.check_point()?;
-            let clean = strip_ssrf_fields(schema_val);
+            let clean = prune_schema_to_budget(strip_ssrf_fields(schema_val), 4);
             let canonical = serde_json::to_string(&clean).unwrap_or_default();
             let digest = hex::encode(Sha256::digest(canonical.as_bytes()));
             facts.push(ExtractedFact {
                 fact_id: format!("openapi:{source_id}:schema:{schema_name}"),
                 fact_type: "entity_schema".to_string(),
                 title: format!("Schema {schema_name}"),
-                anchor: Some(format!("{file_label}#/components/schemas/{schema_name}")),
+                anchor: Some(format!("{file_label}{ref_prefix}/{schema_name}")),
                 digest,
                 payload_json: serde_json::json!({ "name": schema_name, "schema": clean }),
                 domain_hint: "schemas".to_string(),
-                body_for_fts: format!("schema {schema_name} {canonical}"),
+                body_for_fts: format!("schema {schema_name}"),
             });
         }
     }

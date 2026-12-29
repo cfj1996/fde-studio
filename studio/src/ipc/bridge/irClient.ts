@@ -1,5 +1,6 @@
 /**
- * Typed Tauri IPC bridge for Spec Kit 006 Evidence-Driven IR Compiler commands (contracts/tauri-ipc.md · T045).
+ * Typed Tauri IPC bridge for Spec Kit 006/008 Evidence-Driven IR Compiler
+ * & Dual-Track Module Enrollment commands (1:1 aligned with Rust Tauri commands).
  */
 import type {
   AssembleCapabilityRequest,
@@ -16,6 +17,25 @@ import type {
   LiveVerifyCapabilityResponse,
   PreflightSevenGatesResponse,
 } from '../../types/workbench/ir';
+import type {
+  AcceptEnrollmentProposalRequest,
+  AcceptEnrollmentProposalResponse,
+  CapabilityYamlDocument,
+  CatalogSearchUnitsRequest,
+  CatalogSearchUnitsResponse,
+  EnrollmentListModulesResponse,
+  EnrollmentProposalEnvelope,
+  HydrateHotIndexResponse,
+  PatchEnrollmentProposalRequest,
+  StagingAuthProfile,
+  StartEnrollmentProposalRequest,
+} from '../../types/workbench/enrollment';
+import type {
+  AgentChatResponse,
+  AgentChatTurnRequest,
+  LocalLlmSettingsInput,
+  LocalLlmSettingsView,
+} from '../../types/workbench/agentChat';
 
 export type IrInvokeFn = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
@@ -34,6 +54,36 @@ export interface StudioIrClient {
     version: string,
     capabilityIds: string[],
   ): Promise<PreflightSevenGatesResponse>;
+
+  // Spec 008 Cold Catalog, Dual-Track Enrollment Agent, Staging Auth & Disk SSOT YAML
+  catalogSearchUnits?(request: CatalogSearchUnitsRequest): Promise<CatalogSearchUnitsResponse>;
+  enrollmentStartProposal?(
+    request: StartEnrollmentProposalRequest,
+  ): Promise<EnrollmentProposalEnvelope>;
+  enrollmentPatchProposal?(
+    request: PatchEnrollmentProposalRequest,
+  ): Promise<EnrollmentProposalEnvelope>;
+  enrollmentCancelJob?(jobId: string): Promise<{ jobId: string; cancelled: boolean }>;
+  enrollmentAcceptProposal?(
+    request: AcceptEnrollmentProposalRequest,
+  ): Promise<AcceptEnrollmentProposalResponse>;
+  enrollmentListModules?(packDir: string): Promise<EnrollmentListModulesResponse>;
+  stagingAuthGetProfile?(packDir: string): Promise<StagingAuthProfile>;
+  stagingAuthSetProfile?(packDir: string, profile: StagingAuthProfile): Promise<StagingAuthProfile>;
+  irLoadCapabilityYaml?(packDir: string, capabilityId: string): Promise<CapabilityYamlDocument>;
+  irSaveCapabilityYaml?(
+    packDir: string,
+    capabilityId: string,
+    yamlText: string,
+    lockedFields?: string[],
+  ): Promise<CapabilityYamlDocument>;
+  hydrateHotIndexFromGitSsot?(packDir: string): Promise<HydrateHotIndexResponse>;
+  agentChatTurn?(request: AgentChatTurnRequest): Promise<AgentChatResponse>;
+  llmSettingsGet?(packDir: string): Promise<LocalLlmSettingsView>;
+  llmSettingsSet?(
+    packDir: string,
+    settings: LocalLlmSettingsInput,
+  ): Promise<LocalLlmSettingsView>;
 }
 
 async function resolveTauriInvoke(): Promise<IrInvokeFn | null> {
@@ -73,5 +123,37 @@ export function createStudioIrClient(customInvoke?: IrInvokeFn): StudioIrClient 
         version,
         capabilityIds,
       }),
+
+    catalogSearchUnits: (request) =>
+      call<CatalogSearchUnitsResponse>('catalog_search_units', { request }),
+    enrollmentStartProposal: (request) =>
+      call<EnrollmentProposalEnvelope>('enrollment_start_proposal', { request }),
+    enrollmentPatchProposal: (request) =>
+      call<EnrollmentProposalEnvelope>('enrollment_patch_proposal', { request }),
+    enrollmentCancelJob: (jobId) =>
+      call<{ jobId: string; cancelled: boolean }>('enrollment_cancel_job', { jobId }),
+    enrollmentAcceptProposal: (request) =>
+      call<AcceptEnrollmentProposalResponse>('enrollment_accept_proposal', { request }),
+    enrollmentListModules: (packDir) =>
+      call<EnrollmentListModulesResponse>('enrollment_list_modules', { packDir }),
+    stagingAuthGetProfile: (packDir) =>
+      call<StagingAuthProfile>('staging_auth_get_profile', { packDir }),
+    stagingAuthSetProfile: (packDir, profile) =>
+      call<StagingAuthProfile>('staging_auth_set_profile', { packDir, profile }),
+    irLoadCapabilityYaml: (packDir, capabilityId) =>
+      call<CapabilityYamlDocument>('ir_load_capability_yaml', { packDir, capabilityId }),
+    irSaveCapabilityYaml: (packDir, capabilityId, yamlText, lockedFields) =>
+      call<CapabilityYamlDocument>('ir_save_capability_yaml', {
+        packDir,
+        capabilityId,
+        yamlText,
+        lockedFields,
+      }),
+    hydrateHotIndexFromGitSsot: (packDir) =>
+      call<HydrateHotIndexResponse>('hydrate_hot_index_from_git_ssot', { packDir }),
+    agentChatTurn: (request) => call<AgentChatResponse>('agent_chat_turn', { request }),
+    llmSettingsGet: (packDir) => call<LocalLlmSettingsView>('llm_settings_get', { packDir }),
+    llmSettingsSet: (packDir, settings) =>
+      call<LocalLlmSettingsView>('llm_settings_set', { packDir, settings }),
   };
 }

@@ -82,6 +82,7 @@ export const FullscreenMapStage: React.FC<FullscreenMapStageProps> = ({
 }) => {
   const activeIrClient = useMemo(() => irClient ?? createStudioIrClient(), [irClient]);
   const [irRefreshToken, setIrRefreshToken] = useState(0);
+  const [centerMode, setCenterMode] = useState<'workbench' | 'canvas'>(initialCenterMode);
   const ctrl = useMapStageController({
     project,
     pack,
@@ -263,17 +264,24 @@ export const FullscreenMapStage: React.FC<FullscreenMapStageProps> = ({
           />
         }
         defaultCenterMode={initialCenterMode}
+        centerMode={centerMode}
+        onChangeCenterMode={setCenterMode}
         workbenchPane={
           <StudioIrWorkbenchPane
             packDir={project.packDir}
             namespace={project.namespace}
+            projectTitle={project.name}
+            sourcesCount={Math.max(project.sourceCount, ctrl.sources.length)}
             pack={pack}
             irClient={activeIrClient}
             refreshToken={irRefreshToken}
-            onOpenTrafficImport={() => {
-              ctrl.setSourcesInitialTab('traffic');
-              ctrl.setSourcesOpen(true);
-            }}
+            onOpenTrafficImport={() => { ctrl.setSourcesInitialTab('traffic'); ctrl.setSourcesOpen(true); }}
+            onOpenRelease={() => ctrl.setReleaseOpen(true)}
+            onBackToProjects={onBackToProjects}
+            onSwitchToCanvas={() => setCenterMode('canvas')}
+            onOpenSimulate={openGlobalSimulate}
+            onOpenCommandPalette={() => ctrl.setSearchOpen(true)}
+            onOpenSettings={() => wb.setSettingsOpen(true)}
             onDataMutated={() => void wb.bumpWorkbenchData()}
           />
         }

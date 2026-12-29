@@ -17,6 +17,7 @@ pub mod route_parse;
 pub mod router_scan;
 pub mod skeleton;
 pub mod store;
+pub mod url_dicts;
 
 #[cfg(test)]
 mod tests;
@@ -40,3 +41,4 @@ pub use route_parse::*;
 pub use router_scan::*;
 pub use skeleton::*;
 pub use store::*;
+pub use url_dicts::*;

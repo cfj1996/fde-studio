@@ -771,3 +771,47 @@ button:disabled {
   border-color: #ef4444;
 }
 
+
+/* Scoped light-surface palette for Agent-First Studio & Technical Detail Drawer (WCAG contrast fix) */
+.studio-light-surface {
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --surface-alt: #f8fafc;
+  --border: #cbd5e1;
+  --text: #0f172a;
+  --muted: #475569;
+  color: #0f172a;
+}
+
+.studio-light-surface input[type='text'],
+.studio-light-surface input[type='number'],
+.studio-light-surface input[type='password'],
+.studio-light-surface input[type='email'],
+.studio-light-surface input[type='search'],
+.studio-light-surface select,
+.studio-light-surface textarea {
+  background: #ffffff;
+  color: #0f172a;
+  border: 1px solid #cbd5e1;
+}
+
+.studio-light-surface .btn-secondary {
+  background: #ffffff;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+}
+
+.studio-light-surface .btn-secondary:hover:not(:disabled) {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.studio-light-surface .sub-card {
+  background: #f8fafc;
+  color: #0f172a;
+  border: 1px solid #e2e8f0;
+}
+
+.studio-light-surface .muted {
+  color: #475569;
+}

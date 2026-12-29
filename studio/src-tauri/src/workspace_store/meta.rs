@@ -100,6 +100,44 @@ pub fn read_workspace_meta(pack_dir: &Path) -> Result<Option<WorkspaceMetadata>,
     Ok(Some(meta))
 }
 
+fn try_resolve_git_logical_locator(dir: &Path) -> Option<String> {
+    if !dir.is_dir() {
+        return None;
+    }
+    let remote_out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["config", "--get", "remote.origin.url"])
+        .output()
+        .ok()?;
+    if !remote_out.status.success() {
+        return None;
+    }
+    let raw_remote = String::from_utf8_lossy(&remote_out.stdout).trim().to_string();
+    if raw_remote.is_empty() {
+        return None;
+    }
+    let clean_remote = if let Ok(mut u) = url::Url::parse(&raw_remote) {
+        let _ = u.set_username("");
+        let _ = u.set_password(None);
+        u.to_string()
+    } else {
+        raw_remote
+    };
+    let sha_out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .ok();
+    let commit = sha_out
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "HEAD".to_string());
+    Some(format!("git:{clean_remote}@{commit}"))
+}
+
 pub fn to_logical_locator(pack_dir: &Path, raw_locator: &str) -> String {
     let trimmed = raw_locator.trim();
     if trimmed.starts_with("blob:")
@@ -107,6 +145,8 @@ pub fn to_logical_locator(pack_dir: &Path, raw_locator: &str) -> String {
         || trimmed.starts_with("mcp://")
         || trimmed.starts_with("pack://")
         || trimmed.starts_with("stdio://")
+        || trimmed.starts_with("git:")
+        || trimmed.starts_with("local-ref:")
     {
         return trimmed.to_string();
     }
@@ -122,15 +162,24 @@ pub fn to_logical_locator(pack_dir: &Path, raw_locator: &str) -> String {
         return trimmed.to_string();
     }
     let p = Path::new(trimmed);
-    if p.is_absolute() {
+    let looks_unix_abs = trimmed.starts_with('/');
+    let looks_win_abs = trimmed.len() >= 3
+        && trimmed.as_bytes()[0].is_ascii_alphabetic()
+        && trimmed.as_bytes()[1] == b':'
+        && matches!(trimmed.as_bytes()[2], b'\\' | b'/');
+    if p.is_absolute() || looks_unix_abs || looks_win_abs {
         if let Ok(rel) = p.strip_prefix(pack_dir) {
             return rel.to_string_lossy().replace('\\', "/");
         }
-        let fname = p
-            .file_name()
-            .and_then(|n| n.to_str())
+        if let Some(git_loc) = try_resolve_git_logical_locator(p) {
+            return git_loc;
+        }
+        let norm_slashed = trimmed.replace('\\', "/");
+        let fname = norm_slashed
+            .rsplit('/')
+            .find(|s| !s.is_empty())
             .unwrap_or("external-source");
-        let hash = hex::encode(Sha256::digest(trimmed.as_bytes()));
+        let hash = hex::encode(Sha256::digest(norm_slashed.as_bytes()));
         return format!("local-ref:{}:{}", &hash[..12], fname);
     }
     trimmed.replace('\\', "/")

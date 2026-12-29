@@ -4,10 +4,14 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
-use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::code_graph::resolve_source_mount_root;
 use crate::map_db::{now_rfc3339, MapDb};
+
+use super::field_drift::{
+    detect_file_level_and_field_drifts, read_source_file_strict, DriftItemView,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -28,17 +32,22 @@ pub struct IncrementalInvalidationResponse {
     pub invalidated_ops: Vec<String>,
     pub stale_capabilities: Vec<String>,
     pub proposals_created: usize,
+    #[serde(default)]
+    pub changed_files: Vec<String>,
+    #[serde(default)]
+    pub drift_items: Vec<DriftItemView>,
 }
 
 /// Strips single-line (`//`, `#`) and block (`/* ... */`) comments plus formatting whitespace
-/// outside string literals, then computes a deterministic SHA-256 semantic signature hash.
-/// Pure comment or indentation/newline changes produce an IDENTICAL hash -> Early Cutoff!
+/// outside single, double, AND JS/TS backtick template string literals, then computes a
+/// deterministic SHA-256 semantic signature hash.
 pub fn compute_normalized_signature_hash(source: &str) -> String {
     let bytes = source.as_bytes();
     let mut out = String::with_capacity(source.len());
     let mut i = 0usize;
     let mut in_single = false;
     let mut in_double = false;
+    let mut in_backtick = false;
     let mut prev_space = true;
 
     while i < bytes.len() {
@@ -62,6 +71,18 @@ pub fn compute_normalized_signature_hash(source: &str) -> String {
                 out.push(bytes[i] as char);
             } else if b == b'"' {
                 in_double = false;
+            }
+            prev_space = false;
+            i += 1;
+            continue;
+        }
+        if in_backtick {
+            out.push(b as char);
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 1;
+                out.push(bytes[i] as char);
+            } else if b == b'`' {
+                in_backtick = false;
             }
             prev_space = false;
             i += 1;
@@ -97,6 +118,13 @@ pub fn compute_normalized_signature_hash(source: &str) -> String {
             i += 1;
             continue;
         }
+        if b == b'`' {
+            in_backtick = true;
+            out.push('`');
+            prev_space = false;
+            i += 1;
+            continue;
+        }
         if b.is_ascii_whitespace() {
             if !prev_space {
                 out.push(' ');
@@ -114,9 +142,25 @@ pub fn compute_normalized_signature_hash(source: &str) -> String {
     hex::encode(Sha256::digest(trimmed.as_bytes()))
 }
 
-fn resolve_source_root(db: &MapDb, pack_dir: &Path, source_id: &str, explicit: Option<&str>) -> PathBuf {
+/// Strictly resolves source root from explicit path, `.fde-local.json`, or `sources.locator`.
+/// NEVER silently falls back to `pack_dir` (returns explicit `SOURCE_UNREACHABLE` if missing).
+fn resolve_source_root(
+    db: &MapDb,
+    pack_dir: &Path,
+    source_id: &str,
+    explicit: Option<&str>,
+) -> Result<PathBuf, String> {
     if let Some(root) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
-        return PathBuf::from(root);
+        let pb = PathBuf::from(root);
+        if pb.is_dir() {
+            return Ok(pb);
+        }
+        return Err(format!(
+            "SOURCE_UNREACHABLE: explicit sourceRoot '{root}' does not exist"
+        ));
+    }
+    if let Ok(pb) = resolve_source_mount_root(pack_dir, Some(source_id)) {
+        return Ok(pb);
     }
     let locator: Option<String> = db
         .conn()
@@ -128,15 +172,22 @@ fn resolve_source_root(db: &MapDb, pack_dir: &Path, source_id: &str, explicit: O
         .ok();
     if let Some(loc) = locator.filter(|s| !s.trim().is_empty()) {
         let p = PathBuf::from(&loc);
-        if p.exists() {
-            return p;
+        if p.is_dir() {
+            return Ok(p);
         }
     }
-    pack_dir.to_path_buf()
+    Err(format!(
+        "SOURCE_UNREACHABLE: local mount root for source '{source_id}' not found in .fde-local.json"
+    ))
 }
 
-fn extract_file_from_symbol_id(from_id: &str) -> &str {
-    from_id.split("::").next().unwrap_or(from_id).trim()
+fn extract_file_from_symbol_id(from_id: &str) -> String {
+    from_id
+        .split("::")
+        .next()
+        .unwrap_or(from_id)
+        .trim()
+        .replace('\\', "/")
 }
 
 /// Runs pull-based incremental invalidation across `dep_hypergraph`:
@@ -156,10 +207,11 @@ pub fn run_incremental_invalidation_with_db(
     req: &IncrementalInvalidationRequest,
 ) -> Result<IncrementalInvalidationResponse, String> {
     let pack_dir = Path::new(&req.pack_dir);
-    let source_root = resolve_source_root(db, pack_dir, &req.source_id, req.source_root.as_deref());
+    let source_root = resolve_source_root(db, pack_dir, &req.source_id, req.source_root.as_deref())?;
 
     // Load code_symbol -> operation edges scoped to changed_files using pure B-tree PK seeks (no OR LIKE scan).
     let mut symbol_edges: Vec<(String, String, String)> = Vec::new();
+    let mut normalized_changed_files: Vec<String> = Vec::new();
     if let Some(ref files) = req.changed_files {
         let mut eq_stmt = db
             .conn()
@@ -176,7 +228,8 @@ pub fn run_incremental_invalidation_with_db(
             )
             .map_err(|e| format!("prepare changed_files range query: {e}"))?;
         for f in files {
-            let norm = f.trim().trim_start_matches("./");
+            let norm = f.trim().replace('\\', "/").trim_start_matches("./").to_string();
+            normalized_changed_files.push(norm.clone());
             if let Ok(rows) = eq_stmt.query_map(params![norm], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
             }) {
@@ -212,29 +265,40 @@ pub fn run_incremental_invalidation_with_db(
         }
     }
 
-    let mut file_hash_cache: HashMap<String, String> = HashMap::new();
+    let mut file_hash_cache: HashMap<String, (String, String)> = HashMap::new();
     let mut early_cutoff_set: BTreeSet<String> = BTreeSet::new();
     let mut invalidated_ops_set: BTreeSet<String> = BTreeSet::new();
     let mut stale_caps_set: BTreeSet<String> = BTreeSet::new();
+    let mut drift_items: Vec<DriftItemView> = Vec::new();
+    let mut inspected_files: BTreeSet<String> = BTreeSet::new();
     let mut proposals_created = 0usize;
     let now = now_rfc3339();
 
     for (from_id, op_id, prev_hash) in symbol_edges {
-        let rel_file = extract_file_from_symbol_id(&from_id).to_string();
-        let new_hash = if let Some(cached) = file_hash_cache.get(&rel_file) {
+        let rel_file = extract_file_from_symbol_id(&from_id);
+        inspected_files.insert(rel_file.clone());
+        let (new_hash, content) = if let Some(cached) = file_hash_cache.get(&rel_file) {
             cached.clone()
         } else {
-            let full_path = source_root.join(&rel_file);
-            let content = fs::read_to_string(&full_path).unwrap_or_default();
+            let content = read_source_file_strict(&source_root, &rel_file)?;
             let h = compute_normalized_signature_hash(&content);
-            file_hash_cache.insert(rel_file.clone(), h.clone());
-            h
+            file_hash_cache.insert(rel_file.clone(), (h.clone(), content.clone()));
+            (h, content)
         };
 
         if new_hash == prev_hash {
             early_cutoff_set.insert(rel_file);
             continue;
         }
+
+        // Field-level CEL drift (`mapping_broken`), `endpoint_removed`, and `endpoint_added`
+        drift_items.extend(detect_file_level_and_field_drifts(
+            db,
+            &req.source_id,
+            &rel_file,
+            &content,
+            &op_id,
+        ));
 
         // Update bound_hash on code_symbol edge
         db.conn()
@@ -253,6 +317,15 @@ pub fn run_incremental_invalidation_with_db(
             )
             .map_err(|e| format!("mark operation stale: {e}"))?;
         invalidated_ops_set.insert(op_id.clone());
+        drift_items.push(DriftItemView {
+            drift_kind: "stale".to_string(),
+            op_id: Some(op_id.clone()),
+            capability_id: None,
+            module_id: None,
+            file_path: Some(rel_file.clone()),
+            field_path: None,
+            summary: format!("Operation '{op_id}' contract signature changed in '{rel_file}'"),
+        });
 
         // Reverse lookup dependent capabilities via indexed dep_hypergraph & capability_operations
         let mut cap_ids: BTreeSet<String> = BTreeSet::new();
@@ -317,10 +390,33 @@ pub fn run_incremental_invalidation_with_db(
         }
     }
 
+    // Also detect `endpoint_added` for changed files within `module_scope_globs` that had no prior edge
+    for f in &normalized_changed_files {
+        if !inspected_files.contains(f) {
+            if let Ok(content) = read_source_file_strict(&source_root, f) {
+                drift_items.extend(detect_file_level_and_field_drifts(
+                    db,
+                    &req.source_id,
+                    f,
+                    &content,
+                    "",
+                ));
+            }
+        }
+    }
+
+    let reported_changed: Vec<String> = if !normalized_changed_files.is_empty() {
+        normalized_changed_files
+    } else {
+        inspected_files.into_iter().collect()
+    };
+
     Ok(IncrementalInvalidationResponse {
         early_cutoff_files: early_cutoff_set.len(),
         invalidated_ops: invalidated_ops_set.into_iter().collect(),
         stale_capabilities: stale_caps_set.into_iter().collect(),
         proposals_created,
+        changed_files: reported_changed,
+        drift_items,
     })
 }

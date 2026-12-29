@@ -10,9 +10,11 @@ export interface WorkbenchMapLayoutProps {
   topBar: React.ReactNode;
   leftPane: React.ReactNode;
   centerPane: React.ReactNode;
-  /** Default evidence-driven CapabilityWorkbench + LiveVerifyRunner pane (Spec Kit 006 · T050). */
+  /** Default evidence-driven CapabilityWorkbench + LiveVerifyRunner pane (Spec Kit 006/008). */
   workbenchPane?: React.ReactNode;
   defaultCenterMode?: 'workbench' | 'canvas';
+  centerMode?: 'workbench' | 'canvas';
+  onChangeCenterMode?: (mode: 'workbench' | 'canvas') => void;
   splitRightPane?: React.ReactNode;
   rightPane: React.ReactNode;
   bottomPane: React.ReactNode;
@@ -45,6 +47,8 @@ export const WorkbenchMapLayout: React.FC<WorkbenchMapLayoutProps> = ({
   centerPane,
   workbenchPane,
   defaultCenterMode = 'workbench',
+  centerMode: controlledCenterMode,
+  onChangeCenterMode,
   splitRightPane,
   rightPane,
   bottomPane,
@@ -58,9 +62,14 @@ export const WorkbenchMapLayout: React.FC<WorkbenchMapLayoutProps> = ({
   onFitViewport,
   onSimulateSelected,
 }) => {
-  const [centerMode, setCenterMode] = useState<'workbench' | 'canvas'>(
+  const [uncontrolledCenterMode, setUncontrolledCenterMode] = useState<'workbench' | 'canvas'>(
     workbenchPane ? defaultCenterMode : 'canvas',
   );
+  const centerMode = controlledCenterMode ?? uncontrolledCenterMode;
+  const setCenterMode = (next: 'workbench' | 'canvas') => {
+    setUncontrolledCenterMode(next);
+    onChangeCenterMode?.(next);
+  };
   const [splitRatio, setSplitRatio] = useState(0.45);
   const [windowWidth, setWindowWidth] = useState(() =>
     typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1440,
@@ -173,6 +182,8 @@ export const WorkbenchMapLayout: React.FC<WorkbenchMapLayoutProps> = ({
     window.addEventListener('pointerup', onUp);
   };
 
+  const isWorkbenchActive = Boolean(workbenchPane && centerMode === 'workbench');
+
   return (
     <div
       data-testid="fullscreen-map-stage"
@@ -185,10 +196,10 @@ export const WorkbenchMapLayout: React.FC<WorkbenchMapLayoutProps> = ({
         background: '#f8fafc',
       }}
     >
-      {topBar}
+      {!isWorkbenchActive && topBar}
 
       <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
-        {effLayout.outlineOpen && (
+        {!isWorkbenchActive && effLayout.outlineOpen && (
           <>
             {leftPane}
             <div
@@ -214,7 +225,7 @@ export const WorkbenchMapLayout: React.FC<WorkbenchMapLayoutProps> = ({
                 overflow: 'hidden',
               }}
             >
-              {workbenchPane && (
+              {workbenchPane && !isWorkbenchActive && (
                 <div
                   data-testid="workbench-center-mode-bar"
                   style={{
@@ -243,8 +254,8 @@ export const WorkbenchMapLayout: React.FC<WorkbenchMapLayoutProps> = ({
                   </button>
                 </div>
               )}
-              {workbenchPane && centerMode === 'workbench' ? (
-                <div style={{ flex: 1, overflowY: 'auto' }}>{workbenchPane}</div>
+              {isWorkbenchActive ? (
+                <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>{workbenchPane}</div>
               ) : (
                 centerPane
               )}
@@ -279,7 +290,7 @@ export const WorkbenchMapLayout: React.FC<WorkbenchMapLayoutProps> = ({
           )}
         </div>
 
-        {effLayout.inspectorOpen && rightPane && (
+        {!isWorkbenchActive && effLayout.inspectorOpen && rightPane && (
           <>
             <div
               role="separator"
@@ -292,7 +303,7 @@ export const WorkbenchMapLayout: React.FC<WorkbenchMapLayoutProps> = ({
         )}
       </div>
 
-      {effLayout.problemsOpen && (
+      {!isWorkbenchActive && effLayout.problemsOpen && (
         <>
           <div
             role="separator"

@@ -2,7 +2,9 @@ pub mod archive_preview;
 pub mod code_graph;
 pub mod diff_engine;
 pub mod editor_open;
+pub mod enrollment;
 pub mod git_ops;
+pub mod git_ops_scan;
 pub mod guard;
 pub mod guard_allowlist;
 #[cfg(test)]
@@ -403,6 +405,20 @@ pub fn run() {
             ingestion::ir_upsert_object,
             ingestion::ir_list_objects,
             ingestion::ir_assemble_capability,
+            enrollment::catalog_search_units,
+            enrollment::enrollment_start_proposal,
+            enrollment::enrollment_patch_proposal,
+            enrollment::enrollment_cancel_job,
+            enrollment::enrollment_accept_proposal,
+            enrollment::enrollment_list_modules,
+            enrollment::staging_auth_get_profile,
+            enrollment::staging_auth_set_profile,
+            enrollment::ir_load_capability_yaml,
+            enrollment::ir_save_capability_yaml,
+            enrollment::hydrate_hot_index_from_git_ssot,
+            enrollment::agent_chat_turn,
+            enrollment::llm_settings_get,
+            enrollment::llm_settings_set,
             recognition::recognition_preview,
             recognition::feature_get_detail,
             recognition::feature_update_permission_key,

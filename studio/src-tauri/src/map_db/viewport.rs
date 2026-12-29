@@ -1,11 +1,9 @@
 use rusqlite::{params, OptionalExtension};
 use std::collections::{HashMap, HashSet};
-use std::time::Instant;
 
 use super::schema::MapDb;
 use super::types::{
-    MapEdgeView, MapNodeView, MapSearchFtsResponse, MapViewportResponse, MissingCheckItem, Point2D,
-    SearchHitView, ViewportBounds,
+    MapEdgeView, MapNodeView, MapViewportResponse, MissingCheckItem, ViewportBounds,
 };
 
 impl MapDb {
@@ -387,108 +385,5 @@ impl MapDb {
         self.enrich_feature_nodes(&mut nodes);
         let stats = self.compute_stats()?;
         Ok(MapViewportResponse { lod_level, nodes, edges, stats })
-    }
-
-    fn sanitize_fts_query(raw: &str) -> String {
-        let tokens: Vec<String> = raw
-            .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|tok| format!("\"{}\"*", tok.replace('"', "")))
-            .collect();
-        tokens.join(" AND ")
-    }
-
-    pub fn search_fts(
-        &self,
-        query: &str,
-        entity_types: Option<&[String]>,
-        limit: Option<usize>,
-    ) -> Result<MapSearchFtsResponse, String> {
-        let started = Instant::now();
-        let fts_query = Self::sanitize_fts_query(query);
-        if fts_query.is_empty() {
-            return Ok(MapSearchFtsResponse {
-                hits: vec![],
-                elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
-            });
-        }
-
-        let max_hits = limit.unwrap_or(30).clamp(1, 200) as i64;
-        let type_filter: Option<HashSet<&str>> = entity_types
-            .filter(|t| !t.is_empty())
-            .map(|t| t.iter().map(String::as_str).collect());
-
-        let origins = self.load_domain_origins()?;
-        let mut stmt = self
-            .conn
-            .prepare(
-                r#"
-                SELECT f.entity_type, f.entity_id, f.domain_id, f.title,
-                       snippet(search_fts, 4, '[', ']', '...', 12) AS snip,
-                       n.level, n.x, n.y
-                FROM search_fts f
-                LEFT JOIN map_nodes n ON (f.entity_type = 'map_node' AND n.node_id = f.entity_id)
-                WHERE search_fts MATCH ?1
-                ORDER BY bm25(search_fts)
-                LIMIT ?2
-                "#,
-            )
-            .map_err(|e| format!("prepare fts5 search: {e}"))?;
-
-        let rows = stmt
-            .query_map(params![fts_query, max_hits * 2], |r| {
-                let entity_type: String = r.get(0)?;
-                let entity_id: String = r.get(1)?;
-                let domain_id: String = r.get(2)?;
-                let title: String = r.get(3)?;
-                let snippet: String = r.get::<_, Option<String>>(4)?.unwrap_or_default();
-                let level: Option<i64> = r.get(5)?;
-                let lx: Option<f64> = r.get(6)?;
-                let ly: Option<f64> = r.get(7)?;
-                Ok((entity_type, entity_id, domain_id, title, snippet, level, lx, ly))
-            })
-            .map_err(|e| format!("execute fts5 search: {e}"))?;
-
-        let mut hits = Vec::new();
-        for r in rows {
-            let (entity_type, entity_id, domain_id, title, snippet, level, lx, ly) =
-                r.map_err(|e| format!("read fts hit: {e}"))?;
-            if let Some(ref tf) = type_filter {
-                if !tf.contains(entity_type.as_str()) {
-                    continue;
-                }
-            }
-            let position = match (level, lx, ly) {
-                (Some(lv), Some(x), Some(y)) => {
-                    let (ox, oy) = if lv == 0 {
-                        (0.0, 0.0)
-                    } else {
-                        origins.get(&domain_id).copied().unwrap_or((0.0, 0.0))
-                    };
-                    Some(Point2D {
-                        x: ox + x,
-                        y: oy + y,
-                    })
-                }
-                _ => None,
-            };
-            hits.push(SearchHitView {
-                entity_type,
-                entity_id,
-                domain_id,
-                title,
-                snippet,
-                position,
-            });
-            if hits.len() >= max_hits as usize {
-                break;
-            }
-        }
-
-        Ok(MapSearchFtsResponse {
-            hits,
-            elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
-        })
     }
 }

@@ -103,6 +103,10 @@ fn seed_cap(dir: &PathBuf, db: &MapDb, idx: usize, validated: bool, stale: bool)
             highlights: vec![],
             editable_fields: vec![],
         }),
+        side_effect_class: Some("mutation".into()),
+        post_read_only_confirmed: false,
+        locked_fields: vec![],
+        output_mappings: vec![],
         spec_hash: String::new(),
     };
     let (_, written) = write_capability_yaml(dir, &cap).unwrap();

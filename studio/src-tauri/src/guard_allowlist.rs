@@ -91,13 +91,36 @@ pub fn matches_allowed_host(host: &str, allowed_hosts: &[String]) -> bool {
     false
 }
 
-/// Enforces all 4 iron-gate invariants before any local live verification HTTP call executes.
+/// Enforces all iron-gate invariants before any local live verification HTTP call executes.
 pub fn enforce_live_verify_guard(
     env: &str,
     target_url: &str,
     http_method: &str,
     declared_kind: &str,
     allowed_test_hosts: &[String],
+) -> Result<LiveGuardDecision, String> {
+    enforce_live_verify_guard_with_confirmation(
+        env,
+        target_url,
+        http_method,
+        declared_kind,
+        allowed_test_hosts,
+        false,
+    )
+}
+
+/// Fail-closed live-verify guard supporting human-confirmed read-only `POST` probes (Spec 008):
+/// - `POST` declared as `query` is BLOCKED unless `post_read_only_confirmed == true` AND path passes
+///   destructive verb blacklist.
+/// - Dangerous `GET` paths (`/delete`, `/remove`, `/destroy`) are classified as mutations and blocked
+///   from being treated as `query`.
+pub fn enforce_live_verify_guard_with_confirmation(
+    env: &str,
+    target_url: &str,
+    http_method: &str,
+    declared_kind: &str,
+    allowed_test_hosts: &[String],
+    post_read_only_confirmed: bool,
 ) -> Result<LiveGuardDecision, String> {
     let norm_env = env.trim().to_ascii_lowercase();
     if !matches!(norm_env.as_str(), "dev" | "staging") {
@@ -125,8 +148,30 @@ pub fn enforce_live_verify_guard(
             "{ERR_HOST_NOT_IN_ALLOWLIST}: target host '{host}' is not in allowed_test_hosts"
         ));
     }
-    let is_mutation = is_http_method_mutation(http_method);
-    if is_mutation && declared_kind.trim().eq_ignore_ascii_case("query") {
+    let path_part = Url::parse(target_url)
+        .map(|u| u.path().to_string())
+        .unwrap_or_else(|_| target_url.to_string());
+    let upper_method = http_method.trim().to_ascii_uppercase();
+    let is_dangerous_get =
+        upper_method == "GET" && crate::map_db::is_dangerous_get_path(&path_part);
+    if is_dangerous_get && declared_kind.trim().eq_ignore_ascii_case("query") {
+        return Err(format!(
+            "{ERR_DISGUISED_MUTATION_BLOCKED}: dangerous GET path '{path_part}' is flagged as mutation"
+        ));
+    }
+    let mut is_mutation = is_http_method_mutation(&upper_method) || is_dangerous_get;
+    if upper_method == "POST" && declared_kind.trim().eq_ignore_ascii_case("query") {
+        if post_read_only_confirmed {
+            crate::map_db::confirm_post_read_only(&upper_method, &path_part, true).map_err(
+                |e| format!("{ERR_DISGUISED_MUTATION_BLOCKED}: {e}"),
+            )?;
+            is_mutation = false;
+        } else {
+            return Err(format!(
+                "{ERR_DISGUISED_MUTATION_BLOCKED}: HTTP method 'POST' cannot be declared as query without human read_only_confirmed sign-off"
+            ));
+        }
+    } else if is_mutation && declared_kind.trim().eq_ignore_ascii_case("query") {
         return Err(format!(
             "{ERR_DISGUISED_MUTATION_BLOCKED}: HTTP method '{http_method}' cannot be declared as query"
         ));

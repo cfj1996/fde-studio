@@ -77,8 +77,15 @@ pub fn strip_to_type_skeleton(val: &serde_json::Value) -> serde_json::Value {
             serde_json::json!({ "type": "array", "items": item })
         }
         serde_json::Value::Object(map) => {
-            let props: BTreeMap<String, serde_json::Value> =
-                map.iter().map(|(k, v)| (k.clone(), strip_to_type_skeleton(v))).collect();
+            let mut props: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+            for (k, v) in map {
+                let safe_key = if super::scrub::is_dynamic_pii_object_key(k) {
+                    "<dynamic_key>".to_string()
+                } else {
+                    k.clone()
+                };
+                props.insert(safe_key, strip_to_type_skeleton(v));
+            }
             serde_json::json!({
                 "type": "object",
                 "properties": props.into_iter().collect::<serde_json::Map<String, serde_json::Value>>()

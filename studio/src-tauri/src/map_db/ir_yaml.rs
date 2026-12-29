@@ -130,6 +130,14 @@ pub struct CapabilityIR {
     pub required_permissions: PermissionReqSpec,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval_review: Option<ApprovalReviewSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side_effect_class: Option<String>,
+    #[serde(default)]
+    pub post_read_only_confirmed: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locked_fields: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub output_mappings: Vec<serde_json::Value>,
     #[serde(default)]
     pub spec_hash: String,
 }
@@ -167,6 +175,35 @@ pub fn validate_capability_ir(cap: &CapabilityIR) -> Result<(), String> {
     }
     if cap.required_permissions.keys.is_empty() {
         return Err("INVALID_CAPABILITY: required_permissions.keys must be non-empty".to_string());
+    }
+    if let Some(ref sec) = cap.side_effect_class {
+        if !matches!(
+            sec.as_str(),
+            "read_only" | "unknown_needs_review" | "read_only_confirmed" | "mutation"
+        ) {
+            return Err(format!("INVALID_SIDE_EFFECT_CLASS: '{sec}'"));
+        }
+        if cap.action_kind == "query" && sec == "mutation" {
+            return Err(
+                "DISGUISED_MUTATION_BLOCKED: query capability cannot have side_effect_class=mutation"
+                    .to_string(),
+            );
+        }
+        if cap.action_kind == "query"
+            && sec == "unknown_needs_review"
+            && !cap.post_read_only_confirmed
+        {
+            return Err(
+                "POST_READONLY_CONFIRM_REQUIRED: query capability with unknown_needs_review requires human post_read_only_confirmed=true"
+                    .to_string(),
+            );
+        }
+        if sec == "read_only_confirmed" && !cap.post_read_only_confirmed {
+            return Err(
+                "POST_READONLY_CONFIRM_REQUIRED: read_only_confirmed requires post_read_only_confirmed=true"
+                    .to_string(),
+            );
+        }
     }
     if cap.action_kind == "mutation" {
         if cap.gate_operations.is_empty() {

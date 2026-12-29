@@ -6,13 +6,15 @@ export interface ContractTabProps {
 }
 
 /**
- * L2 FDE Contract YAML / CEL editor (Spec Kit 006 · T047).
- * Synchronizes losslessly with L1 StrategyTab.
+ * L2 FDE Contract YAML / CEL editor (Spec Kit 006/008) with high-contrast light surface.
  */
 export const ContractTab: React.FC<ContractTabProps> = ({ yamlText, onChangeYaml }) => {
   return (
-    <div data-testid="contract-tab" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <div className="small muted">
+    <div
+      data-testid="contract-tab"
+      style={{ display: 'flex', flexDirection: 'column', gap: 8, color: '#0f172a' }}
+    >
+      <div className="small" style={{ color: '#475569' }}>
         单一真相源（SSOT）能力契约与 Google CEL 护栏源码，与 L1 业务策略双向无损同步。
       </div>
       <textarea
@@ -27,7 +29,9 @@ export const ContractTab: React.FC<ContractTabProps> = ({ yamlText, onChangeYaml
           fontSize: 12,
           padding: 10,
           borderRadius: 8,
-          border: '1px solid var(--border, #d1d5db)',
+          background: '#f8fafc',
+          color: '#0f172a',
+          border: '1px solid #cbd5e1',
         }}
       />
     </div>

@@ -146,8 +146,8 @@ pub fn index_repo_with_profile(
         if let Some((_, _, prev_sha)) = existing_files.get(&rel) {
             if *prev_sha == sha {
                 let _ = tx.execute(
-                    "UPDATE code_files SET mtime_nanos = ?1, size_bytes = ?2, updated_at = ?3 WHERE file_path = ?4",
-                    params![mtime_nanos, size as i64, now, rel],
+                    "UPDATE code_files SET mtime_nanos = ?1, size_bytes = ?2, updated_at = ?3 WHERE source_id = ?4 AND file_path = ?5",
+                    params![mtime_nanos, size as i64, now, source_id, rel],
                 );
                 summary.files_skipped += 1;
                 continue;

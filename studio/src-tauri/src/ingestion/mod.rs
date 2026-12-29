@@ -1,5 +1,7 @@
 pub mod blob_store;
 pub mod code_repo;
+pub mod cold_catalog;
+pub mod cold_catalog_helpers;
 pub mod commands;
 pub mod docs;
 pub mod har_curl;

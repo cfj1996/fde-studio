@@ -124,6 +124,10 @@ fn seed_mutation_pack(dir: &PathBuf) {
             highlights: vec![],
             editable_fields: vec![],
         }),
+        side_effect_class: Some("mutation".into()),
+        post_read_only_confirmed: false,
+        locked_fields: vec![],
+        output_mappings: vec![],
         spec_hash: String::new(),
     };
     write_capability_yaml(dir, &cap).unwrap();
@@ -156,6 +160,8 @@ fn write_promotion_succeeds_only_on_authoritative_readback_full_key_match_with_z
             input_json: r#"{"sku_id":"sku_100","expected":{"available_qty":95}}"#.into(),
             confirm_write: true,
             override_file: None,
+            post_read_only_confirmed: false,
+            use_staging_profile: false,
         },
         &transport,
     )
@@ -202,6 +208,8 @@ fn write_promotion_blocked_on_readback_mismatch_and_mock_responses() {
             input_json: r#"{"sku_id":"sku_100","expected":{"available_qty":95}}"#.into(),
             confirm_write: true,
             override_file: None,
+            post_read_only_confirmed: false,
+            use_staging_profile: false,
         },
         &mismatch_transport,
     )
@@ -224,6 +232,8 @@ fn write_promotion_blocked_on_readback_mismatch_and_mock_responses() {
             input_json: r#"{"sku_id":"sku_100","expected":{"available_qty":95}}"#.into(),
             confirm_write: true,
             override_file: None,
+            post_read_only_confirmed: false,
+            use_staging_profile: false,
         },
         &mock_transport,
     )

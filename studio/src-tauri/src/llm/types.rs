@@ -3,12 +3,18 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct LlmConnectionConfig {
-    /// "hub_gateway" | "ollama_local" | "deterministic_only"
+    /// "hub_gateway" | "openai_compatible" | "ollama_local" | "deterministic_only"
     pub mode: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hub_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ollama_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -28,6 +34,9 @@ impl Default for LlmConnectionConfig {
             mode: "deterministic_only".to_string(),
             hub_url: None,
             access_token: None,
+            base_url: None,
+            api_key: None,
+            model: None,
             ollama_url: Some("http://127.0.0.1:11434".to_string()),
             ollama_model: Some("qwen2.5-coder:7b".to_string()),
             thinking_level: "medium".to_string(),

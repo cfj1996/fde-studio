@@ -318,7 +318,11 @@ mod tests {
         assert!(preview.read_only);
         assert!(preview.project.read_only);
         assert!((preview.viewport.zoom - 0.85).abs() < 0.001);
-        assert!(preview.project.pack_dir.contains("tenants/tenant_x/previews"));
+        assert!(preview
+            .project
+            .pack_dir
+            .replace('\\', "/")
+            .contains("tenants/tenant_x/previews"));
         assert_eq!(preview.project.total_count, 1);
 
         // 2. Fork new mode creates editable project registered in tenant_x

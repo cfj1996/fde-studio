@@ -52,9 +52,11 @@ pub(crate) fn infer_domain_from_rel_path(rel_path: &str) -> String {
     "repo".to_string()
 }
 
-fn detect_http_method_from_line(line: &str) -> &'static str {
+pub(crate) fn detect_http_method_from_line(line: &str) -> &'static str {
     let up = line.to_ascii_uppercase();
-    if up.contains("POSTMAPPING") || up.contains(".POST(") || up.contains("METHOD.POST") {
+    if up.contains("GETMAPPING") || up.contains(".GET(") || up.contains("METHOD.GET") {
+        "GET"
+    } else if up.contains("POSTMAPPING") || up.contains(".POST(") || up.contains("METHOD.POST") {
         "POST"
     } else if up.contains("PUTMAPPING") || up.contains(".PUT(") || up.contains("METHOD.PUT") {
         "PUT"
@@ -64,7 +66,7 @@ fn detect_http_method_from_line(line: &str) -> &'static str {
     {
         "DELETE"
     } else {
-        "GET"
+        "UNKNOWN"
     }
 }
 
@@ -116,9 +118,10 @@ pub(crate) fn extract_facts_from_source_file(
     let domain_hint = infer_domain_from_rel_path(rel_path);
     let mut facts = Vec::new();
 
-    // Frontend JS/TS/JSX/TSX/Vue files: use AST call_sites (raw evidence, no lossy renaming — FR-004)
+    // Frontend JS/TS/JSX/TSX/Vue files: use AST call_sites + URL constant dictionaries (FR-004 / Spec 008)
     if matches!(ext, "js" | "ts" | "jsx" | "tsx" | "mjs" | "cjs" | "vue") {
         let mut sites = Vec::new();
+        let mut url_dicts = Vec::new();
         if ext == "vue" {
             for block in crate::lang_registry::extract_sfc_script_blocks(content) {
                 let is_tsx = matches!(block.lang.as_str(), "tsx" | "jsx");
@@ -130,19 +133,31 @@ pub(crate) fn extract_facts_from_source_file(
                     block.line_offset,
                     &[],
                 ));
+                url_dicts.extend(crate::recognition::extract_url_dict_entries(
+                    &block.content,
+                    is_tsx,
+                    block.line_offset,
+                ));
             }
         } else {
             let is_tsx = matches!(ext, "tsx" | "jsx");
             sites = crate::recognition::extract_ts_call_sites(
                 source_id, rel_path, content, is_tsx, 0, &[],
             );
+            url_dicts = crate::recognition::extract_url_dict_entries(content, is_tsx, 0);
         }
+        let mut emitted_paths = std::collections::HashSet::new();
         for s in sites {
-            if s.style == "dynamic" || s.norm_path.is_none() {
-                continue;
-            }
-            let is_mut = matches!(s.method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE");
+            let is_unresolved = s.style == "dynamic" || s.norm_path.is_none();
+            let side_effect = crate::map_db::classify_side_effect(
+                &s.method,
+                s.norm_path.as_deref().unwrap_or(&s.raw_url),
+            );
+            let is_mut = side_effect != crate::map_db::SIDE_EFFECT_READ_ONLY;
             let path_val = s.norm_path.as_deref().unwrap_or(&s.raw_url);
+            if !is_unresolved {
+                emitted_paths.insert(path_val.to_string());
+            }
             let digest = hex::encode(Sha256::digest(
                 format!("{rel_path}:{}:{}:{}", s.line, s.method, s.raw_url).as_bytes(),
             ));
@@ -158,12 +173,56 @@ pub(crate) fn extract_facts_from_source_file(
                     "line": s.line,
                     "method": s.method,
                     "kind": if is_mut { "mutation" } else { "query" },
+                    "sideEffectClass": side_effect,
                     "path": path_val,
                     "rawUrl": s.raw_url,
-                    "style": s.style
+                    "style": s.style,
+                    "unresolved": is_unresolved,
+                    "clientHint": s.client_hint,
+                    "paramKeys": s.param_keys
                 }),
                 domain_hint: domain_hint.clone(),
                 body_for_fts: format!("{} {} {rel_path}", s.method, s.raw_url),
+            });
+        }
+        for d in url_dicts {
+            if emitted_paths.contains(&d.norm_path) {
+                continue;
+            }
+            let side_effect = crate::map_db::classify_side_effect(&d.inferred_method, &d.norm_path);
+            let is_mut = side_effect != crate::map_db::SIDE_EFFECT_READ_ONLY;
+            let digest = hex::encode(Sha256::digest(
+                format!("{rel_path}:{}:{}.{}:{}", d.line, d.dict_name, d.key_name, d.raw_url)
+                    .as_bytes(),
+            ));
+            facts.push(ExtractedFact {
+                fact_id: format!(
+                    "code:{source_id}:dict:{rel_path}:{}.{}",
+                    d.dict_name, d.key_name
+                ),
+                fact_type: "endpoint".to_string(),
+                title: format!("{} {} ({}.{})", d.inferred_method, d.raw_url, d.dict_name, d.key_name),
+                anchor: Some(format!("{rel_path}:L{}", d.line)),
+                digest,
+                payload_json: serde_json::json!({
+                    "language": ext,
+                    "file": rel_path,
+                    "line": d.line,
+                    "method": d.inferred_method,
+                    "kind": if is_mut { "mutation" } else { "query" },
+                    "sideEffectClass": side_effect,
+                    "path": d.norm_path,
+                    "rawUrl": d.raw_url,
+                    "style": "url_dict",
+                    "unresolved": false,
+                    "dictName": d.dict_name,
+                    "keyName": d.key_name
+                }),
+                domain_hint: domain_hint.clone(),
+                body_for_fts: format!(
+                    "{} {} {} {} {rel_path}",
+                    d.dict_name, d.key_name, d.inferred_method, d.raw_url
+                ),
             });
         }
         return facts;
@@ -178,7 +237,8 @@ pub(crate) fn extract_facts_from_source_file(
             if let Some(route_m) = caps.get(1) {
                 let route = route_m.as_str();
                 let method = detect_http_method_from_line(line);
-                let is_mut = matches!(method, "POST" | "PUT" | "PATCH" | "DELETE");
+                let side_effect = crate::map_db::classify_side_effect(method, route);
+                let is_mut = side_effect != crate::map_db::SIDE_EFFECT_READ_ONLY;
                 let summary = extract_nearby_summary(&lines, line_idx);
                 let anchor = format!("{rel_path}:L{line_no}");
                 let (title, _) = crate::llm::zh_naming::humanize_capability_copy(

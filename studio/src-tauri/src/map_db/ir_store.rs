@@ -190,7 +190,7 @@ pub fn validate_operation_ir(op: &OperationIR) -> Result<(), String> {
     }
     if !matches!(
         op.method.as_str(),
-        "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS" | "MCP_TOOL"
+        "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS" | "MCP_TOOL" | "UNKNOWN"
     ) {
         return Err(format!("INVALID_OPERATION_METHOD: '{}'", op.method));
     }
@@ -199,7 +199,7 @@ pub fn validate_operation_ir(op: &OperationIR) -> Result<(), String> {
     }
     if !matches!(
         op.evidence_tier.as_str(),
-        "source_confirmed" | "runtime_validated" | "stale" | "blocked"
+        "discovered" | "source_confirmed" | "runtime_validated" | "stale" | "blocked"
     ) {
         return Err(format!("INVALID_EVIDENCE_TIER: '{}'", op.evidence_tier));
     }
@@ -218,11 +218,11 @@ impl MapDb {
         let spec_json = serde_json::to_string(&stored).map_err(|e| format!("serialize object: {e}"))?;
         self.conn()
             .execute(
-                r#"
-                INSERT OR REPLACE INTO business_objects(
-                    object_id, system_id, title, primary_key, state_field, default_readback_op, spec_hash, spec_json, updated_at
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-                "#,
+                "INSERT INTO business_objects(object_id, system_id, title, primary_key, state_field, default_readback_op, spec_hash, spec_json, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+                 ON CONFLICT(object_id) DO UPDATE SET system_id=excluded.system_id, title=excluded.title, primary_key=excluded.primary_key, \
+                 state_field=excluded.state_field, default_readback_op=excluded.default_readback_op, spec_hash=excluded.spec_hash, \
+                 spec_json=excluded.spec_json, updated_at=excluded.updated_at",
                 params![
                     stored.object_id,
                     stored.system_id,
@@ -299,10 +299,23 @@ impl MapDb {
         self.conn()
             .execute(
                 r#"
-                INSERT OR REPLACE INTO operations(
+                INSERT INTO operations(
                     op_id, connector_id, method, norm_path, encoding, mutation, success_codes_json,
                     contract_hash, evidence_tier, schema_json, source_refs_json, upstream_stale, updated_at
                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                ON CONFLICT(op_id) DO UPDATE SET
+                    connector_id = excluded.connector_id,
+                    method = excluded.method,
+                    norm_path = excluded.norm_path,
+                    encoding = excluded.encoding,
+                    mutation = excluded.mutation,
+                    success_codes_json = excluded.success_codes_json,
+                    contract_hash = excluded.contract_hash,
+                    evidence_tier = excluded.evidence_tier,
+                    schema_json = excluded.schema_json,
+                    source_refs_json = excluded.source_refs_json,
+                    upstream_stale = excluded.upstream_stale,
+                    updated_at = excluded.updated_at
                 "#,
                 params![
                     stored.op_id,

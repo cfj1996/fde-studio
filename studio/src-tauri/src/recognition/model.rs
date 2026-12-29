@@ -46,6 +46,8 @@ pub struct CallSite {
     pub confidence: String,
     #[serde(default)]
     pub param_keys: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_hint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

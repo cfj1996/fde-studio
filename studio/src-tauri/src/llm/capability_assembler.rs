@@ -291,7 +291,8 @@ pub fn assemble_capability_core(
     req: &AssembleCapabilityRequest,
 ) -> Result<AssembleCapabilityResponse, String> {
     let pack_dir = Path::new(&req.pack_dir);
-    let provider = LocalCodeEvidenceProvider::new(pack_dir, None);
+    let resolved_root = crate::code_graph::resolve_source_mount_root(pack_dir, None).ok();
+    let provider = LocalCodeEvidenceProvider::new(pack_dir, resolved_root.as_deref());
     let llm_cfg = req.llm.clone();
     assemble_capability_with_invoker(req, &provider, |msgs, tools| {
         call_studio_llm_with_tools(&llm_cfg, "studio_capability_assemble", msgs, tools)

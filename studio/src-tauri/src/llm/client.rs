@@ -116,6 +116,59 @@ pub fn call_studio_llm(
             }
             extract_chat_content(&raw_text)
         }
+        "openai_compatible" => {
+            let base = cfg
+                .base_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "baseUrl is required for openai_compatible mode".to_string())?;
+            let api_key = cfg
+                .api_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "apiKey is required for openai_compatible mode".to_string())?;
+            let model = cfg
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("gpt-4o-mini");
+            let trimmed_base = base.trim_end_matches('/');
+            let endpoint = if trimmed_base.ends_with("/chat/completions") {
+                trimmed_base.to_string()
+            } else {
+                format!("{trimmed_base}/chat/completions")
+            };
+            let body = serde_json::json!({
+                "model": model,
+                "messages": [
+                    { "role": "system", "content": scrubbed_sys },
+                    { "role": "user", "content": scrubbed_user }
+                ],
+                "temperature": 0.15
+            });
+            let resp = client
+                .post(&endpoint)
+                .header("Authorization", format!("Bearer {api_key}"))
+                .header("Content-Type", "application/json")
+                .json(&body)
+                .send()
+                .map_err(|e| format!("openai_compatible request failed: {e}"))?;
+            let status = resp.status();
+            let raw_text = resp
+                .text()
+                .map_err(|e| format!("read openai_compatible response: {e}"))?;
+            if !status.is_success() {
+                return Err(format!(
+                    "openai_compatible HTTP {}: {}",
+                    status.as_u16(),
+                    raw_text.chars().take(240).collect::<String>()
+                ));
+            }
+            extract_chat_content(&raw_text)
+        }
         "ollama_local" => {
             let ollama_url = cfg
                 .ollama_url
@@ -289,6 +342,57 @@ pub fn call_studio_llm_with_tools(
             let text = resp.text().map_err(|e| format!("read hub_gateway body: {e}"))?;
             if !status.is_success() {
                 return Err(format!("hub_gateway HTTP {}: {}", status.as_u16(), text.chars().take(200).collect::<String>()));
+            }
+            text
+        }
+        "openai_compatible" => {
+            let base = cfg
+                .base_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "baseUrl is required for openai_compatible mode".to_string())?;
+            let api_key = cfg
+                .api_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "apiKey is required for openai_compatible mode".to_string())?;
+            let model = cfg
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("gpt-4o-mini");
+            let trimmed_base = base.trim_end_matches('/');
+            let endpoint = if trimmed_base.ends_with("/chat/completions") {
+                trimmed_base.to_string()
+            } else {
+                format!("{trimmed_base}/chat/completions")
+            };
+            let body = serde_json::json!({
+                "model": model,
+                "messages": scrubbed_msgs,
+                "tools": tools,
+                "temperature": 0.1
+            });
+            let resp = client
+                .post(&endpoint)
+                .header("Authorization", format!("Bearer {api_key}"))
+                .header("Content-Type", "application/json")
+                .json(&body)
+                .send()
+                .map_err(|e| format!("openai_compatible tool call failed: {e}"))?;
+            let status = resp.status();
+            let text = resp
+                .text()
+                .map_err(|e| format!("read openai_compatible body: {e}"))?;
+            if !status.is_success() {
+                return Err(format!(
+                    "openai_compatible HTTP {}: {}",
+                    status.as_u16(),
+                    text.chars().take(200).collect::<String>()
+                ));
             }
             text
         }

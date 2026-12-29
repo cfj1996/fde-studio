@@ -304,15 +304,15 @@ mod tests {
 
     #[test]
     fn queries_stdio_mcp_server() {
-        // Minimal POSIX shell JSON-RPC echo responder for id=2
+        // Cross-platform Node JSON-RPC echo responder for id=2
         let res = mcp_dev_query_core(&McpDevQueryRequest {
             transport: "stdio".to_string(),
             method: "resources/list".to_string(),
             params: None,
-            command: Some("sh".to_string()),
+            command: Some("node".to_string()),
             args: vec![
-                "-c".to_string(),
-                r#"while IFS= read -r line; do case "$line" in *'"id":2'*) printf '{"jsonrpc":"2.0","id":2,"result":{"resources":[{"uri":"fde-kb://rule-refund-2026"}]}}\n'; exit 0 ;; esac; done"#.to_string(),
+                "-e".to_string(),
+                r#"const rl=require('readline').createInterface({input:process.stdin});rl.on('line',l=>{if(l.includes('"id":2')){process.stdout.write('{"jsonrpc":"2.0","id":2,"result":{"resources":[{"uri":"fde-kb://rule-refund-2026"}]}}\n');process.exit(0);}});"#.to_string(),
             ],
             env: HashMap::new(),
             url: None,

@@ -271,6 +271,7 @@ pub(crate) fn compute_closure(
         included_global_kb_refs,
         stripped_dangling_edges,
         expanded_from: BTreeMap::new(),
+        peer_dependencies: vec![],
     }
 }
 
@@ -341,6 +342,51 @@ pub fn release_preview_closure_core(
     let (expanded_ids, expanded_from) = expand_feature_ids_to_lit_operations(pack_dir, capability_ids);
     let mut preview = compute_closure(&assets, &expanded_ids);
     preview.expanded_from = expanded_from;
+
+    // Spec 008: enrich closure from `capability_operations` + `cold_catalog_ops` 3-state ownership
+    // (`primary_owner`, `shared_ref`, `external_dep`) and compute `peer_dependencies` for Domain Module Packs.
+    if let Ok(db) = crate::map_db::MapDb::open_for_pack(pack_dir) {
+        let mut conn_set: BTreeSet<String> = preview.included_connectors.iter().cloned().collect();
+        let mut peer_set: BTreeSet<String> = BTreeSet::new();
+        let mut owned_modules: BTreeSet<String> = BTreeSet::new();
+
+        for cid in &preview.included_capabilities {
+            if let Ok(mut stmt) = db.conn().prepare(
+                "SELECT o.connector_id, COALESCE(c.ownership, 'primary_owner'), COALESCE(c.target_module_id, '')
+                 FROM capability_operations co
+                 JOIN operations o ON o.op_id = co.op_id
+                 LEFT JOIN cold_catalog_ops c ON c.op_id = co.op_id
+                 WHERE co.capability_id = ?1",
+            ) {
+                if let Ok(rows) = stmt.query_map(rusqlite::params![cid], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                }) {
+                    for (conn_id, ownership, target_mod) in rows.flatten() {
+                        if !conn_id.trim().is_empty() {
+                            conn_set.insert(conn_id);
+                        }
+                        if ownership == "primary_owner" && !target_mod.is_empty() {
+                            owned_modules.insert(target_mod);
+                        } else if matches!(ownership.as_str(), "shared_ref" | "external_dep")
+                            && !target_mod.is_empty()
+                        {
+                            peer_set.insert(target_mod);
+                        }
+                    }
+                }
+            }
+        }
+        for own in &owned_modules {
+            peer_set.remove(own);
+        }
+        preview.included_connectors = conn_set.into_iter().collect();
+        preview.peer_dependencies = peer_set.into_iter().collect();
+    }
+
     Ok(preview)
 }
 

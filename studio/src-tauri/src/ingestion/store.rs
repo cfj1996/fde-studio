@@ -53,15 +53,17 @@ pub(crate) fn persist_extracted_facts(
             .map_err(|e| format!("collect existing facts: {e}"))?;
         list
     };
+    // Single batch delete of this source's FTS5 rows (eliminates O(N^2) per-row DELETE loop)
+    tx.execute(
+        "DELETE FROM search_fts WHERE entity_type = 'source_fact' AND entity_id IN (SELECT fact_id FROM source_facts WHERE source_id = ?1)",
+        params![source_id],
+    )
+    .map_err(|e| format!("batch delete source fts: {e}"))?;
+
     for old_id in existing_ids {
         if !new_ids.contains(old_id.as_str()) {
             tx.execute("DELETE FROM source_facts WHERE fact_id = ?1", params![old_id])
                 .map_err(|e| format!("delete stale fact '{old_id}': {e}"))?;
-            tx.execute(
-                "DELETE FROM search_fts WHERE entity_type = 'source_fact' AND entity_id = ?1",
-                params![old_id],
-            )
-            .map_err(|e| format!("delete stale fts '{old_id}': {e}"))?;
         }
     }
 
@@ -80,9 +82,6 @@ pub(crate) fn persist_extracted_facts(
                 "#,
             )
             .map_err(|e| format!("prepare fact upsert: {e}"))?;
-        let mut del_fts = tx
-            .prepare("DELETE FROM search_fts WHERE entity_type = 'source_fact' AND entity_id = ?1")
-            .map_err(|e| format!("prepare del fts: {e}"))?;
         let mut ins_fts = tx
             .prepare(
                 "INSERT INTO search_fts(entity_type, entity_id, domain_id, title, body) VALUES ('source_fact', ?1, ?2, ?3, ?4)",
@@ -109,9 +108,6 @@ pub(crate) fn persist_extracted_facts(
             } else {
                 format!("dom.{}", f.domain_hint)
             };
-            del_fts
-                .execute(params![f.fact_id])
-                .map_err(|e| format!("delete old fact fts: {e}"))?;
             ins_fts
                 .execute(params![f.fact_id, dom_id, f.title, f.body_for_fts])
                 .map_err(|e| format!("insert fact fts: {e}"))?;
@@ -186,25 +182,11 @@ pub fn source_remove_core(
             .transaction()
             .map_err(|e| format!("begin source_remove tx: {e}"))?;
 
-        let fact_ids: Vec<String> = {
-            let mut stmt = tx
-                .prepare("SELECT fact_id FROM source_facts WHERE source_id = ?1")
-                .map_err(|e| format!("prepare source facts for delete: {e}"))?;
-            let list: Vec<String> = stmt
-                .query_map(params![source_id], |r| r.get(0))
-                .map_err(|e| format!("query source facts for delete: {e}"))?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| format!("collect source facts for delete: {e}"))?;
-            list
-        };
-
-        for fid in &fact_ids {
-            tx.execute(
-                "DELETE FROM search_fts WHERE entity_type = 'source_fact' AND entity_id = ?1",
-                params![fid],
-            )
-            .map_err(|e| format!("delete fts for fact '{fid}': {e}"))?;
-        }
+        tx.execute(
+            "DELETE FROM search_fts WHERE entity_type = 'source_fact' AND entity_id IN (SELECT fact_id FROM source_facts WHERE source_id = ?1)",
+            params![source_id],
+        )
+        .map_err(|e| format!("batch delete fts for source '{source_id}': {e}"))?;
         tx.execute(
             "DELETE FROM ingestion_jobs WHERE source_id = ?1",
             params![source_id],

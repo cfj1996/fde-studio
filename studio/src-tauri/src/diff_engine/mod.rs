@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod field_drift;
 pub mod init;
 pub mod invalidation;
 pub mod resolve;
@@ -11,6 +12,7 @@ mod invalidation_tests;
 mod tests;
 
 pub use commands::*;
+pub use field_drift::*;
 pub use init::*;
 pub use invalidation::*;
 pub use resolve::*;

@@ -17,6 +17,19 @@ export interface StudioAuthModalProps {
   onSkipOffline?: () => void;
 }
 
+export function resolveDefaultDevCredentials(
+  isDev: boolean = Boolean(import.meta.env.DEV),
+  mode: string = String(import.meta.env.MODE ?? ''),
+): { email: string; password: string } {
+  if (!isDev || mode === 'test') {
+    return { email: '', password: '' };
+  }
+  return {
+    email: String(import.meta.env.VITE_DEV_EMAIL || 'fed-test1@qq.com'),
+    password: String(import.meta.env.VITE_DEV_PASSWORD || 'FdeDev123456!'),
+  };
+}
+
 export const StudioAuthModal: React.FC<StudioAuthModalProps> = ({
   open,
   variant = 'modal',
@@ -27,12 +40,13 @@ export const StudioAuthModal: React.FC<StudioAuthModalProps> = ({
   onAuthenticated,
   onSkipOffline,
 }) => {
+  const defaultCreds = resolveDefaultDevCredentials();
   const [tab, setTab] = useState<'password' | 'token'>('password');
   const [hubUrl, setHubUrl] = useState(initialHubUrl);
   const [tenantId, setTenantId] = useState('');
   const [requireTenant, setRequireTenant] = useState(false);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [email, setEmail] = useState(defaultCreds.email);
+  const [password, setPassword] = useState(defaultCreds.password);
   const [devToken, setDevToken] = useState(initialToken);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);

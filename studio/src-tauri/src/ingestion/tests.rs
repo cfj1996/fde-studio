@@ -503,31 +503,10 @@ fn mcp_probe_http_and_stdio_and_ingest_tools_and_resources() {
     let probe_stdio = probe_mcp_core(&McpProbeRequest {
         transport: "stdio".into(),
         endpoint: None,
-        command: Some("sh".into()),
+        command: Some("node".into()),
         args: vec![
-            "-c".into(),
-            r#"seen_init=0
-seen_notif=0
-while IFS= read -r line; do
-  case "$line" in
-    *'"method":"initialize"'*)
-      seen_init=1
-      printf 'non-json npx banner line\n'
-      printf '{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"LocalStdioMCP"}}}\n'
-      ;;
-    *'"method":"notifications/initialized"'*)
-      seen_notif=1
-      ;;
-    *'"method":"tools/list"'*)
-      if [ "$seen_init" = "1" ] && [ "$seen_notif" = "1" ] && [ "$YAPI_TEST_TOKEN" = "tok_env_ok" ]; then
-        printf '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"wms.stock","description":"Check stock"}]}}\n'
-      fi
-      ;;
-    *'"method":"resources/list"'*)
-      printf '{"jsonrpc":"2.0","id":3,"result":{"resources":[]}}\n'
-      ;;
-  esac
-done"#
+            "-e".into(),
+            r#"const rl=require('readline').createInterface({input:process.stdin});let i=0,n=0;rl.on('line',l=>{if(l.includes('"method":"initialize"')){i=1;process.stdout.write('non-json npx banner line\n{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"LocalStdioMCP"}}}\n');}else if(l.includes('"method":"notifications/initialized"')){n=1;}else if(l.includes('"method":"tools/list"')){if(i&&n&&process.env.YAPI_TEST_TOKEN==='tok_env_ok'){process.stdout.write('{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"wms.stock","description":"Check stock"}]}}\n');}}else if(l.includes('"method":"resources/list"')){process.stdout.write('{"jsonrpc":"2.0","id":3,"result":{"resources":[]}}\n');}});"#
                 .into(),
         ],
         headers: HashMap::new(),
@@ -581,10 +560,10 @@ fn mcp_stdio_splits_embedded_args_normalizes_unicode_dashes_and_surfaces_stderr(
     let fail_res = probe_mcp_core(&McpProbeRequest {
         transport: "stdio".into(),
         endpoint: None,
-        command: Some("sh".into()),
+        command: Some("node".into()),
         args: vec![
-            "-c".into(),
-            "echo 'ERR! E404 @zan/yapi-cli not found in registry' >&2; exit 2".into(),
+            "-e".into(),
+            "console.error('ERR! E404 @zan/yapi-cli not found in registry'); process.exit(2);".into(),
         ],
         headers: HashMap::new(),
         bearer_token: None,

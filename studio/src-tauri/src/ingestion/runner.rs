@@ -194,6 +194,7 @@ pub fn run_source_ingestion_sync(
         Ok(facts) => {
             let (count, digest) = persist_extracted_facts(pack_dir, &source_id, &facts)?;
             crate::code_graph::post_ingest_code_graph_hook(pack_dir, &source_id, kind, locator);
+            let _ = super::cold_catalog::project_cold_catalog_for_source(pack_dir, &source_id, kind, &facts);
             update_job_status(pack_dir, &job_id, "completed", count, count, None);
             sync_logical_source_to_workspace(
                 pack_dir,
@@ -355,6 +356,7 @@ pub fn source_add_and_index_core(
                         persist_extracted_facts(&pack_dir_bg, &source_id_bg, &facts)
                     {
                         crate::code_graph::post_ingest_code_graph_hook(&pack_dir_bg, &source_id_bg, &kind_bg, &locator_bg);
+                        let _ = super::cold_catalog::project_cold_catalog_for_source(&pack_dir_bg, &source_id_bg, &kind_bg, &facts);
                         update_job_status(&pack_dir_bg, &job_id_bg, "completed", count, count, None);
                         sync_logical_source_to_workspace(
                             &pack_dir_bg,

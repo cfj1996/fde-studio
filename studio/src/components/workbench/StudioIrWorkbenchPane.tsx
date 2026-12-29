@@ -1,247 +1,208 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React from 'react';
 import type { BusinessPack } from '../../types/packContract';
-import type {
-  BusinessObjectSummary,
-  OperationIRView,
-} from '../../types/workbench/ir';
 import type { StudioIrClient } from '../../ipc/bridge/irClient';
-import { OntologyTree } from './OntologyTree';
-import { OperationCatalogPane } from './OperationCatalogPane';
-import { CapabilityWorkbench } from './CapabilityWorkbench';
-import { AiAssembleModal } from './AiAssembleModal';
+import { WorkbenchTopBar } from './WorkbenchTopBar';
+import { EnrolledModulesSidebar } from './EnrolledModulesSidebar';
+import { EnrolledRelationsView } from './EnrolledRelationsView';
+import { CapabilityDetailDrawer } from './CapabilityDetailDrawer';
+import { AgentWorkspacePane } from '../agent/AgentWorkspacePane';
+import { EnrollmentDrawer } from '../enrollment/EnrollmentDrawer';
+import { ColdCatalogDrawer } from '../enrollment/ColdCatalogDrawer';
+import { useIrWorkbenchState } from './useIrWorkbenchState';
 
 export interface StudioIrWorkbenchPaneProps {
   packDir: string;
   namespace: string;
+  projectTitle?: string;
+  sourcesCount?: number;
   pack: BusinessPack;
   irClient: StudioIrClient;
   refreshToken?: number;
   onOpenTrafficImport: () => void;
+  onOpenRelease?: () => void;
+  onOpenProposals?: () => void;
+  onBackToProjects?: () => void;
+  onSwitchToCanvas?: () => void;
+  onOpenSimulate?: () => void;
+  onOpenCommandPalette?: () => void;
+  onOpenSettings?: () => void;
   onDataMutated?: () => void;
 }
 
 /**
- * Live Evidence-Driven IR Workbench Pane mounted inside `WorkbenchMapLayout` (Spec Kit 006/007).
- * Composes OntologyTree + 10k-op OperationCatalogPane + 3-tier CapabilityWorkbench + AiAssembleModal.
+ * Ultra-Clean 2-Pane Agent-First Studio Workbench (Spec 008):
+ * Minimal 48px TopBar + 220px Left Enrolled Modules Sidebar + Centered Agent Chat Stream
+ * with clean Inline Action Cards. Technical details stay hidden in slide-over drawers.
  */
 export const StudioIrWorkbenchPane: React.FC<StudioIrWorkbenchPaneProps> = ({
   packDir,
   namespace,
+  projectTitle,
+  sourcesCount,
   pack,
   irClient,
   refreshToken = 0,
   onOpenTrafficImport,
+  onOpenRelease,
+  onBackToProjects,
+  onSwitchToCanvas,
+  onOpenSimulate,
+  onOpenCommandPalette,
+  onOpenSettings,
   onDataMutated,
 }) => {
-  const [objects, setObjects] = useState<BusinessObjectSummary[]>([]);
-  const [operations, setOperations] = useState<OperationIRView[]>([]);
-  const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
-  const [selectedCapId, setSelectedCapId] = useState<string>(
-    () => Object.keys(pack.capabilities)[0] ?? '',
-  );
-  const [assembleObjectId, setAssembleObjectId] = useState<string | null>(null);
-  const [createObjOpen, setCreateObjOpen] = useState(false);
-  const [newObjId, setNewObjId] = useState('');
-  const [newObjTitle, setNewObjTitle] = useState('');
-  const [newObjPk, setNewObjPk] = useState('id');
-  const [invalidationNotice, setInvalidationNotice] = useState<string | null>(null);
+  const wb = useIrWorkbenchState({
+    packDir,
+    pack,
+    irClient,
+    refreshToken,
+    onDataMutated,
+  });
 
-  const loadIrState = useCallback(async () => {
-    try {
-      const [objRes, opRes] = await Promise.all([
-        irClient.irListObjects(packDir),
-        irClient.irListOperations({ packDir }),
-      ]);
-      setObjects(objRes.objects);
-      setOperations(opRes.items);
-      setSelectedObjectId((prev) => prev ?? objRes.objects[0]?.objectId ?? null);
-    } catch {
-      // Fallback safely when running in non-Tauri browser preview without injected mock.
-    }
-  }, [irClient, packDir]);
-
-  useEffect(() => {
-    void loadIrState();
-  }, [loadIrState, refreshToken]);
-
-  const capIds = useMemo(() => Object.keys(pack.capabilities), [pack.capabilities]);
-  const activeCapId = selectedCapId && pack.capabilities[selectedCapId] ? selectedCapId : capIds[0] ?? '';
-  const activeCap = activeCapId ? pack.capabilities[activeCapId] : undefined;
-  const actionKind = activeCap?.save_endpoint ? 'mutation' : 'query';
-
-  const handleCreateObject = async () => {
-    const id = newObjId.trim();
-    const title = newObjTitle.trim() || id;
-    if (!id) return;
-    await irClient.irUpsertObject(packDir, {
-      objectId: id,
-      systemId: namespace,
-      title,
-      primaryKey: newObjPk.trim() || 'id',
-      states: [],
-      links: [],
-    });
-    setNewObjId('');
-    setNewObjTitle('');
-    setCreateObjOpen(false);
-    await loadIrState();
-    setSelectedObjectId(id);
-    onDataMutated?.();
-  };
-
-  const handleRunInvalidation = async () => {
-    const res = await irClient.irRunIncrementalInvalidation({
-      packDir,
-      sourceId: namespace,
-      changedFiles: [],
-    });
-    setInvalidationNotice(
-      `增量失效完成：变更操作 ${res.invalidatedOps.length}，漂移能力 ${res.staleCapabilities.length}，Early Cutoff ${res.earlyCutoffFiles}`,
-    );
-    await loadIrState();
-    onDataMutated?.();
-  };
+  const resolvedTitle = projectTitle || pack.manifest.name || namespace;
 
   return (
     <div
+      className="studio-light-surface"
       data-testid="studio-ir-workbench-pane"
-      style={{ display: 'grid', gridTemplateColumns: '320px 1fr', height: '100%', minHeight: 0 }}
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        height: '100%',
+        minHeight: 0,
+        background: '#f8fafc',
+        color: '#0f172a',
+      }}
     >
-      <aside
-        style={{
-          borderRight: '1px solid #e2e8f0',
-          background: '#ffffff',
-          display: 'flex',
-          flexDirection: 'column',
-          overflowY: 'auto',
-          gap: 10,
-        }}
-      >
-        <div style={{ display: 'flex', gap: 6, padding: '10px 10px 0', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="btn-sm"
-            data-testid="workbench-import-traffic-btn"
-            onClick={onOpenTrafficImport}
-          >
-            导入 HAR/cURL 流量
-          </button>
-          <button
-            type="button"
-            className="btn-secondary btn-sm"
-            data-testid="workbench-run-invalidation-btn"
-            onClick={() => void handleRunInvalidation()}
-          >
-            增量失效扫描
-          </button>
-        </div>
+      <WorkbenchTopBar
+        projectTitle={resolvedTitle}
+        packDir={packDir}
+        activeView={wb.activeView}
+        sourcesCount={sourcesCount}
+        stagingProfile={wb.stagingProfile}
+        llmSettings={wb.llmSettings}
+        onChangeView={wb.setActiveView}
+        onSaveStagingProfile={wb.handleSaveStagingProfile}
+        onSaveLlmSettings={wb.handleSaveLlmSettings}
+        onOpenTrafficImport={onOpenTrafficImport}
+        onOpenColdCatalog={() => void wb.handleOpenColdCatalogDrawer()}
+        onOpenManualEnrollment={() =>
+          wb.setEnrollDrawer({ open: true, mode: 'new_module', seedUnitIds: [] })
+        }
+        onOpenRelease={onOpenRelease}
+        onBackToProjects={onBackToProjects}
+        onSwitchToCanvas={onSwitchToCanvas}
+        onOpenSimulate={onOpenSimulate}
+        onOpenCommandPalette={onOpenCommandPalette}
+        onOpenSettings={onOpenSettings}
+      />
 
-        {invalidationNotice && (
-          <div data-testid="invalidation-notice" className="small" style={{ padding: '0 10px', color: '#0f766e' }}>
-            {invalidationNotice}
-          </div>
-        )}
-
-        <OntologyTree
-          objects={objects}
-          selectedObjectId={selectedObjectId}
-          onSelectObject={setSelectedObjectId}
-          onOpenAssembleModal={(objId) => setAssembleObjectId(objId)}
-          onCreateObject={() => setCreateObjOpen((v) => !v)}
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
+        <EnrolledModulesSidebar
+          modules={wb.modules}
+          coldUnitCount={wb.coldUnitCount}
+          coldCatalogCount={wb.coldCatalogCount}
+          unresolvedCount={wb.unresolvedCount}
+          selectedModuleId={wb.selectedModuleId}
+          selectedCapabilityId={wb.detailCapId}
+          onSelectModule={(mid) => wb.setSelectedModuleId(mid)}
+          onSelectCapability={(mid, cid) => {
+            wb.setSelectedModuleId(mid);
+            wb.setDetailCapId(cid);
+          }}
+          onEnrollNewModule={() =>
+            wb.setEnrollDrawer({ open: true, mode: 'new_module', seedUnitIds: [] })
+          }
+          onReEnrollModule={(mid) =>
+            wb.setEnrollDrawer({
+              open: true,
+              mode: 'incremental_add',
+              targetModuleId: mid,
+              seedUnitIds: [],
+            })
+          }
+          onOpenColdCatalogDrawer={() => void wb.handleOpenColdCatalogDrawer()}
         />
 
-        {createObjOpen && (
-          <div
-            data-testid="create-object-form"
-            style={{ margin: '0 10px', padding: 8, border: '1px solid #cbd5e1', borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 6 }}
-          >
-            <input
-              data-testid="new-object-id-input"
-              placeholder="对象 ID (如 wms.inventory)"
-              value={newObjId}
-              onChange={(e) => setNewObjId(e.target.value)}
+        {wb.activeView === 'relations' ? (
+          <div style={{ flex: 1, minWidth: 0, overflowY: 'auto' }}>
+            <EnrolledRelationsView
+              modules={wb.modules}
+              onSelectModule={(mid) => {
+                wb.setSelectedModuleId(mid);
+                wb.setActiveView('workbench');
+              }}
             />
-            <input
-              data-testid="new-object-title-input"
-              placeholder="中文名称 (如 库存台账)"
-              value={newObjTitle}
-              onChange={(e) => setNewObjTitle(e.target.value)}
-            />
-            <input
-              data-testid="new-object-pk-input"
-              placeholder="主键字段 (默认 id)"
-              value={newObjPk}
-              onChange={(e) => setNewObjPk(e.target.value)}
-            />
-            <button
-              type="button"
-              className="btn-sm"
-              data-testid="new-object-submit-btn"
-              onClick={() => void handleCreateObject()}
-            >
-              保存对象本体
-            </button>
           </div>
-        )}
-
-        <div style={{ borderTop: '1px solid #e2e8f0', flex: 1, minHeight: 220 }}>
-          <OperationCatalogPane operations={operations} />
-        </div>
-      </aside>
-
-      <div style={{ overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
-        {capIds.length > 1 && (
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {capIds.map((cid) => (
-              <button
-                key={cid}
-                type="button"
-                className={cid === activeCapId ? 'btn-sm' : 'btn-secondary btn-sm'}
-                onClick={() => setSelectedCapId(cid)}
-              >
-                {cid}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {assembleObjectId && (
-          <AiAssembleModal
-            open
-            packDir={packDir}
-            objectId={assembleObjectId}
-            seedOpIds={operations.slice(0, 8).map((op) => op.opId)}
-            onClose={() => setAssembleObjectId(null)}
-            onAssemble={async (req) => {
-              const res = await irClient.irAssembleCapability(req);
-              await loadIrState();
-              onDataMutated?.();
-              return res;
-            }}
-          />
-        )}
-
-        {activeCapId && activeCap ? (
-          <CapabilityWorkbench
-            packDir={packDir}
-            capabilityId={activeCapId}
-            title={activeCap.description || activeCapId}
-            actionKind={actionKind}
-            onRunLiveVerify={(req) => irClient.irLiveVerifyCapability(req)}
-            onRunSevenGates={() =>
-              irClient.packagerPreflightSevenGates(
-                packDir,
-                pack.manifest.version || '0.1.0-draft',
-                [activeCapId],
-              )
-            }
-          />
         ) : (
-          <div className="sub-card small muted">
-            当前暂无能力规格；请先导入 HAR/cURL 流量并在左侧业务对象上点击「AI 综合能力」。
-          </div>
+          <AgentWorkspacePane
+            projectTitle={resolvedTitle}
+            catalogSummary={wb.catalogSnap?.summary ?? null}
+            candidateUnits={wb.catalogSnap?.items ?? []}
+            messages={wb.messages}
+            busy={wb.chatBusy}
+            stagingProfile={wb.stagingProfile}
+            onSendMessage={wb.handleSendAgentMessage}
+            onConfirmPostReadOnly={wb.handleAgentConfirmPostReadOnly}
+            onToggleInclude={wb.handleAgentToggleInclude}
+            onAcceptProposal={wb.handleAgentAcceptProposal}
+            onSaveStagingAndRetry={wb.handleAgentSaveStagingAndRetry}
+            onOpenFullEnrollmentDrawer={() =>
+              wb.setEnrollDrawer({ open: true, mode: 'new_module', seedUnitIds: [] })
+            }
+            onTriggerRelease={onOpenRelease}
+          />
         )}
       </div>
+
+      {wb.detailCapMeta && (
+        <CapabilityDetailDrawer
+          open={Boolean(wb.detailCapId)}
+          packDir={packDir}
+          capabilityId={wb.detailCapMeta.capabilityId}
+          title={wb.detailCapMeta.name}
+          actionKind={wb.detailCapMeta.actionKind}
+          initialExecutionMode={wb.detailCapMeta.executionMode}
+          initialEvidenceTier={wb.detailCapMeta.evidenceTier}
+          upstreamStale={wb.detailCapMeta.driftStatus !== 'clean'}
+          stagingProfile={wb.stagingProfile}
+          onLoadCapabilityYaml={irClient.irLoadCapabilityYaml}
+          onSaveCapabilityYaml={irClient.irSaveCapabilityYaml}
+          onRunLiveVerify={(req) => irClient.irLiveVerifyCapability(req)}
+          onRunSevenGates={() =>
+            irClient.packagerPreflightSevenGates(
+              packDir,
+              pack.manifest.version || '0.1.0-draft',
+              [wb.detailCapMeta!.capabilityId],
+            )
+          }
+          onClose={() => wb.setDetailCapId(null)}
+        />
+      )}
+
+      <EnrollmentDrawer
+        open={wb.enrollDrawer.open}
+        packDir={packDir}
+        mode={wb.enrollDrawer.mode}
+        targetModuleId={wb.enrollDrawer.targetModuleId}
+        initialUnitIds={wb.enrollDrawer.seedUnitIds}
+        irClient={irClient}
+        onClose={() => wb.setEnrollDrawer((prev) => ({ ...prev, open: false }))}
+        onAccepted={async (res) => {
+          await wb.loadWorkbenchState();
+          wb.setSelectedModuleId(res.moduleId);
+          wb.setDetailCapId(res.writtenCapabilities[0] ?? null);
+          onDataMutated?.();
+        }}
+      />
+
+      <ColdCatalogDrawer
+        open={wb.coldDrawerOpen}
+        operations={wb.operations}
+        unresolvedCallSites={wb.catalogSnap?.unresolvedCallSites ?? []}
+        failedFiles={wb.catalogSnap?.failedFiles ?? []}
+        onClose={() => wb.setColdDrawerOpen(false)}
+      />
     </div>
   );
 };

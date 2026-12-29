@@ -10,3 +10,5 @@ export * from './workbench/knowledge';
 export * from './workbench/aiPlan';
 export * from './workbench/recognition';
 export * from './workbench/ir';
+export * from './workbench/enrollment';
+export * from './workbench/agentChat';

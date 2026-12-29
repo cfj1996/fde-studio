@@ -2,15 +2,24 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::guard_allowlist::{enforce_live_verify_guard, enforce_redirect_target};
+use crate::guard_allowlist::{
+    enforce_live_verify_guard_with_confirmation, enforce_redirect_target,
+};
 use crate::ingestion::har_curl::strip_to_type_skeleton;
 use crate::map_db::{
     load_capability_yaml, now_rfc3339, CapabilityIR, DepHypergraphEdge, MapDb, OperationIR,
     RuntimeReceipt,
+};
+
+use super::mapping::{
+    append_signed_receipt_to_lock, build_bound_url_and_body, compute_raw_to_mapped_rows,
+    resolve_connector_base_url, resolve_local_staging_headers_and_scope, RawMappedPreviewRow,
+    ReceiptScopeView,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -24,6 +33,14 @@ pub struct LiveVerifyRequest {
     pub confirm_write: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub override_file: Option<String>,
+    #[serde(default)]
+    pub post_read_only_confirmed: bool,
+    #[serde(default = "default_use_staging_profile")]
+    pub use_staging_profile: bool,
+}
+
+fn default_use_staging_profile() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -35,6 +52,10 @@ pub struct LiveVerifyResponse {
     pub receipt: Option<RuntimeReceipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocking_reason: Option<String>,
+    #[serde(default)]
+    pub mapped_rows: Vec<RawMappedPreviewRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt_scope: Option<ReceiptScopeView>,
 }
 
 #[derive(Debug, Clone)]
@@ -42,6 +63,7 @@ pub struct LiveHttpCall {
     pub method: String,
     pub url: String,
     pub body: serde_json::Value,
+    pub headers: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone)]
@@ -76,6 +98,11 @@ impl LiveTransport for ReqwestLiveTransport {
         let method = reqwest::Method::from_bytes(call.method.to_ascii_uppercase().as_bytes())
             .map_err(|e| format!("invalid http method '{}': {e}", call.method))?;
         let mut req_builder = client.request(method, &call.url);
+        for (hk, hv) in &call.headers {
+            if !hk.trim().is_empty() {
+                req_builder = req_builder.header(hk, hv);
+            }
+        }
         if !matches!(call.method.to_ascii_uppercase().as_str(), "GET" | "HEAD" | "OPTIONS") {
             req_builder = req_builder.json(&call.body);
         }
@@ -98,41 +125,6 @@ impl LiveTransport for ReqwestLiveTransport {
             is_mock: false,
         })
     }
-}
-
-fn resolve_connector_base_url(
-    pack_dir: &Path,
-    connector_id: &str,
-    override_file: Option<&str>,
-) -> String {
-    if let Some(ov) = override_file.map(str::trim).filter(|s| !s.is_empty()) {
-        let ov_path = pack_dir.join(ov);
-        if let Ok(raw) = fs::read_to_string(&ov_path) {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                if let Some(u) = val
-                    .get("connectors")
-                    .and_then(|c| c.get(connector_id))
-                    .and_then(|c| c.get("base_url").or_else(|| c.get("baseUrl")))
-                    .and_then(|v| v.as_str())
-                {
-                    if !u.trim().is_empty() {
-                        return u.trim().trim_end_matches('/').to_string();
-                    }
-                }
-            }
-        }
-    }
-    let conn_path = pack_dir.join("connectors").join(format!("{connector_id}.yaml"));
-    if let Ok(raw) = fs::read_to_string(&conn_path) {
-        if let Ok(val) = serde_yaml::from_str::<serde_json::Value>(&raw) {
-            if let Some(u) = val.get("base_url").and_then(|v| v.as_str()) {
-                if !u.trim().is_empty() {
-                    return u.trim().trim_end_matches('/').to_string();
-                }
-            }
-        }
-    }
-    "https://test.internal".to_string()
 }
 
 fn check_business_success(resp: &LiveHttpResponse, success_codes: &[String]) -> Result<(), String> {
@@ -307,22 +299,45 @@ pub fn live_verify_capability_with_transport(
         .cloned()
         .ok_or_else(|| format!("OPERATION_NOT_FOUND: no registered operations for '{}'", cap.id))?;
 
+    let input_val: serde_json::Value =
+        serde_json::from_str(&req.input_json).map_err(|e| format!("INVALID_INPUT_JSON: {e}"))?;
+
     let base_url = resolve_connector_base_url(pack_dir, &primary_op.connector_id, req.override_file.as_deref());
-    let target_url = format!("{}{}", base_url, primary_op.norm_path);
-    enforce_live_verify_guard(
+    let (target_url, req_body) =
+        build_bound_url_and_body(&base_url, &primary_op.norm_path, &primary_op.method, &input_val)?;
+    let eff_post_confirmed = cap.post_read_only_confirmed || req.post_read_only_confirmed;
+    enforce_live_verify_guard_with_confirmation(
         &req.env,
         &target_url,
         &primary_op.method,
         &cap.action_kind,
         &req.allowed_test_hosts,
+        eff_post_confirmed,
     )?;
 
-    let input_val: serde_json::Value =
-        serde_json::from_str(&req.input_json).map_err(|e| format!("INVALID_INPUT_JSON: {e}"))?;
+    let (local_headers, scope) = if req.use_staging_profile {
+        resolve_local_staging_headers_and_scope(pack_dir, &primary_op.connector_id, &req.env)
+    } else {
+        (
+            HashMap::new(),
+            ReceiptScopeView {
+                actor: "studio_operator".into(),
+                role: "fde".into(),
+                tenant_id: "local".into(),
+                env: req.env.clone(),
+                attestation_origin: "studio_local".into(),
+            },
+        )
+    };
 
     if cap.action_kind == "query" {
         let resp = transport.execute(
-            &LiveHttpCall { method: primary_op.method.clone(), url: target_url, body: input_val },
+            &LiveHttpCall {
+                method: primary_op.method.clone(),
+                url: target_url,
+                body: req_body,
+                headers: local_headers,
+            },
             &req.allowed_test_hosts,
         )?;
         if resp.is_mock {
@@ -331,17 +346,23 @@ pub fn live_verify_capability_with_transport(
                 evidence_tier: primary_op.evidence_tier.clone(),
                 receipt: None,
                 blocking_reason: Some("MOCK_RESULT_CANNOT_PROMOTE: mock responses cannot promote runtime_validated".into()),
+                mapped_rows: vec![],
+                receipt_scope: Some(scope),
             });
         }
         check_business_success(&resp, &primary_op.success_codes)?;
+        let mapped_rows = compute_raw_to_mapped_rows(&cap, &resp.body);
         let receipt = issue_and_persist_receipt(
             pack_dir, &db, &cap, &primary_op, &dep_ops, &req.env, resp.status_code, true, vec![], &resp.body,
         )?;
+        append_signed_receipt_to_lock(pack_dir, &receipt, &scope)?;
         return Ok(LiveVerifyResponse {
             promoted: true,
             evidence_tier: "runtime_validated".to_string(),
             receipt: Some(receipt),
             blocking_reason: None,
+            mapped_rows,
+            receipt_scope: Some(scope),
         });
     }
 
@@ -352,6 +373,8 @@ pub fn live_verify_capability_with_transport(
             evidence_tier: primary_op.evidence_tier.clone(),
             receipt: None,
             blocking_reason: Some("WRITE_CONFIRMATION_REQUIRED: confirmWrite must be true to execute staging write".into()),
+            mapped_rows: vec![],
+            receipt_scope: Some(scope),
         });
     }
     let rb_spec = cap.readback_spec.as_ref().ok_or_else(|| {
@@ -361,11 +384,24 @@ pub fn live_verify_capability_with_transport(
         .get_operation_ir(&rb_spec.op_id)?
         .ok_or_else(|| format!("READBACK_OP_NOT_FOUND: '{}'", rb_spec.op_id))?;
     let rb_base = resolve_connector_base_url(pack_dir, &rb_op.connector_id, req.override_file.as_deref());
-    let rb_url = format!("{}{}", rb_base, rb_op.norm_path);
-    enforce_live_verify_guard(&req.env, &rb_url, &rb_op.method, "query", &req.allowed_test_hosts)?;
+    let (rb_url, rb_body) =
+        build_bound_url_and_body(&rb_base, &rb_op.norm_path, &rb_op.method, &input_val)?;
+    enforce_live_verify_guard_with_confirmation(
+        &req.env,
+        &rb_url,
+        &rb_op.method,
+        "query",
+        &req.allowed_test_hosts,
+        eff_post_confirmed,
+    )?;
 
     let write_resp = transport.execute(
-        &LiveHttpCall { method: primary_op.method.clone(), url: target_url, body: input_val.clone() },
+        &LiveHttpCall {
+            method: primary_op.method.clone(),
+            url: target_url,
+            body: req_body,
+            headers: local_headers.clone(),
+        },
         &req.allowed_test_hosts,
     )?;
     if write_resp.is_mock {
@@ -374,12 +410,24 @@ pub fn live_verify_capability_with_transport(
             evidence_tier: primary_op.evidence_tier.clone(),
             receipt: None,
             blocking_reason: Some("MOCK_RESULT_CANNOT_PROMOTE: mock write cannot promote runtime_validated".into()),
+            mapped_rows: vec![],
+            receipt_scope: Some(scope),
         });
     }
     check_business_success(&write_resp, &primary_op.success_codes)?;
 
+    let (rb_headers, _) = if req.use_staging_profile {
+        resolve_local_staging_headers_and_scope(pack_dir, &rb_op.connector_id, &req.env)
+    } else {
+        (HashMap::new(), scope.clone())
+    };
     let rb_resp = transport.execute(
-        &LiveHttpCall { method: rb_op.method.clone(), url: rb_url, body: input_val.clone() },
+        &LiveHttpCall {
+            method: rb_op.method.clone(),
+            url: rb_url,
+            body: rb_body,
+            headers: rb_headers,
+        },
         &req.allowed_test_hosts,
     )?;
     if rb_resp.is_mock {
@@ -388,6 +436,8 @@ pub fn live_verify_capability_with_transport(
             evidence_tier: primary_op.evidence_tier.clone(),
             receipt: None,
             blocking_reason: Some("MOCK_RESULT_CANNOT_PROMOTE: mock readback cannot promote".into()),
+            mapped_rows: vec![],
+            receipt_scope: Some(scope),
         });
     }
     check_business_success(&rb_resp, &rb_op.success_codes)?;
@@ -397,14 +447,18 @@ pub fn live_verify_capability_with_transport(
             if !dep_ops.iter().any(|o| o.op_id == rb_op.op_id) {
                 dep_ops.push(rb_op);
             }
+            let mapped_rows = compute_raw_to_mapped_rows(&cap, &rb_resp.body);
             let receipt = issue_and_persist_receipt(
                 pack_dir, &db, &cap, &primary_op, &dep_ops, &req.env, write_resp.status_code, true, matched_fields, &rb_resp.body,
             )?;
+            append_signed_receipt_to_lock(pack_dir, &receipt, &scope)?;
             Ok(LiveVerifyResponse {
                 promoted: true,
                 evidence_tier: "runtime_validated".to_string(),
                 receipt: Some(receipt),
                 blocking_reason: None,
+                mapped_rows,
+                receipt_scope: Some(scope),
             })
         }
         Err(reason) => Ok(LiveVerifyResponse {
@@ -412,6 +466,8 @@ pub fn live_verify_capability_with_transport(
             evidence_tier: primary_op.evidence_tier.clone(),
             receipt: None,
             blocking_reason: Some(reason),
+            mapped_rows: vec![],
+            receipt_scope: Some(scope),
         }),
     }
 }

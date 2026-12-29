@@ -57,6 +57,53 @@ pub struct LocalCodeEvidenceProvider {
     pub repo_root: Option<PathBuf>,
 }
 
+/// Resolves `source_id -> local mount root` strictly from `.fde-local.json` (`source_mounts`/`pack_mounts`)
+/// or `.fde/local-sources.json` (written locally, never Git). Returns explicit `SOURCE_UNREACHABLE`
+/// if not mounted locally — NEVER silently falls back to `pack_dir`.
+pub fn resolve_source_mount_root(pack_dir: &Path, source_id: Option<&str>) -> Result<PathBuf, String> {
+    if let Ok(ov) = crate::git_ops::read_local_overrides_core(pack_dir) {
+        if let Some(sid) = source_id.filter(|s| !s.trim().is_empty()) {
+            if let Some(p) = ov.source_mounts.get(sid).or_else(|| ov.pack_mounts.get(sid)) {
+                let pb = PathBuf::from(p);
+                if pb.is_dir() {
+                    return Ok(pb);
+                }
+                return Err(format!(
+                    "SOURCE_UNREACHABLE: mounted path '{}' for source '{}' does not exist on disk",
+                    p, sid
+                ));
+            }
+        } else if let Some((_, p)) = ov.source_mounts.iter().next().or_else(|| ov.pack_mounts.iter().next()) {
+            let pb = PathBuf::from(p);
+            if pb.is_dir() {
+                return Ok(pb);
+            }
+        }
+    }
+    if let Some(sid) = source_id.filter(|s| !s.trim().is_empty()) {
+        if let Some(pb) = crate::recognition::load_local_source_path(pack_dir, sid) {
+            if pb.is_dir() {
+                return Ok(pb);
+            }
+            return Err(format!(
+                "SOURCE_UNREACHABLE: local source path '{}' for '{}' does not exist",
+                pb.display(),
+                sid
+            ));
+        }
+        return Err(format!(
+            "SOURCE_UNREACHABLE: source '{}' has no local mount root configured in .fde-local.json",
+            sid
+        ));
+    }
+    // Check if any local source mount exists for pack
+    let local_map = crate::recognition::load_all_local_source_paths(pack_dir);
+    if let Some((_, p)) = local_map.into_iter().find(|(_, p)| p.is_dir()) {
+        return Ok(p);
+    }
+    Err("SOURCE_UNREACHABLE: no local source mount root configured in .fde-local.json".to_string())
+}
+
 impl LocalCodeEvidenceProvider {
     pub fn new(pack_dir: &Path, repo_root: Option<&Path>) -> Self {
         Self {
@@ -65,8 +112,18 @@ impl LocalCodeEvidenceProvider {
         }
     }
 
+    pub fn for_source(pack_dir: &Path, source_id: Option<&str>) -> Result<Self, String> {
+        let root = resolve_source_mount_root(pack_dir, source_id)?;
+        Ok(Self {
+            pack_dir: pack_dir.to_path_buf(),
+            repo_root: Some(root),
+        })
+    }
+
     fn resolve_jailed_path(&self, rel_path: &str) -> Result<PathBuf, String> {
-        let base = self.repo_root.as_deref().unwrap_or(&self.pack_dir);
+        let base = self.repo_root.as_deref().ok_or_else(|| {
+            "SOURCE_UNREACHABLE: repo_root not mounted for LocalCodeEvidenceProvider".to_string()
+        })?;
         let clean = rel_path.trim().trim_start_matches('/');
         if clean.is_empty() || clean.contains("..") {
             return Err(format!("PATH_ESCAPE_BLOCKED: invalid relative path '{rel_path}'"));

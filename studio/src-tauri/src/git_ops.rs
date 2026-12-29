@@ -1,9 +1,10 @@
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+
+pub use crate::git_ops_scan::{secret_scan_pack_core, SecretFinding, SecretScanReport};
 
 /// Required `.gitignore` entries enforced automatically whenever local overrides are written or committed.
 pub const REQUIRED_GITIGNORE_ENTRIES: [&str; 3] = [
@@ -25,6 +26,50 @@ pub struct StepOverride {
     pub simulate_timeout: Option<bool>,
 }
 
+/// Local staging auth profile metadata (stored ONLY inside `.fde-local.json`, NEVER Git or receipts).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalStagingMeta {
+    #[serde(default = "default_staging_env")]
+    pub env: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tenant_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_test_hosts: Vec<String>,
+}
+
+fn default_staging_env() -> String {
+    "staging".to_string()
+}
+
+/// Local LLM settings (stored ONLY inside `.fde-local.json`, NEVER Git or receipts).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalLlmSettings {
+    #[serde(default = "default_llm_mode")]
+    pub mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default = "default_llm_thinking")]
+    pub thinking_level: String,
+}
+
+fn default_llm_mode() -> String {
+    "deterministic_only".to_string()
+}
+
+fn default_llm_thinking() -> String {
+    "medium".to_string()
+}
+
 /// `.fde-local.json` local debug overrides (strictly gitignored & excluded from `.fdepack.tar.gz`).
 /// Matches Go `hub/cmd/fde-cli/overrides.go` `LocalOverrides` 1:1.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -38,6 +83,12 @@ pub struct LocalOverrides {
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub pack_mounts: HashMap<String, String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub source_mounts: HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staging_meta: Option<LocalStagingMeta>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llm_settings: Option<LocalLlmSettings>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub step_overrides: HashMap<String, StepOverride>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub simulated_permissions: Vec<String>,
@@ -45,23 +96,6 @@ pub struct LocalOverrides {
     pub simulated_data_scopes: HashMap<String, serde_json::Value>,
     #[serde(default)]
     pub simulate_approver_confirm: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct SecretFinding {
-    pub file_path: String,
-    pub rule: String,
-    pub message: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct SecretScanReport {
-    pub clean: bool,
-    pub files_scanned: usize,
-    pub excluded_local_override: bool,
-    pub findings: Vec<SecretFinding>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -139,7 +173,7 @@ pub fn read_local_overrides_core(pack_dir: &Path) -> Result<LocalOverrides, Stri
 }
 
 /// Writes `.fde-local.json` into `pack_dir` and auto-maintains `.gitignore` so local overrides
-/// are never committed to Git (Review Focus #2).
+/// are never committed to Git.
 pub fn write_local_overrides_core(
     pack_dir: &Path,
     overrides: &LocalOverrides,
@@ -151,158 +185,6 @@ pub fn write_local_overrides_core(
     fs::write(&path, format!("{json}\n"))
         .map_err(|e| format!("write local overrides '{}': {e}", path.display()))?;
     Ok(path.to_string_lossy().to_string())
-}
-
-fn is_widget_dist_path(slashed: &str) -> bool {
-    let parts: Vec<&str> = slashed.split('/').collect();
-    parts.len() >= 3 && parts[0] == "widgets" && parts[2] == "dist"
-}
-
-/// Scans pack repository files for leaked secrets or dirty secret files, strictly excluding
-/// `.fde-local.json`, `.git/`, `node_modules/`, and `widgets/*/dist/`.
-pub fn secret_scan_pack_core(pack_dir: &Path) -> Result<SecretScanReport, String> {
-    if !pack_dir.is_dir() {
-        return Err(format!(
-            "Pack directory does not exist: '{}'",
-            pack_dir.display()
-        ));
-    }
-
-    let patterns: [(&str, Regex); 6] = [
-        (
-            "bearer_token",
-            Regex::new(r"Bearer\s+[A-Za-z0-9._\-]{8,}").unwrap(),
-        ),
-        (
-            "openai_api_key",
-            Regex::new(r"\bsk-[A-Za-z0-9]{16,}\b").unwrap(),
-        ),
-        (
-            "github_pat",
-            Regex::new(r"\b(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b").unwrap(),
-        ),
-        (
-            "aws_access_key",
-            Regex::new(r"\bAKIA[0-9A-Z]{16}\b").unwrap(),
-        ),
-        (
-            "private_key_pem",
-            Regex::new(r"-----BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----").unwrap(),
-        ),
-        (
-            "inline_secret_value",
-            Regex::new(
-                r"(?i)\b(api_key|secret_key|access_token|client_secret)\s*[:=]\s*[\x22']?[A-Za-z0-9_\-\.]{16,}[\x22']?",
-            )
-            .unwrap(),
-        ),
-    ];
-
-    let mut findings = Vec::new();
-    let mut files_scanned = 0usize;
-    let mut excluded_local_override = false;
-
-    fn walk(
-        root: &Path,
-        current: &Path,
-        patterns: &[(&str, Regex); 6],
-        findings: &mut Vec<SecretFinding>,
-        files_scanned: &mut usize,
-        excluded_local_override: &mut bool,
-    ) -> Result<(), String> {
-        let mut entries: Vec<_> = fs::read_dir(current)
-            .map_err(|e| format!("read dir '{}': {e}", current.display()))?
-            .filter_map(|e| e.ok())
-            .collect();
-        entries.sort_by_key(|e| e.file_name());
-
-        for entry in entries {
-            let path = entry.path();
-            let rel = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            let file_name = entry.file_name().to_string_lossy().to_string();
-            let lower_name = file_name.to_ascii_lowercase();
-
-            if path.is_dir() {
-                if file_name == ".git" || file_name == "node_modules" || is_widget_dist_path(&rel) {
-                    continue;
-                }
-                walk(
-                    root,
-                    &path,
-                    patterns,
-                    findings,
-                    files_scanned,
-                    excluded_local_override,
-                )?;
-                continue;
-            }
-
-            if lower_name == ".fde-local.json" {
-                *excluded_local_override = true;
-                continue;
-            }
-            if is_widget_dist_path(&rel) || lower_name.ends_with(".tar.gz") {
-                continue;
-            }
-
-            *files_scanned += 1;
-
-            if lower_name.contains(".secret")
-                || lower_name.starts_with(".env")
-                || lower_name.ends_with(".pem")
-                || lower_name.ends_with(".key")
-            {
-                findings.push(SecretFinding {
-                    file_path: rel.clone(),
-                    rule: "forbidden_secret_file".to_string(),
-                    message: format!("Dirty/secret file '{}' must not exist in pack repository", rel),
-                });
-                continue;
-            }
-
-            let Ok(raw) = fs::read(&path) else {
-                continue;
-            };
-            if raw.contains(&0) {
-                continue;
-            }
-            let content = String::from_utf8_lossy(&raw);
-            for (rule_name, re) in patterns {
-                if let Some(m) = re.find(&content) {
-                    let matched = m.as_str();
-                    if matched.contains("${") || matched.contains("{{") {
-                        continue;
-                    }
-                    findings.push(SecretFinding {
-                        file_path: rel.clone(),
-                        rule: (*rule_name).to_string(),
-                        message: format!("Potential secret ({rule_name}) detected in '{rel}'"),
-                    });
-                }
-            }
-        }
-        Ok(())
-    }
-
-    walk(
-        pack_dir,
-        pack_dir,
-        &patterns,
-        &mut findings,
-        &mut files_scanned,
-        &mut excluded_local_override,
-    )?;
-
-    Ok(SecretScanReport {
-        clean: findings.is_empty(),
-        files_scanned,
-        excluded_local_override,
-        findings,
-    })
 }
 
 /// Returns Git branch, changed file statuses, and unified diff for `pack_dir`.
@@ -406,7 +288,6 @@ pub fn git_commit_push_core(
         ));
     }
 
-    // Stage pack files while guaranteeing `.fde-local.json` is never staged
     let add_out = Command::new("git")
         .arg("-C")
         .arg(pack_dir)
@@ -420,7 +301,6 @@ pub fn git_commit_push_core(
         ));
     }
 
-    // Belt-and-suspenders: unstage `.fde-local.json` if it was previously tracked
     let _ = Command::new("git")
         .arg("-C")
         .arg(pack_dir)
@@ -552,112 +432,4 @@ pub fn git_commit_push(
         remote.as_deref(),
         branch.as_deref(),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn temp_dir(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "fde-gitops-{name}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[test]
-    fn local_overrides_auto_maintains_gitignore_and_excludes_from_secret_scan() {
-        let dir = temp_dir("overrides");
-        fs::write(dir.join("pack.yaml"), "manifest:\n  id: demo\n  namespace: demo\n").unwrap();
-
-        let mut ov = LocalOverrides::default();
-        ov.connector_urls
-            .insert("mall-api".to_string(), "http://localhost:8080".to_string());
-        ov.prod_domain_blocklist
-            .push("*.prod.corp.internal".to_string());
-        let mut hdrs = HashMap::new();
-        hdrs.insert("X-Dev-Token".to_string(), "sk-1234567890abcdef12345678".to_string());
-        ov.connector_headers.insert("mall-api".to_string(), hdrs);
-
-        write_local_overrides_core(&dir, &ov).unwrap();
-
-        let gitignore = fs::read_to_string(dir.join(".gitignore")).unwrap();
-        for required in REQUIRED_GITIGNORE_ENTRIES {
-            assert!(
-                gitignore.lines().any(|l| l.trim() == required),
-                ".gitignore missing {required}"
-            );
-        }
-
-        let loaded = read_local_overrides_core(&dir).unwrap();
-        assert_eq!(loaded, ov);
-
-        // Secret scan ignores .fde-local.json (Review Focus #2)
-        let scan = secret_scan_pack_core(&dir).unwrap();
-        assert!(scan.clean, "expected clean scan, findings={:?}", scan.findings);
-        assert!(scan.excluded_local_override);
-
-        // Secret inside pack YAML MUST be caught
-        fs::write(
-            dir.join("connectors.yaml"),
-            "token: Bearer super_secret_prod_token_999\n",
-        )
-        .unwrap();
-        let dirty = secret_scan_pack_core(&dir).unwrap();
-        assert!(!dirty.clean);
-        assert!(dirty.findings.iter().any(|f| f.rule == "bearer_token"));
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn git_commit_excludes_local_overrides_and_blocks_leaked_secrets() {
-        let dir = temp_dir("git-repo");
-        assert!(Command::new("git").args(["init"]).current_dir(&dir).status().unwrap().success());
-        assert!(Command::new("git")
-            .args(["config", "user.email", "fde@example.com"])
-            .current_dir(&dir)
-            .status()
-            .unwrap()
-            .success());
-        assert!(Command::new("git")
-            .args(["config", "user.name", "FDE Tester"])
-            .current_dir(&dir)
-            .status()
-            .unwrap()
-            .success());
-
-        fs::write(dir.join("pack.yaml"), "manifest:\n  id: demo\n  namespace: demo\n").unwrap();
-        let mut ov = LocalOverrides::default();
-        ov.connector_urls
-            .insert("mall-api".to_string(), "http://localhost:8080".to_string());
-        write_local_overrides_core(&dir, &ov).unwrap();
-
-        let status = git_status_diff_core(&dir).unwrap();
-        assert!(status.is_git_repo);
-        assert!(!status.files.iter().any(|f| f.path == ".fde-local.json"));
-
-        let res = git_commit_push_core(&dir, "feat: initial pack", false, None, None).unwrap();
-        assert!(res.committed);
-        assert!(!res.commit_hash.is_empty());
-
-        // Verify .fde-local.json was NOT committed
-        let tree = Command::new("git")
-            .args(["ls-tree", "-r", "--name-only", "HEAD"])
-            .current_dir(&dir)
-            .output()
-            .unwrap();
-        let files_in_commit = String::from_utf8_lossy(&tree.stdout);
-        assert!(files_in_commit.contains("pack.yaml"));
-        assert!(!files_in_commit.contains(".fde-local.json"));
-
-        let _ = fs::remove_dir_all(&dir);
-    }
 }

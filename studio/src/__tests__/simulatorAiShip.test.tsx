@@ -654,25 +654,30 @@ describe('Task 12: Full App Integration (Dual-Entry -> Fullscreen Map -> L3 Edit
       expect(screen.getByTestId('fullscreen-map-stage')).toBeInTheDocument();
     });
 
-    // Open Global Simulator drawer via Step 4
-    await user.click(screen.getByTestId('step-bar-step-4'));
+    // Open Global Simulator drawer via minimal TopBar "更多视图 ▾" (zero redundant legacy StepBar)
+    expect(screen.queryByTestId('ide-step-bar')).toBeNull();
+    await user.click(screen.getByTestId('more-views-menu-btn'));
+    await user.click(screen.getByTestId('workbench-simulate-btn'));
     expect(screen.getByTestId('global-simulator-drawer')).toBeInTheDocument();
     expect(within(screen.getByTestId('global-simulator-drawer')).getByTestId('live-verify-runner')).toBeInTheDocument();
     await user.click(screen.getByTestId('close-global-simulator-btn'));
 
-    // Open Local Overrides modal via ⚙ Project Settings
+    // Open Local Overrides modal via ⚙ Project Settings inside "更多视图 ▾"
+    await user.click(screen.getByTestId('more-views-menu-btn'));
     await user.click(screen.getByTestId('step-bar-settings-btn'));
     await user.click(screen.getByTestId('settings-open-overrides'));
     expect(screen.getByTestId('local-override-modal')).toBeInTheDocument();
     await user.click(screen.getByTestId('close-local-overrides-btn'));
 
-    // Open AI Copilot drawer via ⌘K Command Palette
+    // Open AI Copilot drawer via ⌘K Command Palette inside "更多视图 ▾"
+    await user.click(screen.getByTestId('more-views-menu-btn'));
     await user.click(screen.getByTestId('map-search-trigger'));
     await user.click(screen.getByTestId('palette-cmd-ai'));
     expect(screen.getByTestId('ai-draft-drawer')).toBeInTheDocument();
 
-    // Open Subset Release modal via Step 5
-    await user.click(screen.getByTestId('step-bar-step-5'));
+    // Open Subset Release modal via "更多视图 ▾"
+    await user.click(screen.getByTestId('more-views-menu-btn'));
+    await user.click(screen.getByTestId('workbench-release-btn'));
     expect(screen.getByTestId('subset-release-modal')).toBeInTheDocument();
   });
 });

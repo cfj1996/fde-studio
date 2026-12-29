@@ -6,7 +6,10 @@ import {
   createMemoryCredentialStore,
   normalizeHubUrl,
 } from '../auth/studioAuth';
-import { StudioAuthModal } from '../components/shell/StudioAuthModal';
+import {
+  StudioAuthModal,
+  resolveDefaultDevCredentials,
+} from '../components/shell/StudioAuthModal';
 
 describe('StudioAuthClient', () => {
   afterEach(() => {
@@ -191,5 +194,20 @@ describe('StudioAuthModal', () => {
 
     expect(onSuccess).toHaveBeenCalledTimes(1);
     expect(onSuccess.mock.calls[0][0].mode).toBe('token');
+  });
+
+  it('prefills dev credentials only in development mode and stays empty in production/test', () => {
+    expect(resolveDefaultDevCredentials(true, 'development')).toEqual({
+      email: 'fed-test1@qq.com',
+      password: 'FdeDev123456!',
+    });
+    expect(resolveDefaultDevCredentials(false, 'production')).toEqual({
+      email: '',
+      password: '',
+    });
+    expect(resolveDefaultDevCredentials(true, 'test')).toEqual({
+      email: '',
+      password: '',
+    });
   });
 });

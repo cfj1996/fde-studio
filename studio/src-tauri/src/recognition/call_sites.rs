@@ -164,29 +164,36 @@ fn find_enclosing_symbol(line: usize, symbols: &[CodeSymbol]) -> Option<String> 
         .map(|s| s.symbol_id.clone())
 }
 
-fn parent_is_http_call(obj_node: Node<'_>, src: &[u8]) -> bool {
-    let Some(args) = obj_node.parent() else {
-        return false;
-    };
+fn parent_http_call_hint(obj_node: Node<'_>, src: &[u8]) -> Option<String> {
+    let args = obj_node.parent()?;
     if args.kind() != "arguments" {
-        return false;
+        return None;
     }
-    let Some(call) = args.parent() else {
-        return false;
-    };
+    let call = args.parent()?;
     if call.kind() != "call_expression" {
-        return false;
+        return None;
     }
     let func = call
         .child_by_field_name("function")
-        .map(|n| node_text(n, src).to_ascii_lowercase())
+        .map(|n| node_text(n, src).trim().to_string())
         .unwrap_or_default();
-    func.contains("request")
-        || func.contains("axios")
-        || func.contains("http")
-        || func.contains("service")
-        || func.contains("api")
-        || func.contains("fetch")
+    let fl = func.to_ascii_lowercase();
+    if fl.contains("request")
+        || fl.contains("axios")
+        || fl.contains("http")
+        || fl.contains("service")
+        || fl.contains("server")
+        || fl.contains("api")
+        || fl.contains("fetch")
+    {
+        Some(func)
+    } else {
+        None
+    }
+}
+
+fn parent_is_http_call(obj_node: Node<'_>, src: &[u8]) -> bool {
+    parent_http_call_hint(obj_node, src).is_some()
 }
 
 /// Extracts frontend HTTP call sites from JS/TS/JSX/TSX source (or SFC script block) via Tree-sitter.
@@ -212,6 +219,11 @@ pub fn extract_ts_call_sites(
     };
 
     let src = content.as_bytes();
+    let local_dicts = super::url_dicts::build_url_dict_lookup(&super::url_dicts::extract_url_dict_entries(
+        content,
+        is_tsx,
+        line_offset,
+    ));
     let mut sites = Vec::new();
     let mut stack = vec![tree.root_node()];
 
@@ -249,7 +261,15 @@ pub fn extract_ts_call_sites(
                 }
 
                 if let Some(unode) = url_node {
-                    if let Some((raw_url, norm_path, is_dyn)) = extract_url_expr(unode, src) {
+                    if let Some((mut raw_url, mut norm_path, mut is_dyn)) = extract_url_expr(unode, src) {
+                        if is_dyn {
+                            if let Some(resolved) = local_dicts.get(raw_url.trim()) {
+                                raw_url = resolved.clone();
+                                norm_path = clean_norm_path(resolved);
+                                is_dyn = norm_path.is_none();
+                            }
+                        }
+                        let client_hint = parent_http_call_hint(node, src);
                         let line = unode.start_position().row + 1 + line_offset;
                         let method = match &raw_method {
                             Some(m) => normalize_method(m),
@@ -271,6 +291,7 @@ pub fn extract_ts_call_sites(
                             style: style.to_string(),
                             confidence: confidence.to_string(),
                             param_keys,
+                            client_hint,
                         });
                     }
                 }
@@ -293,10 +314,17 @@ pub fn extract_ts_call_sites(
                             .filter(|c| !matches!(c.kind(), "(" | ")" | ","))
                             .collect();
                         if let Some(first) = arg_nodes.first() {
-                            if let Some((raw_url, norm_path, is_dyn)) = extract_url_expr(*first, src)
+                            if let Some((mut raw_url, mut norm_path, mut is_dyn)) = extract_url_expr(*first, src)
                             {
+                                if is_dyn {
+                                    if let Some(resolved) = local_dicts.get(raw_url.trim()) {
+                                        raw_url = resolved.clone();
+                                        norm_path = clean_norm_path(resolved);
+                                        is_dyn = norm_path.is_none();
+                                    }
+                                }
                                 // Only treat member call as HTTP if URL looks like a path/http URL or template
-                                if !is_dyn || is_fetch {
+                                if !is_dyn || is_fetch || is_member_http {
                                     let line = node.start_position().row + 1 + line_offset;
                                     let mut raw_method = if is_member_http {
                                         Some(fn_last.to_ascii_uppercase())
@@ -336,6 +364,7 @@ pub fn extract_ts_call_sites(
                                         style: style.to_string(),
                                         confidence: if is_dyn { "low" } else { "high" }.to_string(),
                                         param_keys,
+                                        client_hint: Some(func_txt.clone()),
                                     });
                                 }
                             }
@@ -387,6 +416,7 @@ pub fn extract_text_fallback_call_sites(
                 style: "text_fallback".to_string(),
                 confidence: "low".to_string(),
                 param_keys: vec![],
+                client_hint: None,
             });
         }
     }

@@ -234,6 +234,7 @@ pub fn load_call_sites(db: &MapDb, source_id: &str) -> Result<Vec<CallSite>, Str
                 style: r.get(9)?,
                 confidence: r.get(10)?,
                 param_keys: vec![],
+                client_hint: None,
             })
         })
         .map_err(|e| format!("query load_call_sites: {e}"))?;

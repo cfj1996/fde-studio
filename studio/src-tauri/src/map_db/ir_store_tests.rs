@@ -109,6 +109,10 @@ fn validates_capability_mutation_invariants_and_ssot_yaml_roundtrip() {
             keys: vec!["wms:inventory:adjust".into()],
         },
         approval_review: None,
+        side_effect_class: Some("mutation".into()),
+        post_read_only_confirmed: false,
+        locked_fields: vec![],
+        output_mappings: vec![],
         spec_hash: String::new(),
     };
     // Mutation without gate_operations / readback_spec / approval_review MUST fail.

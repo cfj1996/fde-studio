@@ -113,6 +113,10 @@ export interface RuntimeReceiptView {
   matchedFields: string[];
   scrubbedSummary: Record<string, unknown>;
   validatedAt: string;
+  actor?: string;
+  role?: string;
+  tenantId?: string;
+  attestationOrigin?: string;
 }
 
 export interface ImportTrafficRequest {
@@ -181,7 +185,26 @@ export interface LiveVerifyCapabilityRequest {
   allowedTestHosts: string[];
   inputJson: string;
   confirmWrite: boolean;
+  postReadOnlyConfirmed?: boolean;
+  useStagingProfile?: boolean;
   overrideFile?: string;
+}
+
+export interface LiveVerifyMappedRow {
+  field: string;
+  label: string;
+  rawValue: unknown;
+  mappedValue: unknown;
+  visibility: 'show' | 'mask' | 'hide_from_ai' | string;
+  transformApplied?: string | null;
+}
+
+export interface LiveVerifyReceiptScope {
+  actor: string;
+  role: string;
+  tenantId: string;
+  env: VerifyEnv;
+  attestationOrigin: string;
 }
 
 export interface LiveVerifyCapabilityResponse {
@@ -189,6 +212,8 @@ export interface LiveVerifyCapabilityResponse {
   evidenceTier: EvidenceTier;
   receipt?: RuntimeReceiptView;
   blockingReason?: string | null;
+  mappedRows?: LiveVerifyMappedRow[];
+  receiptScope?: LiveVerifyReceiptScope | null;
 }
 
 export interface IncrementalInvalidationRequest {
@@ -197,11 +222,23 @@ export interface IncrementalInvalidationRequest {
   changedFiles?: string[];
 }
 
+export interface IncrementalDriftItem {
+  driftKind: string;
+  opId?: string | null;
+  capabilityId?: string | null;
+  moduleId?: string | null;
+  filePath?: string | null;
+  fieldPath?: string | null;
+  summary: string;
+}
+
 export interface IncrementalInvalidationResponse {
   earlyCutoffFiles: number;
   invalidatedOps: string[];
   staleCapabilities: string[];
   proposalsCreated: number;
+  changedFiles?: string[];
+  driftItems?: IncrementalDriftItem[];
 }
 
 export interface SevenGateCheckItem {

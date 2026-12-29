@@ -149,7 +149,7 @@ impl MapDb {
                     domain_id,
                     title,
                     body,
-                    tokenize='unicode61'
+                    tokenize='trigram'
                 );
 
                 CREATE TABLE IF NOT EXISTS change_proposals (
@@ -181,13 +181,14 @@ impl MapDb {
                 );
 
                 CREATE TABLE IF NOT EXISTS code_files (
-                    file_path TEXT PRIMARY KEY,
                     source_id TEXT NOT NULL,
+                    file_path TEXT NOT NULL,
                     language TEXT NOT NULL,
                     sha256 TEXT NOT NULL,
                     size_bytes INTEGER NOT NULL DEFAULT 0,
                     mtime_nanos TEXT NOT NULL DEFAULT '0',
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (source_id, file_path)
                 );
                 CREATE INDEX IF NOT EXISTS idx_code_files_source ON code_files(source_id);
 
@@ -244,6 +245,7 @@ impl MapDb {
             .map_err(|e| format!("init map_db schema: {e}"))?;
         super::schema_recognition::init_recognition_schema(&self.conn)?;
         super::schema_ir::init_ir_schema(&self.conn)?;
+        super::schema_cold_catalog::init_cold_catalog_schema(&self.conn)?;
         Ok(())
     }
 }

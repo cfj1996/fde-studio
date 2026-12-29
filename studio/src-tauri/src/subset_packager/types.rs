@@ -35,6 +35,8 @@ pub struct ReleaseClosurePreview {
     pub stripped_dangling_edges: Vec<StrippedDanglingEdge>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub expanded_from: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub peer_dependencies: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

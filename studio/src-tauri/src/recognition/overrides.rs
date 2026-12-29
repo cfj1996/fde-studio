@@ -189,6 +189,22 @@ pub fn save_local_source_path(pack_dir: &Path, source_id: &str, raw_path: &Path)
     }
 }
 
+pub fn load_local_source_path(pack_dir: &Path, source_id: &str) -> Option<PathBuf> {
+    let path = local_source_paths_file(pack_dir);
+    let raw = fs::read_to_string(&path).ok()?;
+    let map: BTreeMap<String, String> = serde_json::from_str(&raw).ok()?;
+    map.get(source_id).map(PathBuf::from)
+}
+
+pub fn load_all_local_source_paths(pack_dir: &Path) -> BTreeMap<String, PathBuf> {
+    let path = local_source_paths_file(pack_dir);
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return BTreeMap::new();
+    };
+    let map: BTreeMap<String, String> = serde_json::from_str(&raw).unwrap_or_default();
+    map.into_iter().map(|(k, v)| (k, PathBuf::from(v))).collect()
+}
+
 pub fn resolve_local_source_path(pack_dir: &Path, source_id: &str, stored_locator: &str) -> PathBuf {
     let direct = PathBuf::from(stored_locator);
     if direct.is_dir() {
