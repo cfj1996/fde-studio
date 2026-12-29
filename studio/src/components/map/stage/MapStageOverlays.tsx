@@ -12,7 +12,7 @@ import type {
 } from '../../../types/workbench';
 import type { FdeCliV2Bridge } from '../../../ipc/fdeCliBridge';
 import type { StudioEngineBridge } from '../../../ipc/studioEngineBridge';
-import { UnmappedFactsTray } from '../UnmappedFactsTray';
+import type { StudioIrClient } from '../../../ipc/bridge/irClient';
 import { SourcesDrawer } from '../SourcesDrawer';
 import { RecognitionSettingsModal } from '../sources/RecognitionSettingsModal';
 import { ChangeProposalsDrawer } from '../../diff/ChangeProposalsDrawer';
@@ -38,12 +38,14 @@ export interface MapStageOverlaysProps {
   hubUrl?: string;
   accessToken?: string;
   engineBridge: StudioEngineBridge;
+  irClient?: StudioIrClient;
   cliBridge?: FdeCliV2Bridge;
   settingsOpen: boolean;
   preferredEditor: EditorPreset;
   onCloseSettings: () => void;
   onChangePreferredEditor: (ed: EditorPreset) => void;
   onWorkbenchDataMutated: () => void;
+  onTrafficImported?: () => void;
   onPackChange: (nextPack: BusinessPack) => void;
   onLocalOverridesChange: (next: LocalOverrides) => void;
   onBackToProjects: () => void;
@@ -62,12 +64,14 @@ export const MapStageOverlays: React.FC<MapStageOverlaysProps> = ({
   hubUrl,
   accessToken,
   engineBridge,
+  irClient,
   cliBridge,
   settingsOpen,
   preferredEditor,
   onCloseSettings,
   onChangePreferredEditor,
   onWorkbenchDataMutated,
+  onTrafficImported,
   onPackChange,
   onLocalOverridesChange,
   onBackToProjects,
@@ -113,26 +117,14 @@ export const MapStageOverlays: React.FC<MapStageOverlaysProps> = ({
           ctrl.setProposalsOpen(true);
         },
       },
-      { id: 'unmapped', label: t('ide.cmd.unmapped'), keywords: '未归类 接口 unmapped', run: () => ctrl.setUnmappedOpen(true) },
       { id: 'history', label: t('ide.cmd.history'), keywords: '版本历史 草稿 正式版 history', run: () => ctrl.setHistoryOpen(true) },
       { id: 'local_overrides', label: t('ide.cmd.localOverrides'), keywords: '本地环境覆盖 overrides', run: () => ctrl.setOverridesOpen(true) },
       { id: 'recognition', label: t('ide.cmd.recognition'), keywords: '代码识别规则 recognition', run: () => setRecogSettingsOpen(true) },
-      {
-        id: 'rebuild_map',
-        label: t('ide.cmd.rebuildMap'),
-        keywords: '重新生成地图 重建 rebuild',
-        run: () => {
-          void engineBridge.mapRebuild(project.packDir).then(async () => {
-            await ctrl.refreshProposals();
-            onWorkbenchDataMutated();
-          });
-        },
-      },
       { id: 'ai', label: t('ide.cmd.ai'), keywords: 'ai 助手 copilot', run: () => ctrl.setAiDrawerOpen(true) },
       { id: 'simulate', label: t('ide.action.simulate'), keywords: '试跑 仿真 simulate', run: () => ctrl.setSimulatorOpen(true) },
       { id: 'release', label: t('ide.action.release'), keywords: '发布 打包 release', run: () => ctrl.setReleaseOpen(true) },
     ],
-    [t, onBackToProjects, onOpenGlobalKb, ctrl, engineBridge, project.packDir, onWorkbenchDataMutated],
+    [t, onBackToProjects, onOpenGlobalKb, ctrl],
   );
 
   return (
@@ -155,27 +147,6 @@ export const MapStageOverlays: React.FC<MapStageOverlaysProps> = ({
         onClose={onCloseSettings}
       />
 
-      <UnmappedFactsTray
-        open={ctrl.unmappedOpen}
-        items={ctrl.unmappedItems}
-        total={ctrl.unmappedTotal}
-        page={ctrl.unmappedPage}
-        pageSize={10}
-        searchQuery={ctrl.unmappedQuery}
-        onSearchChange={(q) => {
-          ctrl.setUnmappedPage(1);
-          ctrl.setUnmappedQuery(q);
-        }}
-        onPageChange={ctrl.setUnmappedPage}
-        onAddFactToMap={async (fact) => {
-          const created = await engineBridge.mapAddFactToMap(project.packDir, fact.factId);
-          ctrl.setSelectedNodeId(created.nodeId);
-          onWorkbenchDataMutated();
-          await ctrl.refreshUnmapped();
-        }}
-        onClose={() => ctrl.setUnmappedOpen(false)}
-      />
-
       <SourcesDrawer
         open={ctrl.sourcesOpen}
         packDir={project.packDir}
@@ -186,6 +157,21 @@ export const MapStageOverlays: React.FC<MapStageOverlaysProps> = ({
         accessToken={accessToken}
         busy={ctrl.sourcesBusy}
         onClose={() => ctrl.setSourcesOpen(false)}
+        onImportTraffic={
+          irClient
+            ? async (req) => {
+                ctrl.setSourcesBusy(true);
+                try {
+                  const res = await irClient.irImportTraffic(req);
+                  onTrafficImported?.();
+                  onWorkbenchDataMutated();
+                  return res;
+                } finally {
+                  ctrl.setSourcesBusy(false);
+                }
+              }
+            : undefined
+        }
         onAddSource={async (input) => {
           ctrl.setSourcesBusy(true);
           try {

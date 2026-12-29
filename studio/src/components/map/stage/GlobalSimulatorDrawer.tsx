@@ -1,7 +1,8 @@
 import React from 'react';
 import type { BusinessPack, LocalOverrides } from '../../../types/packContract';
 import type { FdeCliV2Bridge } from '../../../ipc/fdeCliBridge';
-import { MultiTierSimulator } from '../../simulator/MultiTierSimulator';
+import { createStudioIrClient } from '../../../ipc/studioEngineBridge';
+import { LiveVerifyRunner } from '../../workbench/LiveVerifyRunner';
 
 export interface GlobalSimulatorDrawerProps {
   open: boolean;
@@ -17,27 +18,27 @@ export interface GlobalSimulatorDrawerProps {
   onClose: () => void;
 }
 
+/**
+ * Whitelisted Live Verification Drawer replacing legacy hardcoded `MultiTierSimulator` (T048/T049).
+ */
 export const GlobalSimulatorDrawer: React.FC<GlobalSimulatorDrawerProps> = ({
   open,
   pack,
   packDir,
   activeSimCapId,
-  highlightedNodeIds,
-  localOverrides,
-  cliBridge,
-  onChangeOverrides,
-  onOpenLocalOverrides,
-  onHandoffNavigate,
   onClose,
 }) => {
   if (!open) return null;
+  const cap = activeSimCapId ? pack.capabilities[activeSimCapId] : undefined;
+  const actionKind = cap?.save_endpoint ? 'mutation' : 'query';
+  const irClient = createStudioIrClient();
 
   return (
     <div
       className="ai-drawer-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="全局试跑抽屉"
+      aria-label="白名单真机验真抽屉"
       data-testid="global-simulator-drawer"
       onClick={onClose}
     >
@@ -48,10 +49,9 @@ export const GlobalSimulatorDrawer: React.FC<GlobalSimulatorDrawerProps> = ({
       >
         <div className="card-header-row" style={{ marginBottom: 0 }}>
           <div>
-            <h2 style={{ margin: 0, fontSize: 17 }}>▶ 全局试跑与地图路径高亮</h2>
+            <h2 style={{ margin: 0, fontSize: 17 }}>白名单测站真机验真</h2>
             <div className="small muted">
-              背后大地图已同步高亮当前能力与流转路径（高亮节点：
-              {highlightedNodeIds.join(', ') || '无'}）
+              严禁生产写入；写操作必须通过独立权威回读全键匹配方可签发 runtime_validated 回执。
             </div>
           </div>
           <button
@@ -63,19 +63,15 @@ export const GlobalSimulatorDrawer: React.FC<GlobalSimulatorDrawerProps> = ({
             关闭
           </button>
         </div>
-        {activeSimCapId && pack.capabilities[activeSimCapId] ? (
-          <MultiTierSimulator
-            pack={pack}
-            capabilityId={activeSimCapId}
+        {activeSimCapId && cap ? (
+          <LiveVerifyRunner
             packDir={packDir}
-            overrides={localOverrides}
-            onChangeOverrides={onChangeOverrides}
-            onOpenLocalOverrides={onOpenLocalOverrides}
-            onHandoffNavigate={(nextNode) => onHandoffNavigate(nextNode.capabilityId)}
-            bridge={cliBridge}
+            capabilityId={activeSimCapId}
+            actionKind={actionKind}
+            onRunLiveVerify={(req) => irClient.irLiveVerifyCapability(req)}
           />
         ) : (
-          <div className="sub-card small muted">请先在地图上创建一个能力节点后再试跑。</div>
+          <div className="sub-card small muted">请先在对象本体工作台选择一个能力后再执行真机验真。</div>
         )}
       </div>
     </div>

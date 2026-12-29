@@ -1,35 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { AiMapGeneratorPanel } from '../sources/AiMapGeneratorPanel';
 import { NodeCallChainSection } from '../NodeCallChainSection';
 import {
   createInMemoryStudioEngineBridge,
   createStudioEngineBridge,
 } from '../../../ipc/studioEngineBridge';
-import type { MapPlanPreview, NodeCallChainResponse, SourceRecord } from '../../../types/workbench';
-
-const SAMPLE_SOURCES: SourceRecord[] = [
-  {
-    sourceId: 'src_code_1',
-    kind: 'code_repo',
-    name: 'order-service',
-    locator: '/repo/order-service',
-    digest: 'abc',
-    status: 'ready',
-    factCount: 12,
-    lastSyncedAt: '2026-12-28T00:00:00Z',
-  },
-  {
-    sourceId: 'src_mcp_1',
-    kind: 'mcp_dev',
-    name: 'yapi-mcp',
-    locator: 'stdio://npx',
-    digest: 'def',
-    status: 'ready',
-    factCount: 8,
-    lastSyncedAt: '2026-12-28T00:00:00Z',
-  },
-];
+import type { MapPlanPreview, NodeCallChainResponse } from '../../../types/workbench';
 
 const SAMPLE_PREVIEW: MapPlanPreview = {
   modeUsed: 'hub_gateway',
@@ -42,92 +18,10 @@ const SAMPLE_PREVIEW: MapPlanPreview = {
   rejectedEdgesCount: 1,
   isExistingMap: false,
   domains: [{ domainId: 'dom.order', title: 'order', capabilityCount: 2 }],
-  capabilities: [
-    {
-      nodeId: 'order.order.query',
-      domainId: 'dom.order',
-      moduleId: 'mod.order.core',
-      title: '查询订单详情',
-      subtitle: 'GET /api/v1/orders/{id}',
-      factIds: ['fact_1'],
-      role: 'query',
-      readbackFactId: null,
-      guardrailHints: [],
-    },
-    {
-      nodeId: 'order.order.refund',
-      domainId: 'dom.order',
-      moduleId: 'mod.order.core',
-      title: '发起订单退款',
-      subtitle: 'POST /api/v1/orders/{id}/refund',
-      factIds: ['fact_2'],
-      role: 'save',
-      readbackFactId: 'fact_1',
-      guardrailHints: ['需人工确认退款金额'],
-    },
-  ],
-  edges: [
-    {
-      fromNodeId: 'order.order.query',
-      toNodeId: 'order.order.refund',
-      title: '查单后发起退款',
-      reason: '同域读写流转',
-    },
-  ],
+  capabilities: [],
+  edges: [],
   warnings: [],
 };
-
-describe('AiMapGeneratorPanel', () => {
-  it('submits user intent with selected thinking tier and applies confirmed preview', async () => {
-    const onPlan = vi.fn().mockResolvedValue(SAMPLE_PREVIEW);
-    const onApply = vi.fn().mockResolvedValue({
-      createdNodes: 2,
-      createdEdges: 1,
-      proposalsCreated: 0,
-      appliedMode: 'initialize',
-    });
-
-    render(
-      <AiMapGeneratorPanel
-        packDir="/packs/order"
-        sources={SAMPLE_SOURCES}
-        hubUrl="https://hub.example.com"
-        accessToken="tok_123"
-        onPlanMapWithAi={onPlan}
-        onApplyPlanPreview={onApply}
-      />,
-    );
-
-    fireEvent.change(screen.getByTestId('ai-plan-intent-input'), {
-      target: { value: '重点梳理订单查询与退款链路' },
-    });
-    fireEvent.click(screen.getByTestId('thinking-level-high'));
-    fireEvent.click(screen.getByTestId('ai-plan-start-btn'));
-
-    await waitFor(() => expect(onPlan).toHaveBeenCalledTimes(1));
-    expect(onPlan).toHaveBeenCalledWith({
-      packDir: '/packs/order',
-      userIntent: '重点梳理订单查询与退款链路',
-      verifyLowConfidenceEdges: true,
-      llm: {
-        mode: 'hub_gateway',
-        hubUrl: 'https://hub.example.com',
-        accessToken: 'tok_123',
-        ollamaUrl: undefined,
-        ollamaModel: undefined,
-        thinkingLevel: 'high',
-      },
-    });
-
-    await waitFor(() => expect(screen.getByTestId('ai-plan-preview-card')).toBeTruthy());
-    expect(screen.getByText(/源码↔文档对齐 9/)).toBeTruthy();
-    expect(screen.getByText(/边复核 ✓3 \/ ✕1/)).toBeTruthy();
-    expect(screen.getByText('发起订单退款')).toBeTruthy();
-
-    fireEvent.click(screen.getByTestId('ai-plan-apply-btn'));
-    await waitFor(() => expect(onApply).toHaveBeenCalledWith(SAMPLE_PREVIEW));
-  });
-});
 
 describe('NodeCallChainSection', () => {
   it('lazily loads and renders 3-hop Tree-sitter code call chain', async () => {

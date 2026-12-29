@@ -170,7 +170,9 @@ describe('US4: NodeInspectorDrawer, 4-State Lighting, L3 Viewport Restore & Glob
     expect(screen.getByTestId('inspector-light-btn')).toBeEnabled();
 
     await user.click(screen.getByTestId('inspector-inline-simulate-btn'));
-    expect(screen.getByTestId('inspector-inline-sim-result')).toHaveTextContent('单节点试跑通过');
+    expect(screen.getByTestId('global-simulator-drawer')).toBeInTheDocument();
+    expect(screen.getByTestId('live-verify-runner')).toBeInTheDocument();
+    await user.click(screen.getByTestId('close-global-simulator-btn'));
 
     await user.click(screen.getByTestId('inspector-light-btn'));
     await waitFor(() => {

@@ -72,6 +72,11 @@ export {
   normalizeProposalView,
   normalizeSourceFactView,
 } from './bridge/normalizers';
+export {
+  createStudioIrClient,
+  type IrInvokeFn,
+  type StudioIrClient,
+} from './bridge/irClient';
 
 export interface StudioEngineBridge {
   workspaceListProjects(tenantId: string): Promise<{ projects: ProjectCardSummary[] }>;

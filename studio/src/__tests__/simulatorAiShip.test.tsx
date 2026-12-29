@@ -12,7 +12,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { App } from '../App';
 import { createPackFromTemplate } from '../data/benchmarkTemplates';
-import { ERR_PROD_WRITE_FORBIDDEN, type FdeCliV2Bridge } from '../ipc/fdeCliBridge';
+import type { FdeCliV2Bridge } from '../ipc/fdeCliBridge';
 import type {
   EffectiveStudioPolicy,
   LocalOverrides,
@@ -20,10 +20,7 @@ import type {
   ValidateReport,
 } from '../types/packContract';
 import { LocalOverrideModal } from '../components/simulator/LocalOverrideModal';
-import {
-  MultiTierSimulator,
-  type SimulationRegressionSummary,
-} from '../components/simulator/MultiTierSimulator';
+import type { SimulationRegressionSummary } from '../components/simulator/MultiTierSimulator';
 import {
   AiDraftDrawer,
   scrubCloudPromptSecrets,
@@ -400,173 +397,6 @@ describe('Task 12: LocalOverrideModal (.fde-local.json & Review Focus #2)', () =
   });
 });
 
-describe('Task 12: MultiTierSimulator & StepInspectorPanel (order.refund E2E + Review Focus #2)', () => {
-  it('executes ¥120 normal commit + NextNodesBanner handoff jump, ¥1500 CEL hard block with rule-refund-2026#section-2, ¥600 approval routing + Approval Read-Only toggle, write timeout manual_review lock (retry=0), and fixture regression suite', async () => {
-    const user = userEvent.setup();
-    const pack = createPackFromTemplate('order-refund-pack');
-    const mockBridge = createMockV2Bridge();
-    const onHandoffNavigate = vi.fn();
-    const onSummary = vi.fn();
-
-    render(
-      <MultiTierSimulator
-        pack={pack}
-        capabilityId="order.refund"
-        packDir="./packs/order-refund-pack"
-        overrides={{
-          connector_urls: { 'order-api': 'http://localhost:8080' },
-          simulated_permissions: ['order-api::order:read', 'order-api::order:refund', 'wms-api::stock:read'],
-        }}
-        onHandoffNavigate={onHandoffNavigate}
-        onSimulationSummaryChange={onSummary}
-        bridge={mockBridge}
-      />,
-    );
-
-    // 1. ¥120 Normal Commit + nested cross-pack trace + Authorization STRIPPED + null_fields + NextNodesBanner handoff jump
-    await user.click(screen.getByTestId('preset-btn-refund_120_normal'));
-    const inspector = screen.getByTestId('step-inspector');
-    await waitFor(() =>
-      expect(within(inspector).getByTestId('inspector-status-pill')).toHaveTextContent(
-        /SIMULATION PASSED/i,
-      ),
-    );
-    expect(within(inspector).getByTestId('trace-step-fetch_refund_context')).toBeInTheDocument();
-    expect(within(inspector).getByTestId('trace-children-fetch_refund_context')).toBeInTheDocument();
-    expect(within(inspector).getByTestId('auth-stripped-badge-fetch_order')).toHaveTextContent(
-      /Authorization: STRIPPED \(No Token Passthrough\)/i,
-    );
-    // Expand nested child trace fetch_order to verify request_url, sanitized_headers, and yellow null_fields
-    await user.click(within(inspector).getByTestId('trace-toggle-fetch_order'));
-    expect(within(inspector).getByTestId('trace-url-fetch_order')).toHaveTextContent(
-      'http://localhost:8080/api/v1/orders/ORD-20261227-001',
-    );
-    expect(within(inspector).getByTestId('trace-null-fields-fetch_order')).toHaveTextContent(
-      /buyer_vip_tag/i,
-    );
-    // Expand cross-pack child trace fetch_wms_stock to verify nested wms.query_stock_db
-    await user.click(within(inspector).getByTestId('trace-toggle-fetch_wms_stock'));
-    expect(within(inspector).getByTestId('trace-step-wms.query_stock_db')).toBeInTheDocument();
-
-    // Click handoff node inside real @fde-studio/ui NextNodesBanner -> pre-fills mapped params
-    const handoffContainer = screen.getByTestId('l3-handoff-banner');
-    await user.click(within(handoffContainer).getByRole('button', { name: /释放预占库存/i }));
-    expect(screen.getByTestId('handoff-jump-banner')).toHaveTextContent(/wms::wms\.release_stock/i);
-    expect(onHandoffNavigate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        capabilityId: 'wms::wms.release_stock',
-        mappedParams: { order_id: 'ORD-20261227-001', sku_id: 'SKU-1001' },
-      }),
-    );
-
-    // 2. ¥1500 CEL Hard Block -> shows rule-refund-2026#section-2 & 0 downstream write calls
-    await user.click(screen.getByTestId('preset-btn-refund_1500_cel_block'));
-    await waitFor(() =>
-      expect(within(inspector).getByTestId('inspector-status-pill')).toHaveTextContent(
-        /SIMULATION BLOCKED/i,
-      ),
-    );
-    expect(
-      within(inspector).getByTestId('guardrail-citation-refund_balance_and_1000_ceiling'),
-    ).toHaveTextContent('rule-refund-2026#section-2');
-    expect(within(inspector).getByTestId('zero-downstream-write-badge')).toHaveTextContent(
-      /0 downstream write calls executed/i,
-    );
-
-    // 3. ¥600 Finance Approval -> route shows finance_approver & switches to Approval Read-Only Snapshot
-    await user.click(screen.getByTestId('preset-btn-refund_600_finance_approval'));
-    await waitFor(() =>
-      expect(screen.getByTestId('approval-route-indicator')).toHaveTextContent('finance_approver'),
-    );
-    await user.click(screen.getByTestId('tier-tab-APPROVAL_READONLY'));
-    expect(screen.getByTestId('approval-readonly-preview')).toHaveTextContent(
-      /Approval Read-Only Frozen Snapshot \(readOnly=true\)/i,
-    );
-
-    // Verify L2 WeCom + 375px Mobile H5 & L0 Plain Text <=16KB Payload Budget Gauge
-    await user.click(screen.getByTestId('tier-tab-L2'));
-    expect(screen.getByTestId('wecom-card-preview')).toBeInTheDocument();
-    expect(screen.getByTestId('mobile-h5-375-frame')).toBeInTheDocument();
-
-    await user.click(screen.getByTestId('tier-tab-L0'));
-    expect(screen.getByTestId('l0-payload-budget-badge')).toHaveTextContent(/\/ 16384 B/i);
-    expect(screen.getByTestId('l0-text-payload')).toHaveTextContent(/One-Time Confirmation Link/i);
-
-    // Verify Empty State & Widget Crash ErrorBoundary fallback toggles
-    await user.click(screen.getByTestId('toggle-empty-state'));
-    expect(screen.getByTestId('empty-state-fallback-preview')).toBeInTheDocument();
-    await user.click(screen.getByTestId('toggle-empty-state'));
-
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    await user.click(screen.getByTestId('toggle-widget-crash'));
-    expect(screen.getByTestId('widget-crash-fallback-preview')).toBeInTheDocument();
-    await user.click(screen.getByTestId('toggle-widget-crash'));
-    consoleErrorSpy.mockRestore();
-
-    // 4. Write timeout -> anti-duplicate manual_review lock with retry_count: 0
-    await user.click(screen.getByTestId('preset-btn-refund_write_timeout_lock'));
-    await waitFor(() =>
-      expect(within(inspector).getByTestId('manual-review-lock-card')).toHaveTextContent(
-        /manual_review/i,
-      ),
-    );
-    expect(within(inspector).getByTestId('manual-review-lock-card')).toHaveTextContent(
-      /retry_count:\s*0/i,
-    );
-
-    // 5. Fixture Regression Suite: Save + 1-click Run All Regression Cases
-    await user.click(screen.getByTestId('save-fixture-btn'));
-    expect(screen.getByTestId('fixture-save-status')).toHaveTextContent(/fixtures\/order\.refund\.json/i);
-
-    await user.click(screen.getByTestId('run-all-fixtures-btn'));
-    await waitFor(() => expect(screen.getByTestId('regression-summary-card')).toBeInTheDocument());
-    expect(onSummary).toHaveBeenCalledWith(
-      expect.objectContaining({
-        capabilityId: 'order.refund',
-        failed: 0,
-      }),
-    );
-  });
-
-  it('physically disables write submit button when connector env is prod or override URL hits prod_domain_blocklist (Review Focus #2)', () => {
-    const prodPack = createPackFromTemplate('order-refund-pack');
-    prodPack.connectors!['order-api'].env = 'prod';
-
-    const { rerender } = render(
-      <MultiTierSimulator
-        pack={prodPack}
-        capabilityId="order.refund"
-        overrides={{}}
-        bridge={createMockV2Bridge()}
-      />,
-    );
-
-    expect(screen.getByTestId('prod-mutation-lock-banner')).toHaveTextContent(
-      ERR_PROD_WRITE_FORBIDDEN,
-    );
-    expect(screen.getByTestId('simulate-mutation-btn')).toBeDisabled();
-
-    // Now test dev connector whose override URL points to a prod blocklist host (Review Focus #2)
-    const devPack = createPackFromTemplate('order-refund-pack');
-    rerender(
-      <MultiTierSimulator
-        pack={devPack}
-        capabilityId="order.refund"
-        overrides={{
-          connector_urls: { 'order-api': 'https://orders.prod.internal' },
-          prod_domain_blocklist: ['*.prod.internal'],
-        }}
-        bridge={createMockV2Bridge()}
-      />,
-    );
-
-    expect(screen.getByTestId('prod-mutation-lock-banner')).toHaveTextContent(
-      /prod_domain_blocklist/i,
-    );
-    expect(screen.getByTestId('simulate-mutation-btn')).toBeDisabled();
-  });
-});
-
 describe('Task 12: Upgraded AiDraftDrawer (Review Focus #4: Offline BYO Ban & Mandatory Validate Gate)', () => {
   it('enforces cached offline allow_personal_byo_key=false policy, scrubs cloud secrets, queries read-only dev MCP, locks Apply on validate errors, auto-fixes up to 2 rounds, and marks cherry-picked nodes ai_drafted', async () => {
     const user = userEvent.setup();
@@ -827,7 +657,7 @@ describe('Task 12: Full App Integration (Dual-Entry -> Fullscreen Map -> L3 Edit
     // Open Global Simulator drawer via Step 4
     await user.click(screen.getByTestId('step-bar-step-4'));
     expect(screen.getByTestId('global-simulator-drawer')).toBeInTheDocument();
-    expect(screen.getByTestId('multi-tier-simulator')).toBeInTheDocument();
+    expect(within(screen.getByTestId('global-simulator-drawer')).getByTestId('live-verify-runner')).toBeInTheDocument();
     await user.click(screen.getByTestId('close-global-simulator-btn'));
 
     // Open Local Overrides modal via ⚙ Project Settings

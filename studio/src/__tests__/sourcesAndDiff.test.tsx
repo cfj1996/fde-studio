@@ -2,14 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SourcesDrawer } from '../components/map/SourcesDrawer';
-import { UnmappedFactsTray } from '../components/map/UnmappedFactsTray';
 import { ChangeProposalsDrawer } from '../components/diff/ChangeProposalsDrawer';
 import type {
   ChangeProposalView,
   IngestionProgressEvent,
   LocalPathInspection,
   McpProbeResult,
-  SourceFactView,
   SourceRecord,
 } from '../types/workbench';
 
@@ -122,12 +120,10 @@ describe('US3: Redesigned 3-Mode SourcesDrawer (Local Drag-Drop/Picker, Remote U
       });
     });
 
-    // Pinned footer: trigger deterministic offline initialization & incremental diff
-    await user.click(screen.getByTestId('trigger-initialize-map-btn'));
-    expect(onGenerateMap).toHaveBeenCalledWith('initialize', 'deterministic_only');
-
-    await user.click(screen.getByTestId('trigger-incremental-diff-btn'));
-    expect(onGenerateMap).toHaveBeenCalledWith('incremental_diff', 'deterministic_only');
+    // Spec Kit 006 (T049): Legacy 3-way map generation footer retired; whitelist traffic tab present.
+    expect(screen.queryByTestId('trigger-initialize-map-btn')).toBeNull();
+    expect(screen.queryByTestId('trigger-incremental-diff-btn')).toBeNull();
+    expect(screen.getByTestId('sources-tab-traffic')).toBeInTheDocument();
   });
 
   it('adds remote OpenAPI / Git URL with optional Bearer Token auth in the Remote tab', async () => {
@@ -365,101 +361,6 @@ describe('US3: Redesigned 3-Mode SourcesDrawer (Local Drag-Drop/Picker, Remote U
         }),
       }),
     );
-  });
-
-  it('paginates & filters unmapped facts and adds a fact onto the map', async () => {
-    const user = userEvent.setup();
-    const onSearchChange = vi.fn();
-    const onPageChange = vi.fn();
-    const onAddFactToMap = vi.fn();
-
-    const facts: SourceFactView[] = [
-      {
-        factId: 'openapi:mall:GET:/orders/export',
-        sourceId: 'src_1',
-        factType: 'endpoint',
-        title: '导出订单列表',
-        anchor: 'GET /api/v1/orders/export',
-        digest: 'sha256:exp',
-        payload: {},
-        mappedCount: 0,
-        ignored: false,
-      },
-    ];
-
-    render(
-      <UnmappedFactsTray
-        open
-        items={facts}
-        total={25}
-        page={1}
-        pageSize={10}
-        searchQuery=""
-        onSearchChange={onSearchChange}
-        onPageChange={onPageChange}
-        onAddFactToMap={onAddFactToMap}
-        onClose={vi.fn()}
-      />,
-    );
-
-    await user.type(screen.getByTestId('unmapped-facts-search'), '导出');
-    expect(onSearchChange).toHaveBeenCalled();
-
-    await user.click(screen.getByTestId('add-fact-to-map-openapi:mall:GET:/orders/export'));
-    expect(onAddFactToMap).toHaveBeenCalledWith(facts[0]);
-
-    await user.click(screen.getByTestId('unmapped-next-page'));
-    expect(onPageChange).toHaveBeenCalledWith(2);
-  });
-
-  it('disables add button and shows loading label while adding a fact to prevent duplicate clicks', async () => {
-    const user = userEvent.setup();
-    let resolveAdd!: () => void;
-    const onAddFactToMap = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          resolveAdd = resolve;
-        }),
-    );
-
-    const facts: SourceFactView[] = [
-      {
-        factId: 'openapi:mall:GET:/orders/slow',
-        sourceId: 'src_1',
-        factType: 'endpoint',
-        title: '慢接口测试',
-        anchor: 'GET /api/v1/orders/slow',
-        digest: 'sha256:slow',
-        payload: {},
-        mappedCount: 0,
-        ignored: false,
-      },
-    ];
-
-    render(
-      <UnmappedFactsTray
-        open
-        items={facts}
-        total={1}
-        page={1}
-        pageSize={10}
-        searchQuery=""
-        onSearchChange={vi.fn()}
-        onPageChange={vi.fn()}
-        onAddFactToMap={onAddFactToMap}
-        onClose={vi.fn()}
-      />,
-    );
-
-    const btn = screen.getByTestId('add-fact-to-map-openapi:mall:GET:/orders/slow');
-    await user.click(btn);
-    expect(btn).toBeDisabled();
-    expect(btn).toHaveTextContent('添加中');
-    await user.click(btn);
-    expect(onAddFactToMap).toHaveBeenCalledTimes(1);
-
-    resolveAdd();
-    await waitFor(() => expect(btn).not.toBeDisabled());
   });
 
   it('displays side-by-side 3-Way Diff for manually locked conflicts and warns without auto-deleting removed sources', async () => {

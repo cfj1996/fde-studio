@@ -14,7 +14,7 @@ import type {
   ViewportState,
 } from '../../types/workbench';
 import type { FdeCliV2Bridge } from '../../ipc/fdeCliBridge';
-import type { StudioEngineBridge } from '../../ipc/studioEngineBridge';
+import { createStudioIrClient, type StudioEngineBridge, type StudioIrClient } from '../../ipc/studioEngineBridge';
 import { focusNodeInViewport } from '../../state/mapViewportEngine';
 import {
   loadWorkbenchLayout,
@@ -22,6 +22,7 @@ import {
   type WorkbenchLayoutState,
 } from '../../state/workbenchLayoutStore';
 import { CapabilityNodeEditor } from '../editor/CapabilityNodeEditor';
+import { StudioIrWorkbenchPane } from '../workbench/StudioIrWorkbenchPane';
 import { MapCenterStage } from './stage/MapCenterStage';
 import { MapDockedInspector } from './stage/MapDockedInspector';
 import { MapStageOverlays } from './stage/MapStageOverlays';
@@ -43,7 +44,9 @@ export interface FullscreenMapStageProps {
   hubUrl?: string;
   accessToken?: string;
   initialViewport?: ViewportState;
+  initialCenterMode?: 'workbench' | 'canvas';
   engineBridge: StudioEngineBridge;
+  irClient?: StudioIrClient;
   cliBridge?: FdeCliV2Bridge;
   onPackChange: (nextPack: BusinessPack) => void;
   onLocalOverridesChange: (next: LocalOverrides) => void;
@@ -65,7 +68,9 @@ export const FullscreenMapStage: React.FC<FullscreenMapStageProps> = ({
   hubUrl,
   accessToken,
   initialViewport = { x: 40, y: 40, zoom: 0.85 },
+  initialCenterMode = 'canvas',
   engineBridge,
+  irClient,
   cliBridge,
   onPackChange,
   onLocalOverridesChange,
@@ -75,6 +80,8 @@ export const FullscreenMapStage: React.FC<FullscreenMapStageProps> = ({
   onL3DirtyChange,
   onProjectStatsUpdated,
 }) => {
+  const activeIrClient = useMemo(() => irClient ?? createStudioIrClient(), [irClient]);
+  const [irRefreshToken, setIrRefreshToken] = useState(0);
   const ctrl = useMapStageController({
     project,
     pack,
@@ -177,28 +184,6 @@ export const FullscreenMapStage: React.FC<FullscreenMapStageProps> = ({
     [focusNodeOnCanvas, ctrl, updateLayout, wb],
   );
 
-  const runInlineSimulate = useCallback(() => {
-    if (!ctrl.selectedNode) return;
-    const node = ctrl.selectedNode;
-    ctrl.syncPackCapabilitiesWithNodes([node]);
-    ctrl.setHighlightedNodeIds([node.nodeId]);
-    const blockers = (ctrl.selectedEvaluation?.checks ?? []).filter(
-      (c) => !c.passed && c.code !== 'UNREVIEWED_CHANGES',
-    );
-    if (blockers.length > 0) {
-      ctrl.setInlineSimResult({
-        ok: false,
-        summary: `单节点试跑受阻（缺 ${blockers.length} 项：${blockers.map((b) => b.label).join('、')}），请修复后重试。`,
-      });
-    } else {
-      wb.setSimulatedPassedInSession(true);
-      ctrl.setInlineSimResult({
-        ok: true,
-        summary: `单节点试跑通过：${node.title}（契约校验与生产写锁隔离正常）`,
-      });
-    }
-  }, [ctrl, wb]);
-
   const openGlobalSimulate = useCallback(() => {
     const activeCapId =
       ctrl.selectedNode?.level === 2
@@ -227,7 +212,7 @@ export const FullscreenMapStage: React.FC<FullscreenMapStageProps> = ({
         onCloseSplitEditor={ctrl.exitL3Editor}
         onClearSelection={() => ctrl.setSelectedNodeId(null)}
         onFitViewport={ctrl.handleFitViewport}
-        onSimulateSelected={runInlineSimulate}
+        onSimulateSelected={openGlobalSimulate}
         topBar={
           <StepBar
             projectName={project.name}
@@ -275,6 +260,21 @@ export const FullscreenMapStage: React.FC<FullscreenMapStageProps> = ({
             onSelectNode={focusNodeOnCanvas}
             onOpenDetail={(nid) => ctrl.enterL3Editor(nid, 1)}
             onClose={() => updateLayout((p) => ({ ...p, outlineOpen: false }))}
+          />
+        }
+        defaultCenterMode={initialCenterMode}
+        workbenchPane={
+          <StudioIrWorkbenchPane
+            packDir={project.packDir}
+            namespace={project.namespace}
+            pack={pack}
+            irClient={activeIrClient}
+            refreshToken={irRefreshToken}
+            onOpenTrafficImport={() => {
+              ctrl.setSourcesInitialTab('traffic');
+              ctrl.setSourcesOpen(true);
+            }}
+            onDataMutated={() => void wb.bumpWorkbenchData()}
           />
         }
         centerPane={
@@ -328,7 +328,7 @@ export const FullscreenMapStage: React.FC<FullscreenMapStageProps> = ({
               updateLayout((p) => ({ ...p, inspectorOpen: false }));
             }}
             onJumpToSection={handleJumpToSection}
-            onRunInlineSimulate={runInlineSimulate}
+            onRunInlineSimulate={openGlobalSimulate}
             onOpenInEditor={wb.handleOpenInEditor}
             onBumpWorkbenchData={wb.bumpWorkbenchData}
           />
@@ -373,12 +373,14 @@ export const FullscreenMapStage: React.FC<FullscreenMapStageProps> = ({
         hubUrl={hubUrl}
         accessToken={accessToken}
         engineBridge={engineBridge}
+        irClient={activeIrClient}
         cliBridge={cliBridge}
         settingsOpen={wb.settingsOpen}
         preferredEditor={wb.preferredEditor}
         onCloseSettings={() => wb.setSettingsOpen(false)}
         onChangePreferredEditor={wb.setPreferredEditor}
         onWorkbenchDataMutated={() => void wb.bumpWorkbenchData()}
+        onTrafficImported={() => setIrRefreshToken((n) => n + 1)}
         onPackChange={onPackChange}
         onLocalOverridesChange={onLocalOverridesChange}
         onBackToProjects={onBackToProjects}

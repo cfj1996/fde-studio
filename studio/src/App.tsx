@@ -104,6 +104,7 @@ export const App: React.FC<AppProps> = ({
         hubUrl={authSession?.hubUrl || ws.activeTenant.hubUrl}
         accessToken={authSession?.accessToken}
         initialViewport={ws.activeViewport}
+        initialCenterMode="workbench"
         engineBridge={ws.engineBridge}
         cliBridge={bridge}
         onPackChange={(next) => {

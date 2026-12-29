@@ -10,6 +10,9 @@ export interface WorkbenchMapLayoutProps {
   topBar: React.ReactNode;
   leftPane: React.ReactNode;
   centerPane: React.ReactNode;
+  /** Default evidence-driven CapabilityWorkbench + LiveVerifyRunner pane (Spec Kit 006 · T050). */
+  workbenchPane?: React.ReactNode;
+  defaultCenterMode?: 'workbench' | 'canvas';
   splitRightPane?: React.ReactNode;
   rightPane: React.ReactNode;
   bottomPane: React.ReactNode;
@@ -40,6 +43,8 @@ export const WorkbenchMapLayout: React.FC<WorkbenchMapLayoutProps> = ({
   topBar,
   leftPane,
   centerPane,
+  workbenchPane,
+  defaultCenterMode = 'workbench',
   splitRightPane,
   rightPane,
   bottomPane,
@@ -53,6 +58,9 @@ export const WorkbenchMapLayout: React.FC<WorkbenchMapLayoutProps> = ({
   onFitViewport,
   onSimulateSelected,
 }) => {
+  const [centerMode, setCenterMode] = useState<'workbench' | 'canvas'>(
+    workbenchPane ? defaultCenterMode : 'canvas',
+  );
   const [splitRatio, setSplitRatio] = useState(0.45);
   const [windowWidth, setWindowWidth] = useState(() =>
     typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1440,
@@ -206,7 +214,40 @@ export const WorkbenchMapLayout: React.FC<WorkbenchMapLayoutProps> = ({
                 overflow: 'hidden',
               }}
             >
-              {centerPane}
+              {workbenchPane && (
+                <div
+                  data-testid="workbench-center-mode-bar"
+                  style={{
+                    display: 'flex',
+                    gap: 8,
+                    padding: '6px 12px',
+                    borderBottom: '1px solid #e2e8f0',
+                    background: '#ffffff',
+                  }}
+                >
+                  <button
+                    type="button"
+                    data-testid="center-mode-workbench-btn"
+                    className={centerMode === 'workbench' ? 'btn-sm' : 'btn-secondary btn-sm'}
+                    onClick={() => setCenterMode('workbench')}
+                  >
+                    能力工作台
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="center-mode-canvas-btn"
+                    className={centerMode === 'canvas' ? 'btn-sm' : 'btn-secondary btn-sm'}
+                    onClick={() => setCenterMode('canvas')}
+                  >
+                    高维对象血缘画布
+                  </button>
+                </div>
+              )}
+              {workbenchPane && centerMode === 'workbench' ? (
+                <div style={{ flex: 1, overflowY: 'auto' }}>{workbenchPane}</div>
+              ) : (
+                centerPane
+              )}
             </div>
           )}
 

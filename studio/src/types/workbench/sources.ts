@@ -32,7 +32,7 @@ export interface SourceRecord {
   effectiveRole?: EffectiveSourceRole;
 }
 
-export type SourcesDrawerTab = 'local' | 'remote' | 'mcp' | 'ai_plan';
+export type SourcesDrawerTab = 'local' | 'remote' | 'mcp' | 'traffic' | 'ai_plan';
 
 export interface LocalPathInspection {
   path: string;
