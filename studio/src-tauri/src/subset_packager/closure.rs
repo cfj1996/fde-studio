@@ -300,6 +300,15 @@ pub fn expand_feature_ids_to_lit_operations(
     let mut expanded_ids: Vec<String> = Vec::new();
     let mut expanded_from: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for cid in capability_ids {
+        // Spec Kit 006 (T027): if a concrete SSOT capabilities/<cid>.yaml exists, keep `cid` directly
+        // without synthesizing phantom `{cid}.{op}` IDs that fail Gate 1 lookup.
+        let ssot_yaml = pack_dir
+            .join("capabilities")
+            .join(format!("{}.yaml", crate::map_db::mutate::sanitize_domain_filename(cid)));
+        if ssot_yaml.is_file() {
+            expanded_ids.push(cid.clone());
+            continue;
+        }
         if let Ok(feat_key) = crate::recognition::resolve_feature_key_for_map_node(&db, cid) {
             if let Ok(mut stmt) = db.conn().prepare(
                 "SELECT op_key FROM feature_operations WHERE feature_key = ?1 AND relation = 'owned' AND light_state IN ('lit','released') ORDER BY op_key",

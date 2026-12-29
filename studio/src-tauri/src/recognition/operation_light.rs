@@ -91,6 +91,22 @@ pub fn operation_set_light_core(
         )
         .map_err(|_| format!("OPERATION_NOT_FOUND: '{op_key}' not linked to '{feat_key}'"))?;
 
+    if lit {
+        let receipt_cnt: i64 = db
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM runtime_receipts WHERE op_id = ?1 OR capability_id = ?2",
+                params![op_key, node_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        if receipt_cnt == 0 {
+            return Err(format!(
+                "RUNTIME_RECEIPT_REQUIRED: manual-click lighting is disabled for '{op_key}'; run whitelisted live verification to issue a RuntimeEvidence receipt"
+            ));
+        }
+    }
+
     let warning = check_operation_light_gate(op_key, &relation, &contract_status, lit)?;
     let next_state = if lit { "lit" } else { "dark" };
 

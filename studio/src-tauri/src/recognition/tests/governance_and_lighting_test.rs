@@ -130,14 +130,45 @@ fn source_roles_operation_lighting_permission_key_expansion_and_rebuild_work_end
         "POST /admin/coupon/save must be confirmed by OpenAPI"
     );
 
-    // 1. Write op with confirmed contract -> lights cleanly
+    // 0. Spec Kit 006 (FR-006): Manual-click lighting without runtime_receipt MUST be rejected.
+    let no_rcpt_err = operation_set_light_core(
+        &pack_dir,
+        &coupon_node_id,
+        "op:POST /admin/coupon/save",
+        true,
+    )
+    .unwrap_err();
+    assert!(
+        no_rcpt_err.starts_with("RUNTIME_RECEIPT_REQUIRED"),
+        "manual click lighting without receipt must be blocked, got: {no_rcpt_err}"
+    );
+
+    // Seed a valid runtime_receipt for coupon_node_id to verify contract gates.
+    let db_seed = MapDb::open_for_pack(&pack_dir).unwrap();
+    db_seed
+        .conn()
+        .execute(
+            "INSERT OR IGNORE INTO operations(op_id,connector_id,method,norm_path,encoding,mutation,success_codes_json,contract_hash,evidence_tier,schema_json,source_refs_json,upstream_stale,updated_at) VALUES ('op:POST /admin/coupon/save','c','POST','/admin/coupon/save','json',1,'[\"0\"]','h','runtime_validated','{}','[]',0,'2026-12-29T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    db_seed
+        .conn()
+        .execute(
+            "INSERT INTO runtime_receipts(receipt_id,op_id,capability_id,env,bound_contract_hash,bound_spec_hash,trace_digest,readback_matched,matched_fields_json,scrubbed_summary_json,validated_at) VALUES ('rcpt_seed_0001','op:POST /admin/coupon/save',?1,'staging','h','s','t',1,'[]','{}','2026-12-29T00:00:00Z')",
+            params![coupon_node_id],
+        )
+        .unwrap();
+    drop(db_seed);
+
+    // 1. Write op with confirmed contract + runtime receipt -> lights cleanly
     let write_ok = operation_set_light_core(
         &pack_dir,
         &coupon_node_id,
         "op:POST /admin/coupon/save",
         true,
     )
-    .expect("confirmed write op must light");
+    .expect("confirmed write op with receipt must light");
     assert_eq!(write_ok.light_state, "lit");
     assert!(write_ok.warning.is_none());
 

@@ -70,3 +70,14 @@ pub async fn proposals_resolve(
     .await
     .map_err(|e| format!("proposals_resolve task join error: {e}"))?
 }
+
+#[tauri::command]
+pub async fn ir_run_incremental_invalidation(
+    request: super::invalidation::IncrementalInvalidationRequest,
+) -> Result<super::invalidation::IncrementalInvalidationResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        super::invalidation::run_incremental_invalidation_core(&request)
+    })
+    .await
+    .map_err(|e| format!("ir_run_incremental_invalidation task join error: {e}"))?
+}

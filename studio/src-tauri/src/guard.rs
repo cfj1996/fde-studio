@@ -2,6 +2,11 @@ use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 use url::Url;
 
+pub use crate::guard_allowlist::{
+    enforce_live_verify_guard, enforce_redirect_target, is_bare_ip_or_metadata_host,
+    is_http_method_mutation, matches_allowed_host, LiveGuardDecision,
+};
+
 /// Hard error code aligned with Enterprise Hub & fde-cli (Spec §6.8).
 pub const ERR_PROD_WRITE_FORBIDDEN: &str = "ErrProdWriteForbiddenInLocalMode";
 

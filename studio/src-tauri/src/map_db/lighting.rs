@@ -11,6 +11,8 @@ pub const CODE_PIPELINE_CONTRACT_ERROR: &str = "PIPELINE_CONTRACT_ERROR";
 pub const CODE_WRITE_SAFETY_INCOMPLETE: &str = "WRITE_SAFETY_INCOMPLETE";
 pub const CODE_LOCKED_GLOBAL_KB_VIOLATION: &str = "LOCKED_GLOBAL_KB_VIOLATION";
 pub const CODE_UNREVIEWED_CHANGES: &str = "UNREVIEWED_CHANGES";
+pub const CODE_RUNTIME_UNVALIDATED: &str = "RUNTIME_UNVALIDATED";
+pub const CODE_UPSTREAM_STALE: &str = "UPSTREAM_STALE";
 
 #[derive(Debug, Clone, Default)]
 pub struct LightingEvalContext {
@@ -19,6 +21,8 @@ pub struct LightingEvalContext {
     pub declared_exports: HashSet<String>,
     pub declared_surfaces: HashSet<String>,
     pub locked_global_kb_conflicts: HashSet<String>,
+    pub unvalidated_capabilities: HashSet<String>,
+    pub stale_capabilities: HashSet<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -259,6 +263,20 @@ pub fn evaluate_node_lighting(
             code: CODE_UNREVIEWED_CHANGES.to_string(),
             message: "Node requires manual review confirmation before lighting".to_string(),
             field_path: Some("review_status".to_string()),
+        });
+    }
+    if ctx.unvalidated_capabilities.contains(node_id) {
+        missing.push(MissingCheckItem {
+            code: CODE_RUNTIME_UNVALIDATED.to_string(),
+            message: "Capability requires a valid live-verify runtime receipt before lighting".to_string(),
+            field_path: Some("evidence_tier".to_string()),
+        });
+    }
+    if ctx.stale_capabilities.contains(node_id) {
+        missing.push(MissingCheckItem {
+            code: CODE_UPSTREAM_STALE.to_string(),
+            message: "Upstream dependency contract drifted; re-verify to clear stale flag".to_string(),
+            field_path: Some("upstream_stale".to_string()),
         });
     }
 

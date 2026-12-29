@@ -4,10 +4,14 @@ pub mod diff_engine;
 pub mod editor_open;
 pub mod git_ops;
 pub mod guard;
+pub mod guard_allowlist;
+#[cfg(test)]
+mod guard_tests;
 pub mod hub_client;
 pub mod ingestion;
 pub mod lang_registry;
 pub mod layout_engine;
+pub mod live_verify;
 pub mod llm;
 pub mod map_db;
 pub mod mcp_dev_client;
@@ -394,24 +398,26 @@ pub fn run() {
             ingestion::source_remove,
             ingestion::source_list,
             ingestion::source_set_role,
+            ingestion::ir_import_traffic,
+            ingestion::ir_list_operations,
+            ingestion::ir_upsert_object,
+            ingestion::ir_list_objects,
+            ingestion::ir_assemble_capability,
             recognition::recognition_preview,
-            recognition::recognition_apply,
-            recognition::map_rebuild,
             recognition::feature_get_detail,
             recognition::feature_update_permission_key,
-            recognition::operation_set_light,
             recognition::recognition_settings_get,
             recognition::recognition_settings_set,
-            diff_engine::map_generate_or_diff,
             diff_engine::map_add_fact_to_map,
             diff_engine::proposals_list,
             diff_engine::proposals_resolve,
+            diff_engine::ir_run_incremental_invalidation,
             subset_packager::release_preview_closure,
             subset_packager::release_package_and_record,
+            live_verify::ir_live_verify_capability,
+            live_verify::packager_preflight_seven_gates,
             workspace_store::release_list_history,
             workspace_store::release_checkout_fork,
-            llm::map_plan_with_ai,
-            llm::map_apply_plan_preview,
             llm::code_graph_get_call_chain,
             llm::map_create_manual_node,
             editor_open::open_in_editor

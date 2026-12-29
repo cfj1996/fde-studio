@@ -208,3 +208,138 @@ pub fn parse_llm_json_value(text: &str) -> Result<serde_json::Value, String> {
     }
     Err("LLM output did not contain valid JSON".to_string())
 }
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct LlmToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: serde_json::Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LlmTurnResponse {
+    pub content: Option<String>,
+    pub tool_calls: Vec<LlmToolCall>,
+    pub estimated_tokens: usize,
+}
+
+/// Multi-turn OpenAI-compatible tool-use chat call preserving StudioPolicy offline lock and cloud scrubbing.
+pub fn call_studio_llm_with_tools(
+    cfg: &LlmConnectionConfig,
+    scene: &str,
+    messages: &[serde_json::Value],
+    tools: &[serde_json::Value],
+) -> Result<LlmTurnResponse, String> {
+    let mode = cfg.mode.trim().to_ascii_lowercase();
+    if mode == "deterministic_only" || mode.is_empty() {
+        return Err("LLM_POLICY_BLOCKED: deterministic_only mode".to_string());
+    }
+    let policy_path = default_policy_cache_path();
+    let policy_key = std::env::var("FDE_STUDIO_POLICY_KEY").unwrap_or_else(|_| {
+        let user = std::env::var("USER")
+            .or_else(|_| std::env::var("USERNAME"))
+            .unwrap_or_else(|_| "fde-studio-local".to_string());
+        format!("fde-studio-offline-policy-seal-v1::{user}")
+    });
+    let policy = verify_cached_studio_policy(&policy_path, &policy_key);
+    if policy.enforced_offline && mode != "ollama_local" {
+        return Err("LLM_POLICY_BLOCKED: Enterprise StudioPolicy enforces offline ollama_local".to_string());
+    }
+
+    let scrubbed_msgs: Vec<serde_json::Value> = messages
+        .iter()
+        .map(|m| {
+            let mut obj = m.clone();
+            if let Some(c) = obj.get("content").and_then(|v| v.as_str()) {
+                let clean = scrub_cloud_context(c).text;
+                obj["content"] = serde_json::Value::String(clean);
+            }
+            obj
+        })
+        .collect();
+    let prompt_bytes: usize = scrubbed_msgs.iter().map(|m| m.to_string().len()).sum();
+
+    let client = Client::builder()
+        .timeout(Duration::from_secs(90))
+        .build()
+        .map_err(|e| format!("build LLM http client: {e}"))?;
+
+    let raw_text = match mode.as_str() {
+        "hub_gateway" => {
+            let hub_url = cfg.hub_url.as_deref().map(str::trim).filter(|s| !s.is_empty())
+                .ok_or_else(|| "Hub URL is required for company LLM gateway".to_string())?;
+            let token = cfg.access_token.as_deref().map(str::trim).filter(|s| !s.is_empty())
+                .ok_or_else(|| "access_token is required for company LLM gateway".to_string())?;
+            let base = hub_url.trim_end_matches('/');
+            let endpoint = if base.ends_with("/control/v1") {
+                format!("{base}/llm/chat")
+            } else {
+                format!("{base}/control/v1/llm/chat")
+            };
+            let body = serde_json::json!({
+                "scene": scene,
+                "thinking_level": normalize_thinking_level(&cfg.thinking_level),
+                "messages": scrubbed_msgs,
+                "tools": tools,
+                "temperature": 0.1
+            });
+            let resp = client.post(&endpoint).header("Authorization", format!("Bearer {token}")).json(&body).send()
+                .map_err(|e| format!("hub_gateway tool call failed: {e}"))?;
+            let status = resp.status();
+            let text = resp.text().map_err(|e| format!("read hub_gateway body: {e}"))?;
+            if !status.is_success() {
+                return Err(format!("hub_gateway HTTP {}: {}", status.as_u16(), text.chars().take(200).collect::<String>()));
+            }
+            text
+        }
+        "ollama_local" => {
+            let ollama_url = cfg.ollama_url.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("http://127.0.0.1:11434");
+            if !is_loopback_url(ollama_url) {
+                return Err(format!("ollama_local only permits loopback endpoints, got '{ollama_url}'"));
+            }
+            let model = cfg.ollama_model.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("qwen2.5-coder:7b");
+            let body = serde_json::json!({ "model": model, "stream": false, "messages": scrubbed_msgs, "tools": tools });
+            let resp = client.post(format!("{}/api/chat", ollama_url.trim_end_matches('/'))).json(&body).send()
+                .map_err(|e| format!("ollama_local tool call failed: {e}"))?;
+            let status = resp.status();
+            let text = resp.text().map_err(|e| format!("read ollama body: {e}"))?;
+            if !status.is_success() {
+                return Err(format!("ollama HTTP {}: {text}", status.as_u16()));
+            }
+            text
+        }
+        other => return Err(format!("unsupported LLM mode: '{other}'")),
+    };
+
+    parse_tool_turn_response(&raw_text, prompt_bytes)
+}
+
+fn parse_tool_turn_response(raw_json: &str, prompt_bytes: usize) -> Result<LlmTurnResponse, String> {
+    let val: serde_json::Value =
+        serde_json::from_str(raw_json).map_err(|e| format!("invalid tool-turn JSON: {e}"))?;
+    let msg = val
+        .get("choices")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("message"))
+        .or_else(|| val.get("message"))
+        .ok_or_else(|| "LLM tool-turn response missing message".to_string())?;
+    let content = msg.get("content").and_then(|v| v.as_str()).map(String::from);
+    let mut tool_calls = Vec::new();
+    if let Some(arr) = msg.get("tool_calls").and_then(|v| v.as_array()) {
+        for (idx, tc) in arr.iter().enumerate() {
+            let id = tc.get("id").and_then(|v| v.as_str()).map(String::from).unwrap_or_else(|| format!("tc_{idx}"));
+            let func = tc.get("function").unwrap_or(tc);
+            let name = func.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let args_raw = func.get("arguments").cloned().unwrap_or(serde_json::json!({}));
+            let arguments = match args_raw {
+                serde_json::Value::String(s) => serde_json::from_str(&s).unwrap_or_else(|_| serde_json::json!({})),
+                other => other,
+            };
+            if !name.is_empty() {
+                tool_calls.push(LlmToolCall { id, name, arguments });
+            }
+        }
+    }
+    let estimated_tokens = (prompt_bytes + raw_json.len()) / 4 + 1;
+    Ok(LlmTurnResponse { content, tool_calls, estimated_tokens })
+}
