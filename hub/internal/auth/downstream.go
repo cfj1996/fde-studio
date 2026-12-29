@@ -48,6 +48,19 @@ type SecretResolver interface {
 	ResolveSecret(ctx context.Context, connectorID string) (string, error)
 }
 
+// ScopedSecretResolver resolves decrypted credentials isolated by (tenant_id, env, connector_id).
+type ScopedSecretResolver interface {
+	ResolveScopedSecret(ctx context.Context, tenantID, env, connectorID string) (string, error)
+}
+
+// ScopedSecretKey builds the canonical AAD and lookup key bound to (tenant_id, env, connector_id).
+func ScopedSecretKey(tenantID, env, connectorID string) string {
+	tid := strings.TrimSpace(tenantID)
+	e := strings.ToLower(strings.TrimSpace(env))
+	cid := strings.TrimSpace(connectorID)
+	return fmt.Sprintf("tenant:%s:env:%s:connector:%s", tid, e, cid)
+}
+
 // StaticSecretResolver serves plaintext secrets for unit tests and local dev.
 type StaticSecretResolver struct {
 	mu      sync.RWMutex
@@ -73,11 +86,25 @@ func (r *StaticSecretResolver) ResolveSecret(_ context.Context, connectorID stri
 	return v, nil
 }
 
+// ResolveScopedSecret checks the tenant+env scoped key first, then falls back to legacy connectorID if present.
+func (r *StaticSecretResolver) ResolveScopedSecret(_ context.Context, tenantID, env, connectorID string) (string, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	scoped := ScopedSecretKey(tenantID, env, connectorID)
+	if v, ok := r.secrets[scoped]; ok && v != "" {
+		return v, nil
+	}
+	if v, ok := r.secrets[connectorID]; ok && v != "" {
+		return v, nil
+	}
+	return "", fmt.Errorf("%w: %s", ErrSecretNotFound, scoped)
+}
+
 // EncryptedSecretResolver decrypts AES-256-GCM envelope-encrypted connector secrets on demand.
 type EncryptedSecretResolver struct {
 	cipher    *security.EnvelopeCipher
 	mu        sync.RWMutex
-	envelopes map[string]string // connectorID -> JSON EncryptedEnvelope (AAD = "connector:<id>")
+	envelopes map[string]string // scoped or legacy key -> JSON EncryptedEnvelope
 }
 
 // NewEncryptedSecretResolver creates an envelope-encrypted secret resolver.
@@ -89,11 +116,33 @@ func NewEncryptedSecretResolver(cipher *security.EnvelopeCipher, envelopes map[s
 	return &EncryptedSecretResolver{cipher: cipher, envelopes: cp}
 }
 
-// PutEncrypted stores an already envelope-encrypted secret string for connectorID.
+// PutEncrypted stores an already envelope-encrypted secret string for legacy unscoped connectorID.
 func (r *EncryptedSecretResolver) PutEncrypted(connectorID, encryptedEnvelope string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.envelopes[connectorID] = encryptedEnvelope
+}
+
+// PutScopedEncrypted stores an envelope encrypted with AAD = ScopedSecretKey(tenantID, env, connectorID).
+func (r *EncryptedSecretResolver) PutScopedEncrypted(tenantID, env, connectorID, encryptedEnvelope string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.envelopes[ScopedSecretKey(tenantID, env, connectorID)] = encryptedEnvelope
+}
+
+// ResolveScopedSecret decrypts a secret strictly isolated to (tenantID, env, connectorID) and its AAD.
+func (r *EncryptedSecretResolver) ResolveScopedSecret(_ context.Context, tenantID, env, connectorID string) (string, error) {
+	key := ScopedSecretKey(tenantID, env, connectorID)
+	r.mu.RLock()
+	enc, ok := r.envelopes[key]
+	r.mu.RUnlock()
+	if !ok || enc == "" {
+		return "", fmt.Errorf("%w: %s", ErrSecretNotFound, key)
+	}
+	if r.cipher == nil {
+		return "", errors.New("auth: envelope cipher not configured")
+	}
+	return r.cipher.DecryptString(enc, key)
 }
 
 func (r *EncryptedSecretResolver) ResolveSecret(_ context.Context, connectorID string) (string, error) {
@@ -169,10 +218,7 @@ func (p *DefaultDownstreamAuthProvider) Apply(ctx context.Context, req *http.Req
 		return nil
 
 	case pack.AuthModeHubSignedHeader:
-		if p.cfg.Secrets == nil {
-			return fmt.Errorf("%w: no secret resolver configured", ErrSecretNotFound)
-		}
-		secretKey, err := p.cfg.Secrets.ResolveSecret(ctx, conn.ID)
+		secretKey, err := p.resolveConnectorSecret(ctx, conn, principal)
 		if err != nil {
 			return err
 		}
@@ -204,10 +250,7 @@ func (p *DefaultDownstreamAuthProvider) Apply(ctx context.Context, req *http.Req
 		return nil
 
 	case pack.AuthModeServiceAccount:
-		if p.cfg.Secrets == nil {
-			return fmt.Errorf("%w: no secret resolver configured", ErrSecretNotFound)
-		}
-		svcCred, err := p.cfg.Secrets.ResolveSecret(ctx, conn.ID)
+		svcCred, err := p.resolveConnectorSecret(ctx, conn, principal)
 		if err != nil {
 			return err
 		}
@@ -231,6 +274,31 @@ func (p *DefaultDownstreamAuthProvider) Apply(ctx context.Context, req *http.Req
 	default:
 		return fmt.Errorf("%w: %q", ErrUnsupportedAuthMode, conn.AuthMode)
 	}
+}
+
+func (p *DefaultDownstreamAuthProvider) resolveConnectorSecret(ctx context.Context, conn pack.Connector, principal *Principal) (string, error) {
+	if p.cfg.Secrets == nil {
+		return "", fmt.Errorf("%w: no secret resolver configured", ErrSecretNotFound)
+	}
+	if scoped, ok := p.cfg.Secrets.(ScopedSecretResolver); ok {
+		tid := ""
+		env := strings.ToLower(strings.TrimSpace(conn.Env))
+		if principal != nil {
+			tid = strings.TrimSpace(principal.TenantID)
+			if env == "" {
+				env = strings.ToLower(strings.TrimSpace(principal.Env))
+			}
+		}
+		if tid != "" && env != "" {
+			if s, err := scoped.ResolveScopedSecret(ctx, tid, env, conn.ID); err == nil {
+				return s, nil
+			} else if !errors.Is(err, ErrSecretNotFound) {
+				// Decrypt / AAD mismatch MUST fail closed immediately.
+				return "", err
+			}
+		}
+	}
+	return p.cfg.Secrets.ResolveSecret(ctx, conn.ID)
 }
 
 func computeHubSignature(method, path, actAsUser, siteID, ts, secret string) string {

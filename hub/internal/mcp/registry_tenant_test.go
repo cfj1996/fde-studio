@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -46,15 +48,18 @@ func TestTenantPackRegistry_HardIsolationAndProductionFailFast(t *testing.T) {
 		t.Fatalf("expected ErrProductionConfigMissing in prod mode, got %v", err)
 	}
 
-	// `:approve` scope on `/mcp` MUST return HTTP 403.
+	// Signed JWT with `:approve` scope on `/mcp` MUST return HTTP 403 (never trusting raw spoofable headers).
 	handler := approval.RejectApproveScopeOnMCP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
+	hdr := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`))
+	claimsBytes, _ := json.Marshal(map[string]any{"sub": "u1", "scope": "tool:read wms:inventory:approve"})
+	payload := base64.RawURLEncoding.EncodeToString(claimsBytes)
 	req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
-	req.Header.Set("X-FDE-Scopes", "tool:read wms:inventory:approve")
+	req.Header.Set("Authorization", "Bearer "+hdr+"."+payload+".sig")
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 	if rr.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for :approve on /mcp, got %d", rr.Code)
+		t.Fatalf("expected 403 for :approve JWT on /mcp, got %d", rr.Code)
 	}
 }

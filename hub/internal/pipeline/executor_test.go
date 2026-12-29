@@ -538,15 +538,18 @@ func TestExecutor_LocalDevModeBlocksProdMutation(t *testing.T) {
 		t.Fatalf("expected prod query to succeed in local mode, got %v", err)
 	}
 
-	// 3. Dev mutation is allowed in local mode
+	// 3. Dev mutation is blocked inside read-only query_pipeline (Run), and allowed via CallEndpoint in local mode
 	devMutSpec := pack.PipelineSpec{
 		Timeout: "2s",
 		Steps: []pack.StepSpec{
 			{ID: "write_dev", Op: pack.OpCall, Call: "erp_dev.write_item"},
 		},
 	}
-	if _, err := exec.Run(context.Background(), p, devMutSpec, nil, newTestPrincipal()); err != nil {
-		t.Fatalf("expected dev mutation to succeed in local mode, got %v", err)
+	if _, err := exec.Run(context.Background(), p, devMutSpec, nil, newTestPrincipal()); !errors.Is(err, pipeline.ErrQueryMutationForbidden) {
+		t.Fatalf("expected ErrQueryMutationForbidden for mutation in query_pipeline, got %v", err)
+	}
+	if _, err := exec.CallEndpoint(context.Background(), p, pack.EndpointRef{Call: "erp_dev.write_item"}, nil, map[string]any{"x": 1}, newTestPrincipal()); err != nil {
+		t.Fatalf("expected dev mutation via CallEndpoint to succeed in local mode, got %v", err)
 	}
 }
 

@@ -1,15 +1,13 @@
 package main
 
 import (
-	"context"
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -24,12 +22,24 @@ import (
 
 // CAPv1RuntimeConfig configures the live host-agnostic CAP v1 HTTP + governance runtime.
 type CAPv1RuntimeConfig struct {
-	Env           string
-	BaseURL       string
-	SigningSecret string
-	Verifier      *auth.Verifier
-	MCPProxy      pipeline.CapabilityInvoker
-	Now           func() time.Time
+	Env            string
+	BaseURL        string
+	SigningSecret  string
+	DemoMode       bool
+	Verifier       *auth.Verifier
+	SessionManager *auth.SessionManager
+	HumanAuth      HumanApprovalAuthenticator
+	AuthStore      auth.AuthStore
+	Permissions    *auth.PermissionClient
+	Executor       *pipeline.Executor
+	PackLookup     CapabilityPackLookup
+	ApprovalStore  approval.TenantApprovalStore
+	Declarative    pipeline.CapabilityInvoker
+	PolicyHooks    pipeline.GovernancePolicyChecker
+	ConfirmHooks   approval.LiveConfirmSecurityHooks
+	MCPProxy       pipeline.CapabilityInvoker
+	Logger         *slog.Logger
+	Now            func() time.Time
 }
 
 // CAPv1PrepareHTTPRequest is the payload accepted by POST /hub/api/v1/cap/prepare.
@@ -45,14 +55,17 @@ type CAPv1PrepareHTTPRequest struct {
 }
 
 // CAPv1PrepareHTTPResponse is returned by POST /hub/api/v1/cap/prepare.
+// SECURITY: ApprovalToken is NEVER included here so calling Agents cannot self-approve;
+// humans mint out-of-band approval_session tokens via POST /hub/api/v1/approvals/{change_id}/session.
 type CAPv1PrepareHTTPResponse struct {
-	Plan          *approval.CAPv1Plan `json:"plan"`
-	ApprovalToken string              `json:"approval_token"`
-	ConfirmURL    string              `json:"confirm_url"`
-	ReconcileURL  string              `json:"reconcile_url"`
+	Plan         *approval.CAPv1Plan `json:"plan"`
+	SessionURL   string              `json:"session_url"`
+	ConfirmURL   string              `json:"confirm_url"`
+	ReconcileURL string              `json:"reconcile_url"`
 }
 
-// CAPv1Runtime mounts (tenant_id, env)-isolated CAP v1 discovery, prepare, change.get, confirm, and reconcile routes.
+// CAPv1Runtime mounts (tenant_id, env)-isolated CAP v1 discovery, prepare, change.get,
+// out-of-band approval session minting, confirm, and reconcile routes.
 type CAPv1Runtime struct {
 	cfg           CAPv1RuntimeConfig
 	signingSecret []byte
@@ -82,100 +95,70 @@ func ValidateHubStartupConfig(cfg AppConfig, demoMode bool) error {
 	})
 }
 
-type runtimeDeclarativeInvoker struct{}
-
-func (runtimeDeclarativeInvoker) InvokeQuery(_ context.Context, req pipeline.InvokeRequest) (*pipeline.InvokeResult, error) {
-	return &pipeline.InvokeResult{
-		Status:     "ok",
-		Data:       req.Input,
-		EngineUsed: string(pack.ExecutionModeDeclarative),
-	}, nil
-}
-
-func (runtimeDeclarativeInvoker) InvokePrepare(_ context.Context, req pipeline.InvokeRequest) (*pipeline.PrepareResult, error) {
-	snap, _ := req.Input["snapshot_hash"].(string)
-	if strings.TrimSpace(snap) == "" {
-		raw, _ := json.Marshal(req.Input["before"])
-		sum := sha256.Sum256(raw)
-		snap = "sha256:" + hex.EncodeToString(sum[:])
-	}
-	before, _ := req.Input["before"].(map[string]any)
-	proposed, _ := req.Input["proposed"].(map[string]any)
-	target, _ := req.Input["target"].(map[string]any)
-	return &pipeline.PrepareResult{
-		Target:       target,
-		Before:       before,
-		Proposed:     proposed,
-		Diff:         []map[string]any{},
-		SnapshotHash: snap,
-		Review: pack.ApprovalReviewSpec{
-			Version: 1,
-			Mode:    "confirm",
-		},
-	}, nil
-}
-
-func (runtimeDeclarativeInvoker) InvokeWrite(_ context.Context, req pipeline.InvokeRequest) (*pipeline.InvokeResult, error) {
-	return &pipeline.InvokeResult{
-		Status:     "executed",
-		Data:       req.Input,
-		EngineUsed: string(pack.ExecutionModeDeclarative),
-	}, nil
-}
-
-func (runtimeDeclarativeInvoker) InvokeReadback(_ context.Context, req pipeline.InvokeRequest) (*pipeline.InvokeResult, error) {
-	return &pipeline.InvokeResult{
-		Status:     "executed",
-		Data:       req.Input,
-		EngineUsed: string(pack.ExecutionModeDeclarative),
-	}, nil
-}
-
-type runtimePolicyHooks struct{}
-
-func (runtimePolicyHooks) CurrentPolicyEpoch(_ context.Context, _, _ string) (int64, error) {
-	return 0, nil
-}
-func (runtimePolicyHooks) IsKillSwitchBlocked(_ context.Context, _, _, _, _ string, _ bool) (bool, string) {
-	return false, ""
-}
-func (runtimePolicyHooks) CheckFederatedPermissions(_ context.Context, _, _, _ string, _ []string) (bool, error) {
-	return true, nil
-}
-func (runtimePolicyHooks) RecordAudit(_ context.Context, _, _, _, _, _, _ string) {}
-func (runtimePolicyHooks) VerifyLivePermissions(_ context.Context, _, _, _ string, _ []string) (bool, error) {
-	return true, nil
-}
-func (runtimePolicyHooks) CurrentSnapshotHash(_ context.Context, _ auth.TenantEnvScope, plan *approval.CAPv1Plan) (string, error) {
-	if plan == nil {
-		return "", nil
-	}
-	return plan.SnapshotHash, nil
-}
-
 // NewCAPv1Runtime builds the live CAP v1 runtime graph backed by GovernanceMiddleware and TenantPackRegistry.
+// In non-demo staging/prod mode, missing SigningSecret, Verifier, or persistent ApprovalStore fails fast.
 func NewCAPv1Runtime(cfg CAPv1RuntimeConfig) (*CAPv1Runtime, error) {
 	nowFn := cfg.Now
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	env := strings.ToLower(strings.TrimSpace(cfg.Env))
+	isStrictProd := !cfg.DemoMode && (env == pack.EnvProd || env == pack.EnvStaging)
+
 	secret := []byte(strings.TrimSpace(cfg.SigningSecret))
 	if len(secret) == 0 {
+		if isStrictProd {
+			return nil, fmt.Errorf("%w: CAP v1 SigningSecret is required in %s mode", storage.ErrProductionConfigMissing, env)
+		}
 		secret = make([]byte, 32)
 		_, _ = rand.Read(secret)
 	}
+	if isStrictProd && cfg.Verifier == nil {
+		return nil, fmt.Errorf("%w: CAP v1 OAuth Verifier is required in %s mode", storage.ErrProductionConfigMissing, env)
+	}
+
+	store := cfg.ApprovalStore
+	if store == nil {
+		if isStrictProd {
+			return nil, fmt.Errorf("%w: CAP v1 persistent TenantApprovalStore is required in %s mode (no in-memory fallback)", storage.ErrProductionConfigMissing, env)
+		}
+		store = approval.NewMemoryTenantApprovalStore()
+	}
+
 	reg := mcp.NewTenantPackRegistry()
+	declarative := cfg.Declarative
+	if declarative == nil {
+		declarative = &liveDeclarativeCAPInvoker{
+			exec:   cfg.Executor,
+			lookup: cfg.PackLookup,
+		}
+	}
 	router := &pipeline.DualEngineRouter{
-		Declarative: runtimeDeclarativeInvoker{},
+		Declarative: declarative,
 		ManagedMCP:  cfg.MCPProxy,
 	}
-	hooks := runtimePolicyHooks{}
-	gov, err := pipeline.NewGovernanceMiddleware(router, hooks)
+
+	defaultHooks := &liveCAPPolicyHooks{
+		authStore:   cfg.AuthStore,
+		verifier:    cfg.Verifier,
+		permissions: cfg.Permissions,
+		lookup:      cfg.PackLookup,
+		logger:      cfg.Logger,
+	}
+	polHooks := cfg.PolicyHooks
+	if polHooks == nil {
+		polHooks = defaultHooks
+	}
+	confHooks := cfg.ConfirmHooks
+	if confHooks == nil {
+		confHooks = defaultHooks
+	}
+
+	gov, err := pipeline.NewGovernanceMiddleware(router, polHooks)
 	if err != nil {
 		return nil, err
 	}
-	store := approval.NewMemoryTenantApprovalStore()
-	svc, err := approval.NewCAPv1Service(store, gov, reg, hooks)
+	svc, err := approval.NewCAPv1Service(store, gov, reg, confHooks)
 	if err != nil {
 		return nil, err
 	}
@@ -214,20 +197,35 @@ func (rt *CAPv1Runtime) RegisterPack(tenantID, env string, p *pack.Pack) {
 
 	for capID, capSpec := range p.Capabilities {
 		phase := "none"
-		if capSpec.SaveEndpoint != nil {
+		if capSpec.SaveEndpoint != nil || len(capSpec.SaveEndpoints) > 0 {
 			phase = "prepare"
+		}
+		execMode := pack.NormalizeExecutionMode(string(capSpec.ExecutionMode))
+		tier := capSpec.EvidenceTier
+		if tier == "" {
+			tier = pack.EvidenceTierRuntimeValidated
+		}
+		objID := "obj." + p.Manifest.Namespace
+		sysID := p.Manifest.Namespace
+		if capSpec.ObjectRef != nil {
+			if capSpec.ObjectRef.ObjectID != "" {
+				objID = capSpec.ObjectRef.ObjectID
+			}
+			if capSpec.ObjectRef.SystemID != "" {
+				sysID = capSpec.ObjectRef.SystemID
+			}
 		}
 		rawCap, _ := json.Marshal(capSpec)
 		capSum := sha256.Sum256(rawCap)
 		rt.Registry.Register(scope, mcp.RegisteredCAPCapability{
 			CapabilityID:  capID,
 			Description:   capSpec.Description,
-			SystemID:      p.Manifest.Namespace,
-			ObjectID:      "obj." + p.Manifest.Namespace,
+			SystemID:      sysID,
+			ObjectID:      objID,
 			Domain:        p.Manifest.Namespace,
 			ApprovalPhase: phase,
-			ExecutionMode: pack.ExecutionModeDeclarative,
-			EvidenceTier:  pack.EvidenceTierRuntimeValidated,
+			ExecutionMode: execMode,
+			EvidenceTier:  tier,
 			PackDigest:    packDigest,
 			SpecHash:      "sha256:" + hex.EncodeToString(capSum[:]),
 		})
@@ -236,7 +234,7 @@ func (rt *CAPv1Runtime) RegisterPack(tenantID, env string, p *pack.Pack) {
 
 // WrapHandler mounts CAP v1 endpoints and `/mcp` approve-scope rejection ahead of the legacy Hub handler.
 func (rt *CAPv1Runtime) WrapHandler(fallback http.Handler) http.Handler {
-	mcpProtected := approval.RejectApproveScopeOnMCP(fallback)
+	mcpProtected := approval.RejectApproveScopeOnMCPWithInspector(rt.isApprovalBearerToken, fallback)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/mcp/"):
@@ -248,34 +246,17 @@ func (rt *CAPv1Runtime) WrapHandler(fallback http.Handler) http.Handler {
 		case r.URL.Path == "/hub/api/v1/cap/change/get" && r.Method == http.MethodPost:
 			rt.handleChangeGet(w, r)
 		case strings.HasPrefix(r.URL.Path, "/hub/api/v1/approvals/"):
+			rest := strings.TrimPrefix(r.URL.Path, "/hub/api/v1/approvals/")
+			parts := strings.Split(strings.Trim(rest, "/"), "/")
+			if len(parts) == 2 && parts[0] != "" && parts[1] == "session" {
+				rt.handleCreateApprovalSession(w, r, parts[0])
+				return
+			}
 			rt.CAPHTTP.ServeHTTP(w, r)
 		default:
 			fallback.ServeHTTP(w, r)
 		}
 	})
-}
-
-func (rt *CAPv1Runtime) resolvePrincipal(r *http.Request) (*auth.Principal, error) {
-	if rt.cfg.Verifier != nil {
-		if rawAuth := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(strings.ToLower(rawAuth), "bearer ") {
-			token := strings.TrimSpace(rawAuth[len("Bearer "):])
-			p, err := rt.cfg.Verifier.VerifyMCPToken(r.Context(), token)
-			if err != nil {
-				return nil, err
-			}
-			return p, nil
-		}
-	}
-	tenantID := strings.TrimSpace(r.Header.Get("X-FDE-Tenant-ID"))
-	env := strings.TrimSpace(r.Header.Get("X-FDE-Env"))
-	userID := strings.TrimSpace(r.Header.Get("X-FDE-User-ID"))
-	if userID == "" {
-		userID = "anonymous"
-	}
-	if tenantID == "" || env == "" {
-		return nil, auth.ErrMissingTenantOrEnv
-	}
-	return &auth.Principal{Sub: userID, TenantID: tenantID, Env: env}, nil
 }
 
 func (rt *CAPv1Runtime) handleDiscoverTools(w http.ResponseWriter, r *http.Request) {
@@ -317,6 +298,19 @@ func (rt *CAPv1Runtime) handlePrepare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var reqPerms []string
+	var guardExprs []string
+	if rt.cfg.PackLookup != nil {
+		if p, capSpec, found, fErr := rt.cfg.PackLookup.FindCapability(r.Context(), capEntry.CapabilityID); fErr == nil && found {
+			reqPerms = capSpec.EffectiveRequiredPermissions(p).QualifiedKeys()
+			for _, gr := range capSpec.Guardrails {
+				if strings.TrimSpace(gr.Expr) != "" {
+					guardExprs = append(guardExprs, gr.Expr)
+				}
+			}
+		}
+	}
+
 	prepOut, err := rt.Governance.InvokePrepare(r.Context(), pipeline.InvokeRequest{
 		Principal:           principal,
 		CapabilityID:        capEntry.CapabilityID,
@@ -324,6 +318,8 @@ func (rt *CAPv1Runtime) handlePrepare(w http.ResponseWriter, r *http.Request) {
 		ObjectID:            capEntry.ObjectID,
 		ExecutionMode:       capEntry.ExecutionMode,
 		EvidenceTier:        capEntry.EvidenceTier,
+		RequiredPermissions: reqPerms,
+		GuardrailExprs:      guardExprs,
 		RawCallerAuthHeader: r.Header.Get("Authorization"),
 		Input: map[string]any{
 			"target":        req.Target,
@@ -341,42 +337,36 @@ func (rt *CAPv1Runtime) handlePrepare(w http.ResponseWriter, r *http.Request) {
 	expiresAt := rt.now().UTC().Add(15 * time.Minute)
 	base := strings.TrimRight(rt.cfg.BaseURL, "/")
 	plan := &approval.CAPv1Plan{
-		Protocol:          "fde.cap.v1",
-		ChangeID:          changeID,
-		Kind:              capEntry.CapabilityID,
-		Status:            "staged",
-		Target:            prepOut.Target,
-		Before:            prepOut.Before,
-		Proposed:          prepOut.Proposed,
-		Diff:              prepOut.Diff,
-		SnapshotHash:      prepOut.SnapshotHash,
-		Warnings:          req.Warnings,
-		Steps:             req.Steps,
-		ExpiresAt:         expiresAt.Format(time.RFC3339),
-		ApprovalURL:       fmt.Sprintf("%s/h5/approve/%s", base, changeID),
-		Review:            prepOut.Review,
-		BoundPackDigest:   capEntry.PackDigest,
-		BoundSpecHash:     capEntry.SpecHash,
-		BusinessObjectKey: strings.TrimSpace(req.BusinessObjectKey),
+		Protocol:            "fde.cap.v1",
+		ChangeID:            changeID,
+		Kind:                capEntry.CapabilityID,
+		Status:              "staged",
+		Target:              prepOut.Target,
+		Before:              prepOut.Before,
+		Proposed:            prepOut.Proposed,
+		Diff:                prepOut.Diff,
+		SnapshotHash:        prepOut.SnapshotHash,
+		Warnings:            req.Warnings,
+		Steps:               req.Steps,
+		ExpiresAt:           expiresAt.Format(time.RFC3339),
+		ApprovalURL:         fmt.Sprintf("%s/h5/approve/%s", base, changeID),
+		Review:              prepOut.Review,
+		BoundPackDigest:     capEntry.PackDigest,
+		BoundSpecHash:       capEntry.SpecHash,
+		BusinessObjectKey:   strings.TrimSpace(req.BusinessObjectKey),
+		RequiredPermissions: reqPerms,
+		GuardrailExprs:      guardExprs,
 	}
 	sealed, err := rt.CAPService.StagePlan(r.Context(), principal, plan)
 	if err != nil {
 		writeRuntimeErr(w, err)
 		return
 	}
-	tok := rt.signApprovalToken(signedApprovalPayload{
-		Sub:       principal.Sub,
-		TenantID:  scope.TenantID,
-		Env:       scope.Env,
-		ChangeID:  sealed.ChangeID,
-		JTI:       newRandomID("jti_"),
-		ExpiresAt: expiresAt.Unix(),
-	})
 	writeRuntimeJSON(w, http.StatusOK, CAPv1PrepareHTTPResponse{
-		Plan:          sealed,
-		ApprovalToken: tok,
-		ConfirmURL:    fmt.Sprintf("%s/hub/api/v1/approvals/%s/confirm", base, sealed.ChangeID),
-		ReconcileURL:  fmt.Sprintf("%s/hub/api/v1/approvals/%s/reconcile", base, sealed.ChangeID),
+		Plan:         sealed,
+		SessionURL:   fmt.Sprintf("%s/hub/api/v1/approvals/%s/session", base, sealed.ChangeID),
+		ConfirmURL:   fmt.Sprintf("%s/hub/api/v1/approvals/%s/confirm", base, sealed.ChangeID),
+		ReconcileURL: fmt.Sprintf("%s/hub/api/v1/approvals/%s/reconcile", base, sealed.ChangeID),
 	})
 }
 
@@ -401,57 +391,6 @@ func (rt *CAPv1Runtime) handleChangeGet(w http.ResponseWriter, r *http.Request) 
 	writeRuntimeJSON(w, http.StatusOK, plan)
 }
 
-type signedApprovalPayload struct {
-	Sub       string `json:"sub"`
-	TenantID  string `json:"tenant_id"`
-	Env       string `json:"env"`
-	ChangeID  string `json:"change_id"`
-	JTI       string `json:"jti"`
-	ExpiresAt int64  `json:"exp"`
-}
-
-func (rt *CAPv1Runtime) signApprovalToken(p signedApprovalPayload) string {
-	raw, _ := json.Marshal(p)
-	b64 := base64.RawURLEncoding.EncodeToString(raw)
-	mac := hmac.New(sha256.New, rt.signingSecret)
-	_, _ = mac.Write([]byte(b64))
-	sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-	return b64 + "." + sig
-}
-
-func (rt *CAPv1Runtime) extractApprovalToken(r *http.Request) (approval.ApprovalSessionToken, error) {
-	rawAuth := strings.TrimSpace(r.Header.Get("Authorization"))
-	if !strings.HasPrefix(strings.ToLower(rawAuth), "bearer ") {
-		return approval.ApprovalSessionToken{}, auth.ErrMissingToken
-	}
-	parts := strings.Split(strings.TrimSpace(rawAuth[len("Bearer "):]), ".")
-	if len(parts) != 2 {
-		return approval.ApprovalSessionToken{}, approval.ErrCAPTokenRevoked
-	}
-	mac := hmac.New(sha256.New, rt.signingSecret)
-	_, _ = mac.Write([]byte(parts[0]))
-	wantSig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-	if !hmac.Equal([]byte(wantSig), []byte(parts[1])) {
-		return approval.ApprovalSessionToken{}, approval.ErrCAPTokenRevoked
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(parts[0])
-	if err != nil {
-		return approval.ApprovalSessionToken{}, approval.ErrCAPTokenRevoked
-	}
-	var payload signedApprovalPayload
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return approval.ApprovalSessionToken{}, approval.ErrCAPTokenRevoked
-	}
-	return approval.ApprovalSessionToken{
-		Principal:       &auth.Principal{Sub: payload.Sub, TenantID: payload.TenantID, Env: payload.Env},
-		TokenUse:        "approval_session",
-		BoundChangeID:   payload.ChangeID,
-		JTI:             payload.JTI,
-		ExpiresAt:       time.Unix(payload.ExpiresAt, 0),
-		HasApproveScope: true,
-	}, nil
-}
-
 func newRandomID(prefix string) string {
 	buf := make([]byte, 12)
 	_, _ = rand.Read(buf)
@@ -461,10 +400,12 @@ func newRandomID(prefix string) string {
 func writeRuntimeErr(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	switch {
-	case errors.Is(err, auth.ErrMissingToken), errors.Is(err, auth.ErrMissingTenantOrEnv),
+	case errors.Is(err, auth.ErrMissingToken), errors.Is(err, auth.ErrInvalidToken),
+		errors.Is(err, auth.ErrMissingTenantOrEnv), errors.Is(err, auth.ErrTokenRevoked),
 		errors.Is(err, pipeline.ErrPolicyEpochRevoked):
 		status = http.StatusUnauthorized
-	case errors.Is(err, pipeline.ErrPermissionDenied), errors.Is(err, pipeline.ErrKillSwitchActive):
+	case errors.Is(err, pipeline.ErrPermissionDenied), errors.Is(err, pipeline.ErrKillSwitchActive),
+		errors.Is(err, auth.ErrApproveScopeForbiddenOnMCP), errors.Is(err, auth.ErrKillSwitchBlocked):
 		status = http.StatusForbidden
 	case errors.Is(err, approval.ErrCAPPlanNotFound):
 		status = http.StatusNotFound

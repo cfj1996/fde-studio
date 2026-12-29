@@ -14,7 +14,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cfj1996/fde-studio/hub/internal/auth"
 	"github.com/cfj1996/fde-studio/hub/internal/pack"
+	"github.com/cfj1996/fde-studio/hub/internal/security"
 )
 
 var (
@@ -31,17 +33,19 @@ type ManagedMCPEndpoint struct {
 }
 
 // MCPProxyExecutor delegates `managed_mcp` capabilities to an isolated Streamable HTTP / Sidecar MCP server
-// with independent downstream auth, circuit breaker, concurrency bulkhead, and CAP v1 payload normalization (T039).
+// with independent downstream auth, (tenant_id, env, connector_id)-isolated circuit breaker and concurrency bulkhead,
+// SSRF protection, and CAP v1 payload normalization (T039 / Spec 007).
 type MCPProxyExecutor struct {
 	Endpoints        map[string]ManagedMCPEndpoint
 	HTTPClient       *http.Client
 	FailureThreshold int
 	Cooldown         time.Duration
+	MaxConcurrent    int
 
 	mu       sync.Mutex
 	failures map[string]int
 	openedAt map[string]time.Time
-	sem      chan struct{}
+	sems     map[string]chan struct{}
 }
 
 func NewMCPProxyExecutor(endpoints map[string]ManagedMCPEndpoint, maxConcurrent int) *MCPProxyExecutor {
@@ -50,59 +54,88 @@ func NewMCPProxyExecutor(endpoints map[string]ManagedMCPEndpoint, maxConcurrent 
 	}
 	return &MCPProxyExecutor{
 		Endpoints:        endpoints,
-		HTTPClient:       &http.Client{Timeout: 5 * time.Second},
+		HTTPClient:       security.NewSSRFProtectedHTTPClient(security.SSRFClientConfig{Timeout: 5 * time.Second}),
 		FailureThreshold: 3,
 		Cooldown:         15 * time.Second,
+		MaxConcurrent:    maxConcurrent,
 		failures:         make(map[string]int),
 		openedAt:         make(map[string]time.Time),
-		sem:              make(chan struct{}, maxConcurrent),
+		sems:             make(map[string]chan struct{}),
 	}
 }
 
-func (e *MCPProxyExecutor) checkCircuit(connectorID string) error {
+func mcpPartitionKey(req InvokeRequest) string {
+	tid, env := auth.EffectiveTenantEnv(req.Principal)
+	return fmt.Sprintf("%s::%s::%s", tid, env, strings.TrimSpace(req.ConnectorID))
+}
+
+func (e *MCPProxyExecutor) bulkheadFor(partKey string) chan struct{} {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if opened, ok := e.openedAt[connectorID]; ok {
-		if time.Since(opened) < e.Cooldown {
-			return fmt.Errorf("%w: connector %q circuit open", ErrMCPProxyCircuitOpen, connectorID)
+	if e.sems == nil {
+		e.sems = make(map[string]chan struct{})
+	}
+	sem, ok := e.sems[partKey]
+	if !ok {
+		capSize := e.MaxConcurrent
+		if capSize <= 0 {
+			capSize = 16
 		}
-		delete(e.openedAt, connectorID)
-		e.failures[connectorID] = 0
+		sem = make(chan struct{}, capSize)
+		e.sems[partKey] = sem
+	}
+	return sem
+}
+
+func (e *MCPProxyExecutor) checkCircuit(partKey string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if opened, ok := e.openedAt[partKey]; ok {
+		if time.Since(opened) < e.Cooldown {
+			return fmt.Errorf("%w: partition %q circuit open", ErrMCPProxyCircuitOpen, partKey)
+		}
+		delete(e.openedAt, partKey)
+		e.failures[partKey] = 0
 	}
 	return nil
 }
 
-func (e *MCPProxyExecutor) recordFailure(connectorID string) {
+func (e *MCPProxyExecutor) recordFailure(partKey string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.failures[connectorID]++
-	if e.failures[connectorID] >= e.FailureThreshold {
-		e.openedAt[connectorID] = time.Now()
+	e.failures[partKey]++
+	if e.failures[partKey] >= e.FailureThreshold {
+		e.openedAt[partKey] = time.Now()
 	}
 }
 
-func (e *MCPProxyExecutor) recordSuccess(connectorID string) {
+func (e *MCPProxyExecutor) recordSuccess(partKey string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.failures[connectorID] = 0
-	delete(e.openedAt, connectorID)
+	e.failures[partKey] = 0
+	delete(e.openedAt, partKey)
 }
 
 func (e *MCPProxyExecutor) callRemote(ctx context.Context, req InvokeRequest, phase string) (map[string]any, error) {
-	if err := e.checkCircuit(req.ConnectorID); err != nil {
+	partKey := mcpPartitionKey(req)
+	if err := e.checkCircuit(partKey); err != nil {
 		return nil, err
 	}
-	ep, ok := e.Endpoints[req.ConnectorID]
+	ep, ok := e.Endpoints[partKey]
+	if !ok {
+		ep, ok = e.Endpoints[req.ConnectorID]
+	}
 	if !ok || strings.TrimSpace(ep.EndpointURL) == "" {
 		return nil, fmt.Errorf("managed_mcp endpoint not configured for connector %q", req.ConnectorID)
 	}
 
-	// Bulkhead isolation: bound concurrent managed_mcp calls so slow/crashing extensions cannot starve Hub.
+	// Bulkhead isolation scoped strictly to (tenant_id, env, connector_id) so one tenant cannot starve another.
+	sem := e.bulkheadFor(partKey)
 	select {
-	case e.sem <- struct{}{}:
-		defer func() { <-e.sem }()
+	case sem <- struct{}{}:
+		defer func() { <-sem }()
 	default:
-		return nil, fmt.Errorf("%w: connector %q bulkhead saturated", ErrMCPProxyBulkheadFull, req.ConnectorID)
+		return nil, fmt.Errorf("%w: partition %q bulkhead saturated", ErrMCPProxyBulkheadFull, partKey)
 	}
 
 	callCtx := ctx
@@ -124,7 +157,7 @@ func (e *MCPProxyExecutor) callRemote(ctx context.Context, req InvokeRequest, ph
 	rawBody, _ := json.Marshal(rpcBody)
 	httpReq, err := http.NewRequestWithContext(callCtx, http.MethodPost, ep.EndpointURL, bytes.NewReader(rawBody))
 	if err != nil {
-		e.recordFailure(req.ConnectorID)
+		e.recordFailure(partKey)
 		return nil, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -135,21 +168,21 @@ func (e *MCPProxyExecutor) callRemote(ctx context.Context, req InvokeRequest, ph
 
 	client := e.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: 5 * time.Second}
+		client = security.NewSSRFProtectedHTTPClient(security.SSRFClientConfig{Timeout: 5 * time.Second})
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		e.recordFailure(req.ConnectorID)
+		e.recordFailure(partKey)
 		return nil, fmt.Errorf("managed_mcp call failed: %w", err)
 	}
 	defer resp.Body.Close()
 	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
 	if err != nil {
-		e.recordFailure(req.ConnectorID)
+		e.recordFailure(partKey)
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		e.recordFailure(req.ConnectorID)
+		e.recordFailure(partKey)
 		return nil, fmt.Errorf("managed_mcp upstream HTTP %d", resp.StatusCode)
 	}
 	var rpcResp struct {
@@ -159,14 +192,14 @@ func (e *MCPProxyExecutor) callRemote(ctx context.Context, req InvokeRequest, ph
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(bodyBytes, &rpcResp); err != nil || (rpcResp.Result == nil && rpcResp.Error == nil) {
-		e.recordFailure(req.ConnectorID)
+		e.recordFailure(partKey)
 		return nil, fmt.Errorf("%w: malformed JSON-RPC response from %q", ErrMCPProxyInvalidPayload, req.ConnectorID)
 	}
 	if rpcResp.Error != nil {
-		e.recordFailure(req.ConnectorID)
+		e.recordFailure(partKey)
 		return nil, fmt.Errorf("managed_mcp error: %s", rpcResp.Error.Message)
 	}
-	e.recordSuccess(req.ConnectorID)
+	e.recordSuccess(partKey)
 	return rpcResp.Result, nil
 }
 

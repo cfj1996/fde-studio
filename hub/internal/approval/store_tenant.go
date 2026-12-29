@@ -51,6 +51,8 @@ type CAPv1Plan struct {
 	BusinessObjectKey   string                  `json:"business_object_key"`
 	RequiredPermissions []string                `json:"required_permissions,omitempty"`
 	GuardrailExprs      []string                `json:"guardrail_exprs,omitempty"`
+	Readback            map[string]any          `json:"readback,omitempty"`
+	ReadbackError       string                  `json:"readback_error,omitempty"`
 }
 
 // TenantApprovalStore enforces strict (tenant_id, env) partitioning for CAP v1 plans, locks, and JTI replay defense.
@@ -112,6 +114,12 @@ func clonePlan(p *CAPv1Plan) *CAPv1Plan {
 	cp.Steps = append([]string(nil), p.Steps...)
 	cp.RequiredPermissions = append([]string(nil), p.RequiredPermissions...)
 	cp.GuardrailExprs = append([]string(nil), p.GuardrailExprs...)
+	if p.Readback != nil {
+		cp.Readback = make(map[string]any, len(p.Readback))
+		for k, v := range p.Readback {
+			cp.Readback[k] = v
+		}
+	}
 	return &cp
 }
 

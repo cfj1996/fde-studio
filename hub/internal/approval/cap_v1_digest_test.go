@@ -245,3 +245,42 @@ func TestCAPv1_SecurityChecksRevisionDriftTimeoutAndReconcile(t *testing.T) {
 		t.Fatalf("expected 409 PLAN_CAPABILITY_STALE, got %d body=%s", rr.Code, rr.Body.String())
 	}
 }
+
+func TestCAPv1_ConfirmCapturesReadbackAndSurfacesReadbackErrors(t *testing.T) {
+	store := NewMemoryTenantApprovalStore()
+	inv := &stubInvoker{readbackData: map[string]any{"available_qty": 100}}
+	capState := &stubCapState{packDigest: "sha256:pack_v1", specHash: "sha256:spec_v1", tier: pack.EvidenceTierRuntimeValidated}
+	sec := &stubSecHooks{epoch: 1, allowPerm: true, snapHash: "sha256:snap_v1"}
+	svc, err := NewCAPv1Service(store, inv, capState, sec)
+	if err != nil {
+		t.Fatalf("new svc: %v", err)
+	}
+	pA := &auth.Principal{Sub: "u_a", TenantID: "tenant-a", Env: "prod", PolicyEpoch: 1}
+
+	// 1. Successful readback is captured in ConfirmResult.Readback and plan.Readback.
+	staged1, _ := svc.StagePlan(context.Background(), pA, makeSamplePlan("chg_rb_ok"))
+	res1, err := svc.ConfirmPlan(context.Background(), ApprovalSessionToken{
+		Principal: pA, TokenUse: "approval_session", BoundChangeID: "chg_rb_ok", JTI: "jti_rb_ok",
+		ExpiresAt: time.Now().Add(5 * time.Minute), HasApproveScope: true,
+	}, "chg_rb_ok", ConfirmRequest{Decision: "allow_once", ActionDigest: staged1.Review.Digest})
+	if err != nil {
+		t.Fatalf("confirm ok: %v", err)
+	}
+	if res1.Status != "applied" || res1.Readback["available_qty"] != 100 || res1.ReadbackError != "" {
+		t.Fatalf("expected captured readback data, got %+v", res1)
+	}
+
+	// 2. Readback error MUST NOT be discarded: transitions to manual_review with lock held and ReadbackError set.
+	inv.readbackErr = errors.New("upstream readback 503")
+	staged2, _ := svc.StagePlan(context.Background(), pA, makeSamplePlan("chg_rb_err"))
+	res2, err := svc.ConfirmPlan(context.Background(), ApprovalSessionToken{
+		Principal: pA, TokenUse: "approval_session", BoundChangeID: "chg_rb_err", JTI: "jti_rb_err",
+		ExpiresAt: time.Now().Add(5 * time.Minute), HasApproveScope: true,
+	}, "chg_rb_err", ConfirmRequest{Decision: "allow_once", ActionDigest: staged2.Review.Digest})
+	if err != nil {
+		t.Fatalf("readback failure should transition to manual_review, got err=%v", err)
+	}
+	if res2.Status != "manual_review" || !res2.Locked || res2.ReadbackError == "" {
+		t.Fatalf("expected manual_review with ReadbackError and lock held, got %+v", res2)
+	}
+}

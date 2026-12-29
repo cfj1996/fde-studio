@@ -2,6 +2,8 @@ package storage
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -134,18 +136,70 @@ func (s *TenantScopedPostgresStore) ListScopedInstalledPackIDs(
 	return ids, rows.Err()
 }
 
-// AcquireScopedObjectLock inserts a tenant+env isolated business object lock row.
+// ScopedObjectLockMeta carries all NOT NULL columns required by business_object_locks.
+type ScopedObjectLockMeta struct {
+	ObjectKey    string
+	ChangeID     string
+	Namespace    string
+	CapabilityID string
+	Reason       string
+	LockedBy     string
+	LockToken    string
+}
+
+// AcquireScopedObjectLock inserts a tenant+env isolated business object lock row with all NOT NULL columns populated.
 func (s *TenantScopedPostgresStore) AcquireScopedObjectLock(
 	ctx context.Context,
 	scope TenantEnvScope,
 	objectKey, changeID string,
 ) error {
+	return s.AcquireScopedObjectLockWithMeta(ctx, scope, ScopedObjectLockMeta{
+		ObjectKey: objectKey,
+		ChangeID:  changeID,
+	})
+}
+
+// AcquireScopedObjectLockWithMeta inserts a tenant+env isolated business object lock row including
+// namespace, capability_id, reason, locked_by, and lock_token (all NOT NULL in business_object_locks).
+func (s *TenantScopedPostgresStore) AcquireScopedObjectLockWithMeta(
+	ctx context.Context,
+	scope TenantEnvScope,
+	meta ScopedObjectLockMeta,
+) error {
 	const q = `
-		INSERT INTO business_object_locks (business_object_key, change_id, tenant_id, env)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO business_object_locks (
+			business_object_key, change_id, tenant_id, env,
+			namespace, capability_id, reason, locked_by, lock_token
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 	`
-	scopedKey := scope.ScopedLockKey(objectKey)
-	if _, err := s.pool.Exec(ctx, q, scopedKey, changeID, scope.TenantID, scope.Env); err != nil {
+	ns := strings.TrimSpace(meta.Namespace)
+	if ns == "" {
+		ns = "default"
+	}
+	capID := strings.TrimSpace(meta.CapabilityID)
+	if capID == "" {
+		capID = "cap_v1"
+	}
+	reason := strings.TrimSpace(meta.Reason)
+	if reason == "" {
+		reason = "cap_v1_single_dispatch_lock"
+	}
+	lockedBy := strings.TrimSpace(meta.LockedBy)
+	if lockedBy == "" {
+		lockedBy = "hub"
+	}
+	lockToken := strings.TrimSpace(meta.LockToken)
+	if lockToken == "" {
+		buf := make([]byte, 16)
+		_, _ = rand.Read(buf)
+		lockToken = hex.EncodeToString(buf)
+	}
+	scopedKey := scope.ScopedLockKey(meta.ObjectKey)
+	if _, err := s.pool.Exec(ctx, q,
+		scopedKey, meta.ChangeID, scope.TenantID, scope.Env,
+		ns, capID, reason, lockedBy, lockToken,
+	); err != nil {
 		return fmt.Errorf("acquire scoped object lock: %w", err)
 	}
 	return nil

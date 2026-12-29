@@ -378,47 +378,24 @@ func (pc *PermissionClient) FetchPermissions(ctx context.Context, conn pack.Conn
 	return set, nil
 }
 
-// CheckCapabilityAccess verifies a user's federated permission keys for a capability.
+// CheckCapabilityAccess verifies a user's federated permission keys for a capability across one or more connectors.
 // When forApproval is true, it checks ApprovalPermissions and ALWAYS forces bypassCache=true
 // (live upstream re-check on high-risk write confirmation per spec §3.5).
 func (pc *PermissionClient) CheckCapabilityAccess(ctx context.Context, p *pack.Pack, capID string, principal *Principal, forApproval, bypassCache bool) (*PermissionSet, error) {
 	if p == nil {
 		return nil, fmt.Errorf("%w: nil pack", ErrPermissionProviderFailed)
 	}
-	cap, ok := p.Capabilities[capID]
+	capSpec, ok := p.Capabilities[capID]
 	if !ok {
 		return nil, fmt.Errorf("%w: unknown capability %q", ErrPermissionDenied, capID)
 	}
 
-	req := cap.RequiredPermissions
+	req := capSpec.EffectiveRequiredPermissions(p)
 	if forApproval {
-		req = cap.ApprovalPermissions
+		req = capSpec.ApprovalPermissions
 		bypassCache = true // Mandatory live re-check on high-risk write confirmation.
 	}
-	if len(req.Keys) == 0 {
-		return &PermissionSet{UserID: principal.Sub}, nil
-	}
-
-	connID := req.ConnectorID
-	if connID == "" {
-		// Derive connector from first qualified key "<connector_id>::<perm_key>" if present.
-		if idx := strings.Index(req.Keys[0], "::"); idx > 0 {
-			connID = req.Keys[0][:idx]
-		}
-	}
-	conn, ok := p.Connectors[connID]
-	if !ok {
-		return nil, fmt.Errorf("%w: connector %q not found for capability %q", ErrPermissionProviderFailed, connID, capID)
-	}
-
-	pset, err := pc.FetchPermissions(ctx, conn, principal, bypassCache)
-	if err != nil {
-		return nil, err
-	}
-	if !pset.Satisfies(conn.ID, req) {
-		return pset, fmt.Errorf("%w: user %q lacks required permissions on connector %q for %q", ErrPermissionDenied, principal.Sub, conn.ID, capID)
-	}
-	return pset, nil
+	return pc.CheckPermissionRequirement(ctx, p, req, principal, bypassCache)
 }
 
 func toDataScopes(raw any) (map[string][]string, error) {

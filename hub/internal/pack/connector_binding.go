@@ -94,8 +94,17 @@ func BindPackConnectors(p *Pack, hubEnv string, lookup ConnectorLookup) (*Pack, 
 		if !ok {
 			return nil, fmt.Errorf("pack: %s references endpoint %q not in allowlist of hub connector %q", u.path, u.endpointID, u.connectorID)
 		}
-		if u.requiredKind != "" && liveEp.Kind != u.requiredKind {
-			return nil, fmt.Errorf("pack: %s endpoint %q.%q has kind=%q, expected %q", u.path, u.connectorID, u.endpointID, liveEp.Kind, u.requiredKind)
+		if u.requiredKind != "" {
+			if u.requiredKind == EndpointKindQuery {
+				if liveEp.Kind != EndpointKindQuery {
+					return nil, fmt.Errorf("pack: %s endpoint %q.%q has kind=%q, expected %q", u.path, u.connectorID, u.endpointID, liveEp.Kind, u.requiredKind)
+				}
+				if strings.EqualFold(liveEp.Method, "POST") && !liveEp.ReadOnlyConfirmed {
+					return nil, fmt.Errorf("pack: %s POST query endpoint %q.%q requires read_only_confirmed=true", u.path, u.connectorID, u.endpointID)
+				}
+			} else if liveEp.Kind != u.requiredKind {
+				return nil, fmt.Errorf("pack: %s endpoint %q.%q has kind=%q, expected %q", u.path, u.connectorID, u.endpointID, liveEp.Kind, u.requiredKind)
+			}
 		}
 		// If the pack carried a dev snapshot endpoint, ensure the live endpoint kind matches it.
 		if snapConn, hasSnap := p.Connectors[u.connectorID]; hasSnap {
@@ -183,7 +192,7 @@ func collectEndpointUsages(p *Pack) []endpointUsage {
 	for capID, capSpec := range p.Capabilities {
 		base := "capabilities." + capID
 		if capSpec.QueryPipeline != nil {
-			walkSteps(capSpec.QueryPipeline.Steps, base+".query_pipeline", false)
+			walkSteps(capSpec.QueryPipeline.Steps, base+".query_pipeline", true)
 		}
 		if capSpec.SaveEndpoint != nil {
 			if c, e, ok := resolveRefParts(capSpec.SaveEndpoint.ConnectorID, capSpec.SaveEndpoint.EndpointID, capSpec.SaveEndpoint.Call); ok {

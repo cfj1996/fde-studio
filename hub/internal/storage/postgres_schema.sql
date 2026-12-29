@@ -5,9 +5,11 @@
 
 -- 1. Layer-1 Reusable System Connectors (secrets stored ONLY as AES-256-GCM encrypted envelopes).
 CREATE TABLE IF NOT EXISTS system_connectors (
-    connector_id        TEXT PRIMARY KEY,
+    tenant_id           TEXT NOT NULL DEFAULT 'default',
+    connector_id        TEXT NOT NULL,
     name                TEXT NOT NULL,
     env                 TEXT NOT NULL CHECK (env IN ('dev', 'staging', 'prod')),
+    connector_kind      TEXT NOT NULL DEFAULT 'http_api',
     base_url            TEXT NOT NULL,
     auth_mode           TEXT NOT NULL CHECK (auth_mode IN ('oauth_obo', 'hub_signed_header', 'service_account')),
     -- EncryptedEnvelope JSON: {"key_version":"...","alg":"AES-256-GCM","wrapped_dek":"...","ciphertext":"..."}
@@ -17,13 +19,15 @@ CREATE TABLE IF NOT EXISTS system_connectors (
     resilience          JSONB NOT NULL DEFAULT '{}'::jsonb,
     endpoints           JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (tenant_id, env, connector_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_system_connectors_env ON system_connectors (env);
 
 -- 2. Layer-2 Installed FDE Business Packs (versioned, environment-locked, multi-version read-only retention).
 CREATE TABLE IF NOT EXISTS installed_packs (
+    tenant_id       TEXT NOT NULL DEFAULT 'default',
     pack_id         TEXT NOT NULL,
     version         TEXT NOT NULL,
     namespace       TEXT NOT NULL,
@@ -35,7 +39,7 @@ CREATE TABLE IF NOT EXISTS installed_packs (
     rollout_policy  JSONB NOT NULL DEFAULT '{}'::jsonb,
     installed_by    TEXT NOT NULL,
     installed_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (pack_id, version)
+    PRIMARY KEY (tenant_id, env, pack_id, version)
 );
 
 CREATE INDEX IF NOT EXISTS idx_installed_packs_namespace_status ON installed_packs (namespace, status);
@@ -43,16 +47,20 @@ CREATE INDEX IF NOT EXISTS idx_installed_packs_env ON installed_packs (env);
 
 -- 3. Legacy System Employee ID Mappings (used by hub_signed_header Mode 2 downstream delegation).
 CREATE TABLE IF NOT EXISTS user_mappings (
+    tenant_id      TEXT NOT NULL DEFAULT 'default',
+    env            TEXT NOT NULL DEFAULT 'prod' CHECK (env IN ('dev', 'staging', 'prod')),
     user_id        TEXT NOT NULL,
-    connector_id   TEXT NOT NULL REFERENCES system_connectors(connector_id) ON DELETE CASCADE,
+    connector_id   TEXT NOT NULL,
     legacy_user_id TEXT NOT NULL,
     site_id        TEXT NOT NULL DEFAULT '',
     updated_by     TEXT NOT NULL DEFAULT '',
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (user_id, connector_id)
+    PRIMARY KEY (tenant_id, env, user_id, connector_id),
+    CONSTRAINT fk_user_mappings_connector
+        FOREIGN KEY (tenant_id, env, connector_id)
+        REFERENCES system_connectors(tenant_id, env, connector_id)
+        ON DELETE CASCADE
 );
-
-CREATE INDEX IF NOT EXISTS idx_user_mappings_legacy_user ON user_mappings (connector_id, legacy_user_id);
 
 -- 4. Platform Operations Admins ONLY (ZERO business RBAC role table per spec §3.5).
 -- Business capability permissions are federated live from each legacy system's getUserPermissions API.
@@ -366,6 +374,8 @@ CREATE INDEX IF NOT EXISTS idx_rule_document_drafts_tenant_doc
 
 -- 11. Hosted Precompiled CustomWidgetSlot Bundles (served with zero-network CSP + SHA-256 SRI).
 CREATE TABLE IF NOT EXISTS widget_bundles (
+    tenant_id       TEXT NOT NULL DEFAULT 'default',
+    env             TEXT NOT NULL DEFAULT 'prod' CHECK (env IN ('dev', 'staging', 'prod')),
     pack_id         TEXT NOT NULL,
     version         TEXT NOT NULL,
     slot_id         TEXT NOT NULL,
@@ -374,7 +384,7 @@ CREATE TABLE IF NOT EXISTS widget_bundles (
     gzip_size_bytes INTEGER NOT NULL DEFAULT 0,
     uploaded_by     TEXT NOT NULL DEFAULT '',
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (pack_id, version, slot_id)
+    PRIMARY KEY (tenant_id, env, pack_id, version, slot_id)
 );
 
 -- 12. Signed Hub-to-Studio Compliance Policies (e.g., offline-enforced allow_personal_byo_key ban).
@@ -594,5 +604,170 @@ BEGIN
             CHECK (connector_kind IN ('http_api','managed_mcp','wasm_extension'));
     END IF;
 END $$;
+
+-- ============================================================================
+-- Spec Kit 007: Idempotent 4-Table Composite PK Upgrade
+--   1. system_connectors(tenant_id, env, connector_id)
+--   2. user_mappings(tenant_id, env, user_id, connector_id) + composite FK
+--   3. installed_packs(tenant_id, env, pack_id, version)
+--   4. widget_bundles(tenant_id, env, pack_id, version, slot_id)
+-- ============================================================================
+ALTER TABLE user_mappings ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE user_mappings ADD COLUMN IF NOT EXISTS env TEXT NOT NULL DEFAULT 'prod';
+ALTER TABLE widget_bundles ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE widget_bundles ADD COLUMN IF NOT EXISTS env TEXT NOT NULL DEFAULT 'prod';
+
+DO $$
+DECLARE
+    pk_cols TEXT;
+    pk_name TEXT;
+    fk_rec  RECORD;
+BEGIN
+    -- 1. Upgrade system_connectors PK to (tenant_id, env, connector_id)
+    SELECT string_agg(a.attname, ',' ORDER BY u.ord)
+      INTO pk_cols
+      FROM pg_constraint c
+      CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY AS u(attnum, ord)
+      JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = u.attnum
+     WHERE c.conrelid = 'system_connectors'::regclass AND c.contype = 'p';
+
+    IF pk_cols IS DISTINCT FROM 'tenant_id,env,connector_id' THEN
+        FOR fk_rec IN
+            SELECT conname FROM pg_constraint
+             WHERE conrelid = 'user_mappings'::regclass
+               AND confrelid = 'system_connectors'::regclass
+               AND contype = 'f'
+        LOOP
+            EXECUTE format('ALTER TABLE user_mappings DROP CONSTRAINT IF EXISTS %I', fk_rec.conname);
+        END LOOP;
+
+        SELECT conname INTO pk_name
+          FROM pg_constraint
+         WHERE conrelid = 'system_connectors'::regclass AND contype = 'p'
+         LIMIT 1;
+        IF pk_name IS NOT NULL THEN
+            EXECUTE format('ALTER TABLE system_connectors DROP CONSTRAINT %I', pk_name);
+        END IF;
+
+        ALTER TABLE system_connectors
+            ADD CONSTRAINT system_connectors_pkey PRIMARY KEY (tenant_id, env, connector_id);
+    END IF;
+
+    -- Backfill user_mappings (tenant_id, env) from matching system_connectors rows on upgraded pre-007 DBs.
+    UPDATE user_mappings um
+       SET tenant_id = sc.tenant_id,
+           env = sc.env
+      FROM system_connectors sc
+     WHERE um.connector_id = sc.connector_id
+       AND (um.tenant_id <> sc.tenant_id OR um.env <> sc.env)
+       AND NOT EXISTS (
+           SELECT 1 FROM system_connectors sc2
+            WHERE sc2.tenant_id = um.tenant_id
+              AND sc2.env = um.env
+              AND sc2.connector_id = um.connector_id
+       );
+
+    -- 2. Upgrade user_mappings PK to (tenant_id, env, user_id, connector_id) + composite FK
+    SELECT string_agg(a.attname, ',' ORDER BY u.ord)
+      INTO pk_cols
+      FROM pg_constraint c
+      CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY AS u(attnum, ord)
+      JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = u.attnum
+     WHERE c.conrelid = 'user_mappings'::regclass AND c.contype = 'p';
+
+    IF pk_cols IS DISTINCT FROM 'tenant_id,env,user_id,connector_id' THEN
+        SELECT conname INTO pk_name
+          FROM pg_constraint
+         WHERE conrelid = 'user_mappings'::regclass AND contype = 'p'
+         LIMIT 1;
+        IF pk_name IS NOT NULL THEN
+            EXECUTE format('ALTER TABLE user_mappings DROP CONSTRAINT %I', pk_name);
+        END IF;
+
+        ALTER TABLE user_mappings
+            ADD CONSTRAINT user_mappings_pkey PRIMARY KEY (tenant_id, env, user_id, connector_id);
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+         WHERE conrelid = 'user_mappings'::regclass
+           AND conname = 'fk_user_mappings_connector'
+           AND contype = 'f'
+    ) THEN
+        FOR fk_rec IN
+            SELECT conname FROM pg_constraint
+             WHERE conrelid = 'user_mappings'::regclass
+               AND confrelid = 'system_connectors'::regclass
+               AND contype = 'f'
+        LOOP
+            EXECUTE format('ALTER TABLE user_mappings DROP CONSTRAINT IF EXISTS %I', fk_rec.conname);
+        END LOOP;
+
+        ALTER TABLE user_mappings
+            ADD CONSTRAINT fk_user_mappings_connector
+            FOREIGN KEY (tenant_id, env, connector_id)
+            REFERENCES system_connectors(tenant_id, env, connector_id)
+            ON DELETE CASCADE;
+    END IF;
+
+    -- 3. Upgrade installed_packs PK to (tenant_id, env, pack_id, version)
+    SELECT string_agg(a.attname, ',' ORDER BY u.ord)
+      INTO pk_cols
+      FROM pg_constraint c
+      CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY AS u(attnum, ord)
+      JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = u.attnum
+     WHERE c.conrelid = 'installed_packs'::regclass AND c.contype = 'p';
+
+    IF pk_cols IS DISTINCT FROM 'tenant_id,env,pack_id,version' THEN
+        SELECT conname INTO pk_name
+          FROM pg_constraint
+         WHERE conrelid = 'installed_packs'::regclass AND contype = 'p'
+         LIMIT 1;
+        IF pk_name IS NOT NULL THEN
+            EXECUTE format('ALTER TABLE installed_packs DROP CONSTRAINT %I', pk_name);
+        END IF;
+
+        ALTER TABLE installed_packs
+            ADD CONSTRAINT installed_packs_pkey PRIMARY KEY (tenant_id, env, pack_id, version);
+    END IF;
+
+    -- 4. Upgrade widget_bundles PK to (tenant_id, env, pack_id, version, slot_id)
+    SELECT string_agg(a.attname, ',' ORDER BY u.ord)
+      INTO pk_cols
+      FROM pg_constraint c
+      CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY AS u(attnum, ord)
+      JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = u.attnum
+     WHERE c.conrelid = 'widget_bundles'::regclass AND c.contype = 'p';
+
+    IF pk_cols IS DISTINCT FROM 'tenant_id,env,pack_id,version,slot_id' THEN
+        SELECT conname INTO pk_name
+          FROM pg_constraint
+         WHERE conrelid = 'widget_bundles'::regclass AND contype = 'p'
+         LIMIT 1;
+        IF pk_name IS NOT NULL THEN
+            EXECUTE format('ALTER TABLE widget_bundles DROP CONSTRAINT %I', pk_name);
+        END IF;
+
+        ALTER TABLE widget_bundles
+            ADD CONSTRAINT widget_bundles_pkey PRIMARY KEY (tenant_id, env, pack_id, version, slot_id);
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conrelid = 'user_mappings'::regclass AND conname = 'chk_user_mappings_env_enum'
+    ) THEN
+        ALTER TABLE user_mappings
+            ADD CONSTRAINT chk_user_mappings_env_enum CHECK (env IN ('dev','staging','prod'));
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conrelid = 'widget_bundles'::regclass AND conname = 'chk_widget_bundles_env_enum'
+    ) THEN
+        ALTER TABLE widget_bundles
+            ADD CONSTRAINT chk_widget_bundles_env_enum CHECK (env IN ('dev','staging','prod'));
+    END IF;
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_user_mappings_legacy_user ON user_mappings (tenant_id, env, connector_id, legacy_user_id);
+CREATE INDEX IF NOT EXISTS idx_user_mappings_tenant_env_legacy_user ON user_mappings (tenant_id, env, connector_id, legacy_user_id);
+CREATE INDEX IF NOT EXISTS idx_widget_bundles_tenant_env ON widget_bundles (tenant_id, env, pack_id, version, slot_id);
 
 

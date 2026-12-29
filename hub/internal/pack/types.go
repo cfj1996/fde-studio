@@ -64,8 +64,9 @@ const (
 	OpParallel StepOp = "parallel"
 	OpForEach  StepOp = "for_each"
 	OpPaginate StepOp = "paginate"
-	OpSwitch   StepOp = "switch"
-	OpCall     StepOp = "call"
+	OpSwitch    StepOp = "switch"
+	OpCall      StepOp = "call"
+	OpTransform StepOp = "transform"
 )
 
 // Static validation error codes.
@@ -93,6 +94,7 @@ const (
 	ErrCodeInvalidHandoffEdge          = "INVALID_HANDOFF_EDGE"
 	ErrCodeInvalidGlobalKBRef          = "INVALID_GLOBAL_KB_REF"
 	ErrCodeInvalidSourceDocRef         = "INVALID_SOURCE_DOC_REF"
+	ErrCodeQueryMutationForbidden      = "QUERY_MUTATION_FORBIDDEN"
 )
 
 // GlobalKBOverridePolicy controls whether a tenant-level global rule doc is a mandatory redline or overridable default.
@@ -165,6 +167,7 @@ type Manifest struct {
 type SystemConnector struct {
 	ID                 string                  `yaml:"id,omitempty" json:"id,omitempty"`
 	Name               string                  `yaml:"name,omitempty" json:"name,omitempty"`
+	ConnectorKind      ConnectorKind           `yaml:"connector_kind,omitempty" json:"connector_kind,omitempty"`
 	Env                string                  `yaml:"env" json:"env"`
 	BaseURL            string                  `yaml:"base_url" json:"base_url"`
 	AuthMode           ConnectorAuthMode       `yaml:"auth_mode" json:"auth_mode"`
@@ -186,62 +189,31 @@ type PermissionProviderSpec struct {
 	CacheTTLSeconds int    `yaml:"cache_ttl_seconds,omitempty" json:"cache_ttl_seconds,omitempty"`
 }
 
-// ResilienceConfig isolates downstream legacy systems from slowdowns or traffic spikes (spec §6.2).
-type ResilienceConfig struct {
-	CircuitBreaker CircuitBreakerConfig `yaml:"circuit_breaker,omitempty" json:"circuit_breaker,omitempty"`
-	Bulkhead       BulkheadConfig       `yaml:"bulkhead,omitempty" json:"bulkhead,omitempty"`
-	RateLimit      RateLimitConfig      `yaml:"rate_limit,omitempty" json:"rate_limit,omitempty"`
-}
-
-// CircuitBreakerConfig defines per-connector failure thresholds and half-open recovery.
-type CircuitBreakerConfig struct {
-	FailureThreshold    int `yaml:"failure_threshold,omitempty" json:"failure_threshold,omitempty"`
-	OpenTimeoutSeconds  int `yaml:"open_timeout_seconds,omitempty" json:"open_timeout_seconds,omitempty"`
-	HalfOpenMaxRequests int `yaml:"half_open_max_requests,omitempty" json:"half_open_max_requests,omitempty"`
-}
-
-// BulkheadConfig caps maximum concurrent in-flight requests to a single connector.
-type BulkheadConfig struct {
-	MaxConcurrent int `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty"`
-}
-
-// RateLimitConfig configures a token-bucket rate limiter per connector.
-type RateLimitConfig struct {
-	RequestsPerSecond float64 `yaml:"requests_per_second,omitempty" json:"requests_per_second,omitempty"`
-	Burst             int     `yaml:"burst,omitempty" json:"burst,omitempty"`
-}
-
 // EndpointSpec defines an allowlisted relative HTTP endpoint under a SystemConnector.
 type EndpointSpec struct {
-	ID          string            `yaml:"id,omitempty" json:"id,omitempty"`
-	Method      string            `yaml:"method" json:"method"`
-	Path        string            `yaml:"path" json:"path"`
-	Kind        EndpointKind      `yaml:"kind" json:"kind"`
-	Idempotent  bool              `yaml:"idempotent,omitempty" json:"idempotent,omitempty"`
-	Timeout     string            `yaml:"timeout,omitempty" json:"timeout,omitempty"`
-	Headers     map[string]string `yaml:"headers,omitempty" json:"headers,omitempty"`
-	Description string            `yaml:"description,omitempty" json:"description,omitempty"`
-}
-
-// AssetPolicy configures R1 Direct-to-OSS presign or R2 Hub ephemeral staging rules (spec §6.7).
-type AssetPolicy struct {
-	ID                string    `yaml:"id,omitempty" json:"id,omitempty"`
-	Mode              AssetMode `yaml:"mode" json:"mode"`
-	ConnectorID       string    `yaml:"connector_id,omitempty" json:"connector_id,omitempty"`
-	PresignEndpointID string    `yaml:"presign_endpoint_id,omitempty" json:"presign_endpoint_id,omitempty"`
-	StagingPrefix     string    `yaml:"staging_prefix,omitempty" json:"staging_prefix,omitempty"`
-	DirectFinalBucket bool      `yaml:"direct_final_bucket,omitempty" json:"direct_final_bucket,omitempty"`
-	AllowedMIMEs      []string  `yaml:"allowed_mimes" json:"allowed_mimes"`
-	MaxSizeBytes      int64     `yaml:"max_size_bytes" json:"max_size_bytes"`
-	MaxCount          int       `yaml:"max_count,omitempty" json:"max_count,omitempty"`
-	TTLSeconds        int64     `yaml:"ttl_seconds,omitempty" json:"ttl_seconds,omitempty"`
+	ID                  string                        `yaml:"id,omitempty" json:"id,omitempty"`
+	Method              string                        `yaml:"method" json:"method"`
+	Path                string                        `yaml:"path" json:"path"`
+	Kind                EndpointKind                  `yaml:"kind" json:"kind"`
+	ReadOnlyConfirmed   bool                          `yaml:"read_only_confirmed,omitempty" json:"read_only_confirmed,omitempty"`
+	Idempotent          bool                          `yaml:"idempotent,omitempty" json:"idempotent,omitempty"`
+	Timeout             string                        `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	Headers             map[string]string             `yaml:"headers,omitempty" json:"headers,omitempty"`
+	Description         string                        `yaml:"description,omitempty" json:"description,omitempty"`
+	RequiredPermissions *PermissionRequirement        `yaml:"required_permissions,omitempty" json:"required_permissions,omitempty"`
+	SuccessCodes        []any                         `yaml:"success_codes,omitempty" json:"success_codes,omitempty"`
+	SuccessExpr         string                        `yaml:"success_expr,omitempty" json:"success_expr,omitempty"`
+	BizCodeExpr         string                        `yaml:"biz_code_expr,omitempty" json:"biz_code_expr,omitempty"`
+	BizMsgExpr          string                        `yaml:"biz_msg_expr,omitempty" json:"biz_msg_expr,omitempty"`
+	ErrorCatalog        map[string]BusinessErrorEntry `yaml:"error_catalog,omitempty" json:"error_catalog,omitempty"`
 }
 
 // PermissionRequirement binds a capability, export, knowledge doc, or approval gate directly to federated permission keys.
 type PermissionRequirement struct {
-	ConnectorID string   `yaml:"connector_id,omitempty" json:"connector_id,omitempty"`
-	Match       string   `yaml:"match,omitempty" json:"match,omitempty"` // "ALL" (default) | "ANY"
-	Keys        []string `yaml:"keys,omitempty" json:"keys,omitempty"`
+	ConnectorID  string                  `yaml:"connector_id,omitempty" json:"connector_id,omitempty"`
+	Match        string                  `yaml:"match,omitempty" json:"match,omitempty"` // "ALL" (default) | "ANY"
+	Keys         []string                `yaml:"keys,omitempty" json:"keys,omitempty"`
+	Requirements []PermissionRequirement `yaml:"requirements,omitempty" json:"requirements,omitempty"`
 }
 
 // UnmarshalYAML accepts either a structured PermissionRequirement mapping or a shorthand list of permission keys.
@@ -292,7 +264,18 @@ func (p *PermissionRequirement) UnmarshalJSON(data []byte) error {
 // QualifiedKeys returns every permission key normalized as "<connector_id>::<key>" when ConnectorID is set
 // and the key does not already include "::".
 func (p PermissionRequirement) QualifiedKeys() []string {
+	seen := make(map[string]struct{}, len(p.Keys))
 	out := make([]string, 0, len(p.Keys))
+	addKey := func(k string) {
+		if k == "" {
+			return
+		}
+		if _, dup := seen[k]; dup {
+			return
+		}
+		seen[k] = struct{}{}
+		out = append(out, k)
+	}
 	conn := strings.TrimSpace(p.ConnectorID)
 	for _, k := range p.Keys {
 		trimmed := strings.TrimSpace(k)
@@ -300,19 +283,31 @@ func (p PermissionRequirement) QualifiedKeys() []string {
 			continue
 		}
 		if conn != "" && !strings.Contains(trimmed, "::") {
-			out = append(out, conn+"::"+trimmed)
+			addKey(conn + "::" + trimmed)
 		} else {
-			out = append(out, trimmed)
+			addKey(trimmed)
+		}
+	}
+	for _, sub := range p.Requirements {
+		for _, k := range sub.QualifiedKeys() {
+			addKey(k)
 		}
 	}
 	return out
 }
 
-// EndpointRef references a single allowlisted (connector_id, endpoint_id) target.
+// EndpointRef references a single allowlisted (connector_id, endpoint_id) target and optional WriteCallSpec encoding.
 type EndpointRef struct {
-	ConnectorID string `yaml:"connector_id,omitempty" json:"connector_id,omitempty"`
-	EndpointID  string `yaml:"endpoint_id,omitempty" json:"endpoint_id,omitempty"`
-	Call        string `yaml:"call,omitempty" json:"call,omitempty"`
+	ConnectorID   string            `yaml:"connector_id,omitempty" json:"connector_id,omitempty"`
+	EndpointID    string            `yaml:"endpoint_id,omitempty" json:"endpoint_id,omitempty"`
+	Call          string            `yaml:"call,omitempty" json:"call,omitempty"`
+	PathParams    map[string]string `yaml:"path_params,omitempty" json:"path_params,omitempty"`
+	QueryParams   map[string]string `yaml:"query_params,omitempty" json:"query_params,omitempty"`
+	QueryEncoding string            `yaml:"query_encoding,omitempty" json:"query_encoding,omitempty"` // "" | "uri_component" | "form"
+	BodyExpr      string            `yaml:"body_expr,omitempty" json:"body_expr,omitempty"`
+	HeadersExpr   map[string]string `yaml:"headers_expr,omitempty" json:"headers_expr,omitempty"`
+	Encoding      WriteEncoding     `yaml:"encoding,omitempty" json:"encoding,omitempty"` // "json" | "form" | "multipart" | "query"
+	FieldMappings []FieldMapping    `yaml:"field_mappings,omitempty" json:"field_mappings,omitempty"`
 }
 
 // Capability is a single governed business unit inside a BusinessPack.
@@ -322,8 +317,12 @@ type Capability struct {
 	Description           string                `yaml:"description,omitempty" json:"description,omitempty"`
 	Domain                string                `yaml:"domain,omitempty" json:"domain,omitempty"`
 	Entities              []string              `yaml:"entities,omitempty" json:"entities,omitempty"`
+	ObjectRef             *ObjectRef            `yaml:"object_ref,omitempty" json:"object_ref,omitempty"`
+	ExecutionMode         ExecutionMode         `yaml:"execution_mode,omitempty" json:"execution_mode,omitempty"`
+	EvidenceTier          EvidenceTier          `yaml:"evidence_tier,omitempty" json:"evidence_tier,omitempty"`
 	RequiredPermissions   PermissionRequirement `yaml:"required_permissions,omitempty" json:"required_permissions,omitempty"`
 	ApprovalPermissions   PermissionRequirement `yaml:"approval_permissions,omitempty" json:"approval_permissions,omitempty"`
+	ApprovalReview        *ApprovalReviewSpec   `yaml:"approval_review,omitempty" json:"approval_review,omitempty"`
 	InputSchema           map[string]any        `yaml:"input_schema,omitempty" json:"input_schema,omitempty"`
 	QueryPipeline         *PipelineSpec         `yaml:"query_pipeline,omitempty" json:"query_pipeline,omitempty"`
 	SurfaceID             string                `yaml:"surface_id,omitempty" json:"surface_id,omitempty"`
@@ -335,39 +334,12 @@ type Capability struct {
 	SaveEndpoint          *EndpointRef          `yaml:"save_endpoint,omitempty" json:"save_endpoint,omitempty"`
 	SaveEndpoints         []EndpointRef         `yaml:"save_endpoints,omitempty" json:"save_endpoints,omitempty"`
 	ReadbackEndpoint      *EndpointRef          `yaml:"readback_endpoint,omitempty" json:"readback_endpoint,omitempty"`
+	ReadbackSpec          *ReadbackSpec         `yaml:"readback_spec,omitempty" json:"readback_spec,omitempty"`
 	BusinessObjectKeyExpr string                `yaml:"business_object_key_expr,omitempty" json:"business_object_key_expr,omitempty"`
 	Idempotent            bool                  `yaml:"idempotent,omitempty" json:"idempotent,omitempty"`
 	DLPRules              []DLPRule             `yaml:"dlp_rules,omitempty" json:"dlp_rules,omitempty"`
 	WorkspaceTTLSeconds   int64                 `yaml:"workspace_ttl_seconds,omitempty" json:"workspace_ttl_seconds,omitempty"`
 	DeepLinkURL           string                `yaml:"deep_link_url,omitempty" json:"deep_link_url,omitempty"`
-}
-
-// AtomicActionSpec declares a domain-level stable-ID workspace mutation (never raw array-index JSON Patch).
-type AtomicActionSpec struct {
-	ID           string         `yaml:"id" json:"id"`
-	Description  string         `yaml:"description,omitempty" json:"description,omitempty"`
-	TargetPath   string         `yaml:"target_path,omitempty" json:"target_path,omitempty"`
-	ParamsSchema map[string]any `yaml:"params_schema,omitempty" json:"params_schema,omitempty"`
-	UpdateExpr   string         `yaml:"update_expr,omitempty" json:"update_expr,omitempty"`
-}
-
-// GuardrailRule defines a deterministic CEL business hard guardrail evaluated before approval.
-type GuardrailRule struct {
-	ID           string `yaml:"id" json:"id"`
-	Expr         string `yaml:"expr" json:"expr"`
-	Message      string `yaml:"message" json:"message"`
-	SourceDocRef string `yaml:"source_doc_ref,omitempty" json:"source_doc_ref,omitempty"`
-}
-
-// HandoffEdge declares an entity-driven next-step navigation edge to a local capability or cross-pack export.
-type HandoffEdge struct {
-	ID               string            `yaml:"id,omitempty" json:"id,omitempty"`
-	Target           string            `yaml:"target" json:"target"` // capability_id or pack_ref::export_id
-	Title            string            `yaml:"title,omitempty" json:"title,omitempty"`
-	WhenExpr         string            `yaml:"when_expr,omitempty" json:"when_expr,omitempty"`
-	ParamMapping     map[string]string `yaml:"param_mapping,omitempty" json:"param_mapping,omitempty"`
-	IntentHints      []string          `yaml:"intent_hints,omitempty" json:"intent_hints,omitempty"`
-	PreferenceWeight float64           `yaml:"preference_weight,omitempty" json:"preference_weight,omitempty"`
 }
 
 // PackRef declares a cross-pack dependency on another BusinessPack with a semver range constraint.
@@ -421,135 +393,48 @@ type KnowledgeDocSpec struct {
 	SourcePath          string                `yaml:"source_path,omitempty" json:"source_path,omitempty"`
 }
 
-// PipelineSpec defines a bounded 6-operator async orchestration DAG.
+// PipelineSpec defines a bounded deterministic async orchestration DAG.
 type PipelineSpec struct {
-	Timeout string            `yaml:"timeout" json:"timeout"`
-	Steps   []StepSpec        `yaml:"steps" json:"steps"`
-	Output  map[string]string `yaml:"output,omitempty" json:"output,omitempty"`
+	Timeout    string            `yaml:"timeout" json:"timeout"`
+	Steps      []StepSpec        `yaml:"steps" json:"steps"`
+	Output     map[string]string `yaml:"output,omitempty" json:"output,omitempty"`
+	OutputPick []string          `yaml:"output_pick,omitempty" json:"output_pick,omitempty"`
 }
 
 // StepSpec defines a single node in a PipelineSpec.
 type StepSpec struct {
-	ID          string            `yaml:"id" json:"id"`
-	Op          StepOp            `yaml:"op" json:"op"`
-	ConnectorID string            `yaml:"connector_id,omitempty" json:"connector_id,omitempty"`
-	EndpointID  string            `yaml:"endpoint_id,omitempty" json:"endpoint_id,omitempty"`
-	Call        string            `yaml:"call,omitempty" json:"call,omitempty"`
-	PackRef     string            `yaml:"pack_ref,omitempty" json:"pack_ref,omitempty"`
-	ExportID    string            `yaml:"export_id,omitempty" json:"export_id,omitempty"`
-	Params      map[string]string `yaml:"params,omitempty" json:"params,omitempty"`
-	BodyExpr    string            `yaml:"body_expr,omitempty" json:"body_expr,omitempty"`
-	Steps       []StepSpec        `yaml:"steps,omitempty" json:"steps,omitempty"`
-	ItemsExpr   string            `yaml:"items_expr,omitempty" json:"items_expr,omitempty"`
-	ItemVar     string            `yaml:"item_var,omitempty" json:"item_var,omitempty"`
-	MaxItems    int               `yaml:"max_items,omitempty" json:"max_items,omitempty"`
-	Concurrency int               `yaml:"concurrency,omitempty" json:"concurrency,omitempty"`
-	MaxPages    int               `yaml:"max_pages,omitempty" json:"max_pages,omitempty"`
-	CursorExpr  string            `yaml:"cursor_expr,omitempty" json:"cursor_expr,omitempty"`
-	CursorParam string            `yaml:"cursor_param,omitempty" json:"cursor_param,omitempty"`
-	ItemsPath   string            `yaml:"items_path,omitempty" json:"items_path,omitempty"`
-	Cases       []SwitchCase      `yaml:"cases,omitempty" json:"cases,omitempty"`
-	Default     []StepSpec        `yaml:"default,omitempty" json:"default,omitempty"`
-	Timeout     string            `yaml:"timeout,omitempty" json:"timeout,omitempty"`
-	Retry       int               `yaml:"retry,omitempty" json:"retry,omitempty"`
-	OnError     string            `yaml:"on_error,omitempty" json:"on_error,omitempty"` // "" | "fail" | "fallback"
-	Fallback    any               `yaml:"fallback,omitempty" json:"fallback,omitempty"`
+	ID            string            `yaml:"id" json:"id"`
+	Op            StepOp            `yaml:"op" json:"op"`
+	ConnectorID   string            `yaml:"connector_id,omitempty" json:"connector_id,omitempty"`
+	EndpointID    string            `yaml:"endpoint_id,omitempty" json:"endpoint_id,omitempty"`
+	Call          string            `yaml:"call,omitempty" json:"call,omitempty"`
+	PackRef       string            `yaml:"pack_ref,omitempty" json:"pack_ref,omitempty"`
+	ExportID      string            `yaml:"export_id,omitempty" json:"export_id,omitempty"`
+	Params        map[string]string `yaml:"params,omitempty" json:"params,omitempty"`
+	BodyExpr      string            `yaml:"body_expr,omitempty" json:"body_expr,omitempty"`
+	SourceExpr    string            `yaml:"source_expr,omitempty" json:"source_expr,omitempty"`
+	FieldMappings []FieldMapping    `yaml:"field_mappings,omitempty" json:"field_mappings,omitempty"`
+	OutputMap     map[string]string `yaml:"output_map,omitempty" json:"output_map,omitempty"`
+	OutputPick    []string          `yaml:"output_pick,omitempty" json:"output_pick,omitempty"`
+	Steps         []StepSpec        `yaml:"steps,omitempty" json:"steps,omitempty"`
+	ItemsExpr     string            `yaml:"items_expr,omitempty" json:"items_expr,omitempty"`
+	ItemVar       string            `yaml:"item_var,omitempty" json:"item_var,omitempty"`
+	MaxItems      int               `yaml:"max_items,omitempty" json:"max_items,omitempty"`
+	Concurrency   int               `yaml:"concurrency,omitempty" json:"concurrency,omitempty"`
+	MaxPages      int               `yaml:"max_pages,omitempty" json:"max_pages,omitempty"`
+	CursorExpr    string            `yaml:"cursor_expr,omitempty" json:"cursor_expr,omitempty"`
+	CursorParam   string            `yaml:"cursor_param,omitempty" json:"cursor_param,omitempty"`
+	ItemsPath     string            `yaml:"items_path,omitempty" json:"items_path,omitempty"`
+	Cases         []SwitchCase      `yaml:"cases,omitempty" json:"cases,omitempty"`
+	Default       []StepSpec        `yaml:"default,omitempty" json:"default,omitempty"`
+	Timeout       string            `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	Retry         int               `yaml:"retry,omitempty" json:"retry,omitempty"`
+	OnError       string            `yaml:"on_error,omitempty" json:"on_error,omitempty"` // "" | "fail" | "fallback"
+	Fallback      any               `yaml:"fallback,omitempty" json:"fallback,omitempty"`
 }
 
 // SwitchCase is a CEL-guarded branch inside an OpSwitch step.
 type SwitchCase struct {
 	When  string     `yaml:"when" json:"when"`
 	Steps []StepSpec `yaml:"steps" json:"steps"`
-}
-
-// A2UIComponentNode represents a tree node inside a frozen A2UISurface template.
-type A2UIComponentNode struct {
-	ID       string              `yaml:"id" json:"id"`
-	Type     string              `yaml:"type" json:"type"`
-	Props    map[string]any      `yaml:"props,omitempty" json:"props,omitempty"`
-	Bind     string              `yaml:"bind,omitempty" json:"bind,omitempty"`
-	Children []A2UIComponentNode `yaml:"children,omitempty" json:"children,omitempty"`
-}
-
-// A2UISurfaceAction declares an interactive action button on an A2UISurface template.
-type A2UISurfaceAction struct {
-	ID              string `yaml:"id" json:"id"`
-	Label           string `yaml:"label" json:"label"`
-	Variant         string `yaml:"variant,omitempty" json:"variant,omitempty"`
-	ActionType      string `yaml:"action_type" json:"action_type"`
-	RequiresConfirm bool   `yaml:"requires_confirm,omitempty" json:"requires_confirm,omitempty"`
-	ConfirmTitle    string `yaml:"confirm_title,omitempty" json:"confirm_title,omitempty"`
-	ConfirmMessage  string `yaml:"confirm_message,omitempty" json:"confirm_message,omitempty"`
-}
-
-// A2UISurface defines a frozen declarative UI template whose DataModel is updated at runtime.
-type A2UISurface struct {
-	ID           string              `yaml:"id,omitempty" json:"id,omitempty"`
-	Version      string              `yaml:"version,omitempty" json:"version,omitempty"`
-	Title        string              `yaml:"title,omitempty" json:"title,omitempty"`
-	Catalog      string              `yaml:"catalog,omitempty" json:"catalog,omitempty"`
-	Root         *A2UIComponentNode  `yaml:"root,omitempty" json:"root,omitempty"`
-	Actions      []A2UISurfaceAction `yaml:"actions,omitempty" json:"actions,omitempty"`
-	Components   []map[string]any    `yaml:"components,omitempty" json:"components,omitempty"`
-	CustomWidget *CustomWidgetSpec   `yaml:"custom_widget,omitempty" json:"custom_widget,omitempty"`
-}
-
-// CustomWidgetSpec configures a sandboxed CustomWidgetSlot bundle with SRI verification.
-type CustomWidgetSpec struct {
-	URL          string `yaml:"url" json:"url"`
-	SRIHash      string `yaml:"sri_hash" json:"sri_hash"`
-	MaxGzipBytes int64  `yaml:"max_gzip_bytes,omitempty" json:"max_gzip_bytes,omitempty"`
-}
-
-// TriggerSpec defines a proactive Cron or Webhook inspection trigger.
-type TriggerSpec struct {
-	ID              string       `yaml:"id" json:"id"`
-	Type            string       `yaml:"type" json:"type"` // "cron" | "webhook"
-	Schedule        string       `yaml:"schedule,omitempty" json:"schedule,omitempty"`
-	Pipeline        PipelineSpec `yaml:"pipeline" json:"pipeline"`
-	AlertCondition  string       `yaml:"alert_condition" json:"alert_condition"`
-	CapabilityID    string       `yaml:"capability_id,omitempty" json:"capability_id,omitempty"`
-	Channel         string       `yaml:"channel,omitempty" json:"channel,omitempty"`
-	CardTitleExpr   string       `yaml:"card_title_expr,omitempty" json:"card_title_expr,omitempty"`
-	CardSummaryExpr string       `yaml:"card_summary_expr,omitempty" json:"card_summary_expr,omitempty"`
-	Recipients      []string     `yaml:"recipients,omitempty" json:"recipients,omitempty"`
-}
-
-// PackDepsLock is stored in pack-deps.lock.yaml to support offline cross-pack contract & cycle verification.
-type PackDepsLock struct {
-	LockVersion int                     `yaml:"lock_version,omitempty" json:"lock_version,omitempty"`
-	GeneratedAt string                  `yaml:"generated_at,omitempty" json:"generated_at,omitempty"`
-	Packs       map[string]LockedPack   `yaml:"packs,omitempty" json:"packs,omitempty"`
-	Exports     map[string]LockedExport `yaml:"exports,omitempty" json:"exports,omitempty"`
-}
-
-// LockedPack snapshots a resolved external pack's version, transitive dependencies, and exported nodes.
-type LockedPack struct {
-	PackID       string                  `yaml:"pack_id,omitempty" json:"pack_id,omitempty"`
-	Version      string                  `yaml:"version,omitempty" json:"version,omitempty"`
-	Dependencies []string                `yaml:"dependencies,omitempty" json:"dependencies,omitempty"`
-	PackRefs     []PackRef               `yaml:"pack_refs,omitempty" json:"pack_refs,omitempty"`
-	Exports      map[string]LockedExport `yaml:"exports,omitempty" json:"exports,omitempty"`
-}
-
-// LockedExport snapshots an external ExportedNode's contract, permissions, and sample response.
-type LockedExport struct {
-	PackID              string                `yaml:"pack_id,omitempty" json:"pack_id,omitempty"`
-	ExportID            string                `yaml:"export_id,omitempty" json:"export_id,omitempty"`
-	Version             string                `yaml:"version,omitempty" json:"version,omitempty"`
-	Name                string                `yaml:"name,omitempty" json:"name,omitempty"`
-	Description         string                `yaml:"description,omitempty" json:"description,omitempty"`
-	InputSchema         map[string]any        `yaml:"input_schema,omitempty" json:"input_schema,omitempty"`
-	OutputSchema        map[string]any        `yaml:"output_schema,omitempty" json:"output_schema,omitempty"`
-	RequiredPermissions PermissionRequirement `yaml:"required_permissions,omitempty" json:"required_permissions,omitempty"`
-	SampleResponse      map[string]any        `yaml:"sample_response,omitempty" json:"sample_response,omitempty"`
-	Dependencies        []string              `yaml:"dependencies,omitempty" json:"dependencies,omitempty"`
-}
-
-// ValidateOptions configures static pack validation behavior.
-type ValidateOptions struct {
-	// DraftMode allows omitted or 0.0.0-draft manifest.version during Studio authoring.
-	DraftMode bool
-	// DepsLock supplies offline cross-pack export contracts and transitive dependency edges.
-	DepsLock *PackDepsLock
 }

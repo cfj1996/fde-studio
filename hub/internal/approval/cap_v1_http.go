@@ -1,6 +1,7 @@
 package approval
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -10,8 +11,12 @@ import (
 	"github.com/cfj1996/fde-studio/hub/internal/pipeline"
 )
 
-// ApprovalTokenExtractor parses out-of-band approval_session credentials from an HTTP request.
+// ApprovalTokenExtractor parses and cryptographically verifies out-of-band approval_session credentials.
 type ApprovalTokenExtractor func(r *http.Request) (ApprovalSessionToken, error)
+
+// ApproveScopeInspector checks verified signed JWT/session credentials on an HTTP request
+// and returns true if the credential carries approval_session or :approve scope.
+type ApproveScopeInspector func(r *http.Request) bool
 
 // CAPv1HTTPHandler exposes `/hub/api/v1/approvals/{change_id}/confirm` and `/reconcile` as a thin adapter (T041).
 type CAPv1HTTPHandler struct {
@@ -23,11 +28,24 @@ func NewCAPv1HTTPHandler(svc *CAPv1Service, extract ApprovalTokenExtractor) *CAP
 	return &CAPv1HTTPHandler{Service: svc, ExtractToken: extract}
 }
 
-// RejectApproveScopeOnMCP blocks any `:approve` scope or `approval_session` token on `/mcp` with HTTP 403.
+// RejectApproveScopeOnMCP blocks any signed JWT or approval_session Bearer token carrying
+// `:approve` scope or `token_use == "approval_session"` on `/mcp` with HTTP 403.
+// It inspects verified/signed Bearer credentials and NEVER trusts raw spoofable X-FDE-* headers.
 func RejectApproveScopeOnMCP(next http.Handler) http.Handler {
+	return RejectApproveScopeOnMCPWithInspector(nil, next)
+}
+
+// RejectApproveScopeOnMCPWithInspector wraps next and rejects `/mcp` requests whose signed Bearer token
+// is identified by inspector (verified signature/session) or carries approval_session/:approve JWT claims.
+func RejectApproveScopeOnMCPWithInspector(inspector ApproveScopeInspector, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-FDE-Token-Use")), "approval_session") ||
-			strings.Contains(r.Header.Get("X-FDE-Scopes"), ":approve") {
+		if inspector != nil && inspector(r) {
+			writeCAPJSON(w, http.StatusForbidden, map[string]any{
+				"error": "APPROVE_SCOPE_FORBIDDEN_ON_MCP",
+			})
+			return
+		}
+		if bearerHasApproveClaims(r) {
 			writeCAPJSON(w, http.StatusForbidden, map[string]any{
 				"error": "APPROVE_SCOPE_FORBIDDEN_ON_MCP",
 			})
@@ -35,6 +53,58 @@ func RejectApproveScopeOnMCP(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func bearerHasApproveClaims(r *http.Request) bool {
+	bearer, err := auth.ExtractBearer(r)
+	if err != nil || bearer == "" {
+		return false
+	}
+	parts := strings.Split(bearer, ".")
+	var payloadPart string
+	switch len(parts) {
+	case 3:
+		// Standard JWS (RS256/EdDSA JWT): header.payload.signature
+		payloadPart = parts[1]
+	case 2:
+		// Signed HMAC approval_session token: payload.sig
+		payloadPart = parts[0]
+	default:
+		return false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(payloadPart)
+	if err != nil {
+		return false
+	}
+	var claims map[string]any
+	if err := json.Unmarshal(raw, &claims); err != nil {
+		return false
+	}
+	if tu, _ := claims["token_use"].(string); strings.EqualFold(strings.TrimSpace(tu), "approval_session") {
+		return true
+	}
+	if sc, ok := claims["scope"].(string); ok {
+		for _, tok := range strings.Fields(sc) {
+			if hasApproveScopeString(tok) {
+				return true
+			}
+		}
+	}
+	for _, key := range []string{"scopes", "scp"} {
+		if arr, ok := claims[key].([]any); ok {
+			for _, item := range arr {
+				if s, ok := item.(string); ok && hasApproveScopeString(s) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func hasApproveScopeString(s string) bool {
+	norm := strings.ToLower(strings.TrimSpace(s))
+	return norm == "approve" || strings.HasSuffix(norm, ":approve")
 }
 
 func (h *CAPv1HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -90,6 +160,7 @@ func writeCAPError(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	switch {
 	case errors.Is(err, auth.ErrMissingToken),
+		errors.Is(err, auth.ErrInvalidToken),
 		errors.Is(err, auth.ErrMissingTenantOrEnv),
 		errors.Is(err, ErrCAPTokenExpired),
 		errors.Is(err, ErrCAPTokenRevoked),

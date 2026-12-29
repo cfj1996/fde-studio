@@ -217,7 +217,7 @@ func runPipeline(args []string, stdout, stderr io.Writer) int {
 					isMutation:  ep.Kind == pack.EndpointKindMutation,
 					capture:     capture,
 				})
-				saveOut, saveErr = runner.exec.CallEndpoint(callCtx, execPack, *capSpec.SaveEndpoint, inputMap, inputMap, principal)
+				saveOut, saveErr = runner.exec.CallWriteEndpoint(callCtx, execPack, *capSpec.SaveEndpoint, inputMap, principal)
 			}
 		}
 

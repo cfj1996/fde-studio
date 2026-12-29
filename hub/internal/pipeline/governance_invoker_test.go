@@ -77,6 +77,7 @@ func TestGovernanceMiddleware_DualEngineParityWasm501AndBulkheadIsolation(t *tes
 		"sese-mcp":   {EndpointURL: mcpSrv.URL, ServiceAuthHeader: "Bearer DOWNSTREAM_SVC_CRED", Timeout: 2 * time.Second},
 		"broken-mcp": {EndpointURL: badMCPSrv.URL, ServiceAuthHeader: "Bearer SVC", Timeout: 1 * time.Second},
 	}, 4)
+	proxy.HTTPClient = mcpSrv.Client()
 
 	router := &DualEngineRouter{
 		Declarative: &stubDeclarativeEngine{},

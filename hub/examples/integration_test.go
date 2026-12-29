@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,8 +52,12 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 
-	e2eHubBin = filepath.Join(tmpDir, "fde-hub")
-	e2eCLIBin = filepath.Join(tmpDir, "fde-cli")
+	binSuffix := ""
+	if runtime.GOOS == "windows" {
+		binSuffix = ".exe"
+	}
+	e2eHubBin = filepath.Join(tmpDir, "fde-hub"+binSuffix)
+	e2eCLIBin = filepath.Join(tmpDir, "fde-cli"+binSuffix)
 
 	hubRoot, err := filepath.Abs("..")
 	if err != nil {

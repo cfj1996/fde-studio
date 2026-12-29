@@ -167,7 +167,7 @@ func TestCrossPackExportExecutionAndJointPermissions(t *testing.T) {
 	}
 
 	permClient := auth.NewPermissionClient(wmsServer.Client(), celEng, nil, auth.NewInMemoryPermissionCache())
-	exec := pipeline.NewExecutorWithConfig(celEng, nil, nil, pipeline.ExecutorConfig{
+	exec := pipeline.NewExecutorWithConfig(celEng, wmsServer.Client(), nil, pipeline.ExecutorConfig{
 		PackResolver:         packStore,
 		PermissionAuthorizer: pipeline.NewPermissionClientAuthorizer(permClient, nil),
 		MaxCrossPackDepth:    4,

@@ -37,12 +37,14 @@ type ConfirmRequest struct {
 
 // ConfirmResult reports the terminal or manual_review state after confirmation.
 type ConfirmResult struct {
-	ChangeID     string         `json:"change_id"`
-	Status       string         `json:"status"`
-	ReviewDigest string         `json:"review_digest"`
-	RevisionCnt  int            `json:"revision_count"`
-	Data         map[string]any `json:"data,omitempty"`
-	Locked       bool           `json:"locked"`
+	ChangeID      string         `json:"change_id"`
+	Status        string         `json:"status"`
+	ReviewDigest  string         `json:"review_digest"`
+	RevisionCnt   int            `json:"revision_count"`
+	Data          map[string]any `json:"data,omitempty"`
+	Readback      map[string]any `json:"readback,omitempty"`
+	ReadbackError string         `json:"readback_error,omitempty"`
+	Locked        bool           `json:"locked"`
 }
 
 // CapabilityStateProvider returns live pack/capability digests & evidence tier to detect drift before execution (E2).
@@ -376,21 +378,44 @@ func (s *CAPv1Service) ConfirmPlan(
 		return nil, err
 	}
 
-	_, _ = s.Invoker.InvokeReadback(ctx, writeReq)
-	plan.Status = "applied"
-	_ = s.Store.PutPlan(ctx, scope, plan)
-	_ = s.Store.ReleaseObjectLock(ctx, scope, objKey, plan.ChangeID)
-
 	var data map[string]any
 	if writeRes != nil {
 		data = writeRes.Data
 	}
+
+	rbRes, rbErr := s.Invoker.InvokeReadback(ctx, writeReq)
+	if rbErr != nil {
+		plan.Status = "manual_review"
+		plan.ReadbackError = rbErr.Error()
+		_ = s.Store.PutPlan(ctx, scope, plan)
+		return &ConfirmResult{
+			ChangeID:      plan.ChangeID,
+			Status:        "manual_review",
+			ReviewDigest:  plan.Review.Digest,
+			RevisionCnt:   plan.RevisionCount,
+			Data:          data,
+			ReadbackError: rbErr.Error(),
+			Locked:        true,
+		}, nil
+	}
+
+	var rbData map[string]any
+	if rbRes != nil {
+		rbData = rbRes.Data
+		plan.Readback = rbData
+	}
+	plan.ReadbackError = ""
+	plan.Status = "applied"
+	_ = s.Store.PutPlan(ctx, scope, plan)
+	_ = s.Store.ReleaseObjectLock(ctx, scope, objKey, plan.ChangeID)
+
 	return &ConfirmResult{
 		ChangeID:     plan.ChangeID,
 		Status:       "applied",
 		ReviewDigest: plan.Review.Digest,
 		RevisionCnt:  plan.RevisionCount,
 		Data:         data,
+		Readback:     rbData,
 		Locked:       false,
 	}, nil
 }
@@ -425,11 +450,18 @@ func (s *CAPv1Service) ReconcilePlan(
 		Input:               plan.Target,
 	})
 	if err != nil || rbRes == nil {
+		errMsg := ""
+		if err != nil {
+			errMsg = err.Error()
+			plan.ReadbackError = errMsg
+			_ = s.Store.PutPlan(ctx, scope, plan)
+		}
 		return &ConfirmResult{
-			ChangeID:     plan.ChangeID,
-			Status:       "manual_review",
-			ReviewDigest: plan.Review.Digest,
-			Locked:       true,
+			ChangeID:      plan.ChangeID,
+			Status:        "manual_review",
+			ReviewDigest:  plan.Review.Digest,
+			ReadbackError: errMsg,
+			Locked:        true,
 		}, nil
 	}
 
@@ -446,6 +478,8 @@ func (s *CAPv1Service) ReconcilePlan(
 	} else {
 		plan.Status = "failed_confirmed"
 	}
+	plan.Readback = rbRes.Data
+	plan.ReadbackError = ""
 	_ = s.Store.PutPlan(ctx, scope, plan)
 	_ = s.Store.ReleaseObjectLock(ctx, scope, objKey, plan.ChangeID)
 	return &ConfirmResult{
@@ -453,6 +487,7 @@ func (s *CAPv1Service) ReconcilePlan(
 		Status:       plan.Status,
 		ReviewDigest: plan.Review.Digest,
 		Data:         rbRes.Data,
+		Readback:     rbRes.Data,
 		Locked:       false,
 	}, nil
 }

@@ -296,13 +296,8 @@ connectors:
         kind: mutation
 capabilities:
   store.prod_write:
-    query_pipeline:
-      timeout: 5s
-      steps:
-        - id: dangerous_write
-          op: call
-          call: wms_prod.save_order
-          body_expr: input
+    save_endpoint:
+      call: wms_prod.save_order
   store.prod_read:
     query_pipeline:
       timeout: 5s

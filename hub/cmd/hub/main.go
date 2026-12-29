@@ -13,8 +13,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cfj1996/fde-studio/hub/internal/approval"
 	"github.com/cfj1996/fde-studio/hub/internal/pack"
 	"github.com/cfj1996/fde-studio/hub/internal/security"
+	"github.com/cfj1996/fde-studio/hub/internal/storage"
 )
 
 func main() {
@@ -41,11 +43,28 @@ func run(parentCtx context.Context) error {
 	}
 	defer app.Close()
 
+	var capApprovalStore approval.TenantApprovalStore
+	if app.Postgres != nil {
+		pgApprovalStore, sErr := storage.NewPostgresTenantApprovalStore(app.Postgres.Pool, app.RedisClient)
+		if sErr != nil {
+			return fmt.Errorf("init CAP v1 postgres approval store: %w", sErr)
+		}
+		capApprovalStore = pgApprovalStore
+	}
+
 	capRuntime, err := NewCAPv1Runtime(CAPv1RuntimeConfig{
-		Env:           cfg.Env,
-		BaseURL:       cfg.BaseURL,
-		SigningSecret: cfg.SigningSecret,
-		Verifier:      app.Verifier,
+		Env:            cfg.Env,
+		BaseURL:        cfg.BaseURL,
+		SigningSecret:  cfg.SigningSecret,
+		DemoMode:       demoMode,
+		Verifier:       app.Verifier,
+		SessionManager: app.SessionManager,
+		AuthStore:      app.AuthStore,
+		Permissions:    app.Permissions,
+		Executor:       app.Executor,
+		PackLookup:     app.PackBridge,
+		ApprovalStore:  capApprovalStore,
+		Logger:         app.Logger,
 	})
 	if err != nil {
 		return fmt.Errorf("init CAP v1 runtime: %w", err)
@@ -175,6 +194,16 @@ func configFromEnv() (AppConfig, error) {
 		sanitizer,
 	))
 
+	demoMode := strings.EqualFold(strings.TrimSpace(os.Getenv("HUB_DEMO_MODE")), "true") ||
+		strings.TrimSpace(os.Getenv("HUB_DEMO_MODE")) == "1"
+	allowPrivate := demoMode ||
+		strings.EqualFold(env, pack.EnvDev) ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("HUB_ALLOW_PRIVATE_UPSTREAM")), "true")
+	httpClient := security.NewSSRFProtectedHTTPClient(security.SSRFClientConfig{
+		Timeout:              httpTimeout,
+		AllowPrivateForTests: allowPrivate,
+	})
+
 	return AppConfig{
 		Env:                 env,
 		ListenAddr:          listenAddr,
@@ -199,7 +228,7 @@ func configFromEnv() (AppConfig, error) {
 		KEK:                 kek,
 		StaticUIDir:         strings.TrimSpace(os.Getenv("HUB_STATIC_UI_DIR")),
 		StaticAdminDir:      strings.TrimSpace(os.Getenv("HUB_STATIC_ADMIN_DIR")),
-		HTTPClient:          &http.Client{Timeout: httpTimeout},
+		HTTPClient:          httpClient,
 		Logger:              logger,
 	}, nil
 }
