@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 var evidenceHashPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
@@ -20,9 +22,10 @@ func isValidEvidenceSourceType(sourceType string) bool {
 
 // CheckPublishable runs full static/semantic validation plus BizPack v0.2 publish gate invariants:
 //   - all Validate(p) issues are included;
-//   - every declared Evidence has a valid source_type enum, non-empty material, and sha256 content_hash;
+//   - every declared Evidence has a valid source_type enum, safe non-empty material,
+//     safe relative locator.file, and sha256 content_hash;
 //   - every Operation and RuleDef cites at least one evidence or declares a non-empty confirmed_by;
-//   - every Conflict has status == "resolved" with complete resolution (adopted, resolved_by, RFC3339 resolved_at);
+//   - every Conflict has status == "resolved" with complete resolution (adopted, resolved_by, non-zero RFC3339 resolved_at);
 //   - every referenced Evidence with reproducible == false has a non-empty approver in approvedLocalEvidence.
 //
 // Returned issues are deduplicated and deterministically sorted by (Path, Code, Message).
@@ -47,15 +50,83 @@ func validatePublishEvidenceIntegrity(evidenceList []Evidence, c *issueCollector
 			c.addf(CodeEvidenceMissing, base+".source_type",
 				"evidence source_type %q must be one of {code, doc, openapi, db_schema, har_probe}", ev.SourceType)
 		}
-		if strings.TrimSpace(ev.Material) == "" {
-			c.add(CodeEvidenceMissing, base+".material",
-				"evidence material must not be empty")
-		}
+		validateEvidenceMaterial(ev.Material, base+".material", c)
+		validateEvidenceLocatorFile(ev.Locator.File, base+".locator.file", c)
 		if !evidenceHashPattern.MatchString(ev.ContentHash) {
 			c.addf(CodeEvidenceMissing, base+".content_hash",
 				"evidence content_hash %q must match ^sha256:[0-9a-f]{64}$", ev.ContentHash)
 		}
 	}
+}
+
+func validateEvidenceMaterial(raw, path string, c *issueCollector) {
+	if strings.TrimSpace(raw) == "" {
+		c.add(CodeEvidenceMissing, path, "evidence material must not be empty")
+		return
+	}
+	if reason, ok := checkEvidenceMaterial(raw); !ok {
+		c.addf(CodeUnsafePath, path, "unsafe evidence material %q: %s", raw, reason)
+	}
+}
+
+func checkEvidenceMaterial(raw string) (string, bool) {
+	if !utf8.ValidString(raw) {
+		return "invalid UTF-8 sequence", false
+	}
+	if raw != strings.TrimSpace(raw) {
+		return "leading or trailing whitespace is forbidden", false
+	}
+	for _, r := range raw {
+		if unicode.IsControl(r) {
+			return "control characters are forbidden", false
+		}
+	}
+	if strings.ContainsAny(raw, `/\:`) {
+		return `forbidden path separator or scheme character ('/', '\', ':')`, false
+	}
+	if strings.Contains(raw, "..") {
+		return "parent directory sequence '..' is forbidden", false
+	}
+	return "", true
+}
+
+func validateEvidenceLocatorFile(raw, path string, c *issueCollector) {
+	if strings.TrimSpace(raw) == "" {
+		c.add(CodeEvidenceMissing, path, "evidence locator.file must not be empty")
+		return
+	}
+	if reason, ok := checkEvidenceRelativeFile(raw); !ok {
+		c.addf(CodeUnsafePath, path, "unsafe evidence locator.file %q: %s", raw, reason)
+	}
+}
+
+func checkEvidenceRelativeFile(raw string) (string, bool) {
+	if !utf8.ValidString(raw) {
+		return "invalid UTF-8 sequence", false
+	}
+	if raw != strings.TrimSpace(raw) {
+		return "leading or trailing whitespace is forbidden", false
+	}
+	for _, r := range raw {
+		if unicode.IsControl(r) {
+			return "control characters are forbidden", false
+		}
+	}
+	if strings.HasPrefix(raw, "/") {
+		return "absolute path starting with '/' is forbidden", false
+	}
+	if strings.ContainsAny(raw, `\:`) {
+		return `forbidden character ('\' or ':') in relative file path`, false
+	}
+	if strings.Contains(raw, "//") {
+		return "double slash '//' is forbidden", false
+	}
+	for _, seg := range strings.Split(raw, "/") {
+		if seg == "." || seg == ".." {
+			return "dot segment '.' or '..' is forbidden", false
+		}
+	}
+	return "", true
 }
 
 func validatePublishOperationEvidence(ops []Operation, c *issueCollector) {
@@ -104,9 +175,12 @@ func validateConflictResolution(res *ConflictResolution, base string, c *issueCo
 	if strings.TrimSpace(res.ResolvedAt) == "" {
 		c.add(CodeResolutionIncomplete, base+".resolved_at",
 			"conflict resolution.resolved_at must not be empty")
-	} else if _, err := time.Parse(time.RFC3339, res.ResolvedAt); err != nil {
+	} else if ts, err := time.Parse(time.RFC3339, res.ResolvedAt); err != nil {
 		c.addf(CodeResolutionIncomplete, base+".resolved_at",
 			"conflict resolution.resolved_at %q must be a valid RFC3339 timestamp", res.ResolvedAt)
+	} else if ts.IsZero() || ts.UTC().Year() <= 1 {
+		c.addf(CodeResolutionIncomplete, base+".resolved_at",
+			"conflict resolution.resolved_at %q must not be a zero-value timestamp", res.ResolvedAt)
 	}
 }
 

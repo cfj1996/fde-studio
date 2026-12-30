@@ -110,6 +110,24 @@ func TestResolutionIncompleteBlocks(t *testing.T) {
 			requireIssue(t, issues, CodeResolutionIncomplete, "conflicts["+cfID+"].resolution.resolved_at")
 		}
 	})
+
+	t.Run("zero-value RFC3339 resolved_at rejected", func(t *testing.T) {
+		zeroTimestamps := []string{
+			"0001-01-01T00:00:00Z",
+			"0001-01-01T08:00:00+08:00",
+			"0001-01-01T00:00:00+08:00",
+			"0001-12-31T23:59:59Z",
+		}
+		for _, badAt := range zeroTimestamps {
+			p := mustLoadKpMall(t)
+			cfID := p.Conflicts[0].ID
+			p.Conflicts[0].Resolution.ResolvedAt = badAt
+
+			issues := CheckPublishable(p, nil)
+			assertIssuesSorted(t, issues)
+			requireIssue(t, issues, CodeResolutionIncomplete, "conflicts["+cfID+"].resolution.resolved_at")
+		}
+	})
 }
 
 func TestInferredOperationAndRuleRequireConfirmedBy(t *testing.T) {
@@ -248,6 +266,52 @@ func TestNonReproducibleEvidenceRequiresApproval(t *testing.T) {
 			t.Fatalf("expected approval to unblock upload_channel/value_set/mapping citation, got %+v", issues)
 		}
 	})
+
+	t.Run("non-reproducible evidence cited only by conflict code_says or doc_says requires approval", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			evID   string
+			attach func(cf *Conflict, evID string)
+		}{
+			{
+				name: "code_says_only",
+				evID: "mall.ev.local_conflict_code",
+				attach: func(cf *Conflict, evID string) {
+					cf.CodeSays.Evidence = evID
+				},
+			},
+			{
+				name: "doc_says_only",
+				evID: "mall.ev.local_conflict_doc",
+				attach: func(cf *Conflict, evID string) {
+					cf.DocSays.Evidence = evID
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				p := mustLoadKpMall(t)
+				p.Evidence = append(p.Evidence, Evidence{
+					APIVersion:   APIVersionV02,
+					Kind:         KindEvidence,
+					ID:           tc.evID,
+					SourceType:   "doc",
+					Material:     "local-conflict-notes",
+					Locator:      EvidenceLocator{File: "notes/conflict.md"},
+					ContentHash:  "sha256:" + strings.Repeat("d", 64),
+					Reproducible: false,
+				})
+				tc.attach(&p.Conflicts[0], tc.evID)
+
+				issues := CheckPublishable(p, nil)
+				assertIssuesSorted(t, issues)
+				requireIssue(t, issues, CodeUnapprovedLocalEv, "evidence["+tc.evID+"].reproducible")
+
+				if issues := CheckPublishable(p, map[string]string{tc.evID: "lead@kp"}); len(issues) != 0 {
+					t.Fatalf("expected approval to unblock %s citation, got %+v", tc.name, issues)
+				}
+			})
+		}
+	})
 }
 
 func TestValidateIssuesPropagateToPublishGate(t *testing.T) {
@@ -342,6 +406,92 @@ func TestEvidenceIntegrityOnPublish(t *testing.T) {
 			issues := CheckPublishable(p, nil)
 			assertIssuesSorted(t, issues)
 			requireIssue(t, issues, CodeEvidenceMissing, "evidence["+evID+"].content_hash")
+		}
+	})
+
+	t.Run("unsafe material with whitespace or path separators rejected", func(t *testing.T) {
+		badMaterials := []string{
+			" kp-backend",
+			"kp-backend ",
+			"\tkp-backend",
+			"/Users/dev/kp-backend",
+			"repo/sub",
+			`repo\sub`,
+			"../kp-backend",
+			"kp..backend",
+			"C:kp-backend",
+			"file://kp-backend",
+		}
+		for _, badMat := range badMaterials {
+			p := mustLoadKpMall(t)
+			evID := p.Evidence[0].ID
+			p.Evidence[0].Material = badMat
+
+			issues := CheckPublishable(p, nil)
+			assertIssuesSorted(t, issues)
+			requireIssue(t, issues, CodeUnsafePath, "evidence["+evID+"].material")
+		}
+	})
+
+	t.Run("missing or whitespace locator.file rejected", func(t *testing.T) {
+		for _, blank := range []string{"", "   ", "\t\n"} {
+			p := mustLoadKpMall(t)
+			evID := p.Evidence[0].ID
+			p.Evidence[0].Locator.File = blank
+
+			issues := CheckPublishable(p, nil)
+			assertIssuesSorted(t, issues)
+			requireIssue(t, issues, CodeEvidenceMissing, "evidence["+evID+"].locator.file")
+		}
+	})
+
+	t.Run("unsafe locator.file rejected", func(t *testing.T) {
+		badFiles := []string{
+			" src/a.go",
+			"src/a.go ",
+			"\tsrc/a.go",
+			"src/\x00a.go",
+			"src/a\nb.go",
+			"src/\xffa.go",
+			"/etc/passwd",
+			`src\main.go`,
+			"src//main.go",
+			`C:\repo\a.go`,
+			"C:/repo/a.go",
+			"file:///etc/passwd",
+			".",
+			"..",
+			"./src/a.go",
+			"../secret.env",
+			"src/./a.go",
+			"src/../a.go",
+			"src/a/.",
+			"src/a/..",
+		}
+		for _, badFile := range badFiles {
+			p := mustLoadKpMall(t)
+			evID := p.Evidence[0].ID
+			p.Evidence[0].Locator.File = badFile
+
+			issues := CheckPublishable(p, nil)
+			assertIssuesSorted(t, issues)
+			requireIssue(t, issues, CodeUnsafePath, "evidence["+evID+"].locator.file")
+		}
+	})
+
+	t.Run("valid relative locator.file accepted", func(t *testing.T) {
+		validFiles := []string{
+			"README.md",
+			"src/main/java/App.java",
+			"docs/v1.0/spec..final.md",
+		}
+		for _, validFile := range validFiles {
+			p := mustLoadKpMall(t)
+			p.Evidence[0].Locator.File = validFile
+
+			if issues := CheckPublishable(p, nil); len(issues) != 0 {
+				t.Fatalf("expected relative locator.file %q to pass, got %+v", validFile, issues)
+			}
 		}
 	})
 }
