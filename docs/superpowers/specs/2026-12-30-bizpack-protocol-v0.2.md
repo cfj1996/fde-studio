@@ -9,7 +9,7 @@
 
 ## 1. 设计准则与硬边界
 
-1. **AI 只是辅助，脚本是唯一裁判**：无 AI 时开发人员可纯手动编写或从 OpenAPI/HAR/curl 导入；AI 生成与手写产物走同一套 `fde pack validate / evidence / test` 静态与实测门禁。
+1. **AI 只是辅助，程序校验是唯一裁判**：无 AI 时开发人员可纯手动编写或从 OpenAPI/HAR/curl 导入；AI 生成与手写产物走同一套确定性静态与实测校验门禁（由 `bizpack` 核心库统一承载，Studio 与 Hub 直接调用，本版本不单独做命令行 CLI）。
 2. **包与环境彻底分离**：包只描述「做什么、怎么转换、什么规则、怎么填表」，严禁包含 `baseUrl`、token、OAuth client 密钥或测试种子 ID；解码器默认 `unknown_fields: reject`。
 3. **单向无环六层结构（Strict DAG）**：下层可被上层多处复用，严禁反向引用与组合环，支持单文件（`---` 多文档 YAML）与多文件目录两种源码形态，编译打包为单一不可变文件 `<id>-<version>.fdepack`。
 4. **CEL 无脚本编排 + 内置纯函数**：全部数据转换、条件联动与校验规则使用受成本上限保护的 CEL，不写任意脚本；针对老后台高频痛点内置十进制金额、双向字段编解码、树拍平与笛卡尔积合并纯函数。
@@ -76,7 +76,7 @@ limits:
   llm_max_rows: 20                       # 送入大模型列表预览行数上限
 ```
 
-*(注：打包工具 `fde pack build` 自动扫描 AST 生成 `engine.features` 写入产物清单，禁止手填漏报。)*
+*(注：打包阶段由 `bizpack` 核心库自动扫描 AST 生成 `engine.features` 写入产物清单，禁止手填漏报。)*
 
 ### 3.2 ① 公共层 `shared/`
 
@@ -539,7 +539,7 @@ resolution:
 
 ### 5.2 `.fdepack` 单文件归档与三层摘要
 
-`fde pack build` 生成确定性 ZIP/TAR.GZ 归档 `<id>-<version>.fdepack`（解包器硬拒绝对路径、`..`、软链、重复条目与高膨胀比炸弹）：
+`bizpack` 打包能力生成确定性 ZIP 归档 `<id>-<version>.fdepack`（解包器硬拒绝对路径、`..`、软链、重复条目与高膨胀比炸弹）：
 
 1. `bundle.jcs.json`：将包内 6 层声明规范化排序后按 **RFC 8785（JCS）** 输出的确定性 JSON（彻底消除跨语言 YAML 解析差异）。
 2. `manifest.json`：
@@ -547,19 +547,18 @@ resolution:
    - `operation_digests`：`map[operation_id]sha256`（单操作摘要——升级包时仅摘要变化的操作使在途草稿失效，无关操作不受影响）；
    - `bundle_digest`：`bundle.jcs.json` 完整 SHA-256；
    - `engine.features`：自动扫描得出的引擎能力列表（如 `["commit.read_modify_write", "ui.table_editor", "upload.post_policy"]`）。
-3. `attestation.json` + `attestation.sig`（**外层 Ed25519 签名信封**，不反写进 `bundle.jcs.json`，保证构建 100% 可复现）：记录 `validate` / `evidence` / `test` 通过报告、冲突解决摘要、`reproducible: false` 人工确认记录及签发密钥 `key_id`。Hub 安装时独立重跑 `validate` 安全不变量、验签并核对 `security_epoch`。
+3. `attestation.json` + `attestation.sig`（**外层 Ed25519 签名信封**，不反写进 `bundle.jcs.json`，保证构建 100% 可复现）：记录静态校验、证据核对与实测通过报告、冲突解决摘要、`reproducible: false` 人工确认记录及签发密钥 `key_id`。Hub 安装时独立重跑安全不变量校验、验签并核对 `security_epoch`。
 
 ---
 
-## 6. 统一命令行与测试夹具（`fde pack`）
+## 6. 核心验证能力与测试夹具（由 Studio 与 Hub 共用，本版本不做独立 CLI）
 
-Studio 界面按钮、开发者终端与 Git CI 调用**完全同一个核心库/CLI**：
+Studio 界面上的「校验 / 实测 / 打包 / 重扫」与 Hub 装包门禁直接调用同一套核心库能力：
 
-- `fde pack validate <dir|file|.fdepack>`：解码、单向 DAG 无环、ID/引用存在性、`request.effect` 铁律、写操作 `confirm: required`、权限 key 全覆盖、无环境信息泄漏、完整静态符号表与 CEL 类型/AST 规模编译检查。
-- `fde pack evidence <dir> --materials <project-materials.yaml>`：按 LF 归一化重算可复现资料哈希（行号偏移时尝试通过 `symbol` 定位提示行号漂移），输出变更影响报告（受影响的对象、操作、规则）。
-- `fde pack test <dir>`：
-  - `--offline`：使用 `tests/samples/*.json` 抓包样本离线测试 `codecs`、`mappings`、`envelopes` 与 CEL 规则；
+- **静态与语义校验（`Validate` / `CheckPublishable`）**：解码、单向 DAG 无环、ID/引用存在性、`request.effect` 铁律、写操作 `confirm: required`、权限 key 全覆盖、无环境信息泄漏、完整静态符号表与 CEL 类型/AST 规模编译检查、冲突清零门禁。
+- **证据核对与影响分析（`AnalyzeImpact`）**：按 LF 归一化重算资料哈希（行号偏移时尝试通过 `symbol` 定位提示行号漂移），输出变更影响报告（受影响的对象、操作、规则）。
+- **离线样本与在线夹具实测（Studio 测试执行器）**：
+  - 离线样本模式：使用 `tests/samples/*.json` 抓包样本离线测试 `codecs`、`mappings`、`envelopes` 与 CEL 规则；
   - 在线测试环境模式：读取**不进 `.fdepack`** 的 `tests/fixtures.yaml`（`setup` 注入带唯一运行前缀的测试商品，`teardown` 支持软删/下架归档避免与 `delete: null` 死锁；跑每操作正常用例、`overwrite_regression` 防全量保存置空用例、以及每条规则的违规用例——若老系统后端漏写校验意外返回成功，自动回滚快照并标黄告警 `legacy_validation_gap` 供开发确认）。
-- `fde pack eval <dir>`：从 `intents`、`input.required`、`disambiguate_by`、`requires.satisfiable_by_aspect` 自动在 Mock 引擎上生成「选操作、缺参唤起 A2UI 草稿、同名消歧、场景 2 多块合表、中途改口更新草稿」回归评测。
-- `fde pack diff <old.fdepack> <new.fdepack>`：输出操作/规则/权限增删改与破坏性变更报告。
-- `fde pack build` / `fde pack unpack`：构建与解包 `.fdepack`（支持从 `.fdepack` 还原为分层源码目录继续开发）。
+- **Agent 编排回归评测**：从 `intents`、`input.required`、`disambiguate_by`、`requires.satisfiable_by_aspect` 自动在 Mock 引擎上生成「选操作、缺参唤起 A2UI 草稿、同名消歧、场景 2 多块合表、中途改口更新草稿」评测用例。
+- **版本差异与打包解包（`Diff` / `BuildArchive` / `VerifyAndLoadArchive`）**：输出操作/规则/权限增删改与破坏性变更报告，构建与安全加载 `.fdepack`。

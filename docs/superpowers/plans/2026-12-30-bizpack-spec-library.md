@@ -1,10 +1,10 @@
-# BizPack v0.2 规格库与 `fde-pack` CLI 实现计划（子计划 1/6）
+# BizPack v0.2 规格库（`hub/pkg/bizpack`）实现计划（子计划 1/6）
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 用 Go 实现 BizPack v0.2 六层协议的领域模型、严格加载、双向字段编解码（`codecs/mappings`）、单向 DAG 与安全不变量校验、内置电商纯函数的 CEL 编译校验、发布门禁、JCS 三层摘要、`.fdepack` 签名打包/安全解包、证据影响分析与 `fde-pack` 命令行工具。
+**Goal:** 用 Go 实现 BizPack v0.2 六层协议的纯领域核心库 `hub/pkg/bizpack`：领域模型、严格加载、双向字段编解码（`codecs/mappings`）、单向 DAG 与安全不变量校验、内置电商纯函数的 CEL 编译校验、发布门禁、JCS 三层摘要、`.fdepack` 签名打包/安全解包与证据影响分析（本版本不做独立 CLI）。
 
-**Architecture:** 新建零 HTTP / 零 DB 依赖的纯领域库 `hub/pkg/bizpack` 与薄 CLI 入口 `hub/cmd/fde-pack`。Studio、CI、Hub 装包门禁与后续子计划 2 的执行引擎统一调用这一个库，保证「纯手动编写」与「AI 辅助生成」接受完全相同的脚本裁判。
+**Architecture:** 新建零 HTTP / 零 DB 依赖的纯领域库 `hub/pkg/bizpack`。Studio、Hub 装包门禁与后续子计划 2 的执行引擎直接调用这一个核心库，保证「纯手动编写」与「AI 辅助生成」接受完全相同的程序化校验门禁。
 
 **Tech Stack:** Go 1.25（`hub/go.mod`）、`gopkg.in/yaml.v3`（已有）、`github.com/google/cel-go`（已有）、标准库 `archive/zip`、`crypto/ed25519`、`crypto/sha256`、`math/big`、`testing`。
 
@@ -18,9 +18,9 @@
 
 | # | 子计划 | 依赖 | 核心交付 |
 | --- | --- | --- | --- |
-| **1** | **`bizpack` v0.2 规格库 + `fde-pack` CLI（本文件）** | — | 六层模型、加载、`codecs/mappings`、DAG/CEL 校验、门禁、`.fdepack` 打包验签、证据影响、CLI |
-| 2 | 会话草稿与执行引擎 `hub/pkg/engine` | 1 | `SessionPlanDraft`（场景 1 单块 / 场景 2 多块合表）、双源 CEL 规则、`confirm_token`、`read_modify_write` 防置空、出站 HTTP 沙箱、回读重试、`fde-pack test/eval` 在线与离线执行器 |
-| 3 | 标准 OAuth 2.1 接入规范 + `mock-auth` + 一致性自检 | — | 业务平台接入文档、模拟授权与权限 key 服务、自检工具（D15） |
+| **1** | **`bizpack` v0.2 规格核心库（本文件）** | — | 六层模型、加载、`codecs/mappings`、DAG/CEL 校验、门禁、`.fdepack` 打包验签、版本对比与证据影响分析 |
+| 2 | 会话草稿与执行引擎 `hub/pkg/engine` | 1 | `SessionPlanDraft`（场景 1 单块 / 场景 2 多块合表）、双源 CEL 规则、`confirm_token`、`read_modify_write` 防置空、出站 HTTP 沙箱、回读重试、在线与离线测试执行器 |
+| 3 | 标准 OAuth 2.1 接入规范 + `mock-auth` + 一致性自检 | — | 业务平台接入文档、模拟授权与权限 key 服务、Studio 内置自检能力（D15） |
 | 4 | Hub 运行态 | 1、2、3 | `.fdepack` 验签安装、「租户+包」正式版/候选版+指定人员、转正/回滚、员工 OAuth token 加密轮换、熔断、两阶段 `WRITE_INTENT` 审计 |
 | 5 | Agent Web（会话主线 + A2UI 投影） | 2、4 | 单块/多块拼接 A2UI 表单（5 个电商组件 + 手机窄屏卡片降级）、手填⇄对话草稿同步、会话流差异展示与保存确认 |
 | 6 | Studio 桌面端 | 1、2 | 极简建项、菜单范围树、对象三栏工作台、手动/OpenAPI/HAR/curl 导入、右栏开发助手（按需喂资料）+ 证据冲突、底栏运营模拟、一键验证打包与重扫 |
@@ -29,13 +29,13 @@
 
 ## Global Constraints
 
-- 非测试 `.go` 文件 ≤ 500 行，单函数 ≤ 80 行；交付前运行 `bash scripts/check-file-size.sh hub/pkg/bizpack hub/cmd/fde-pack`。
+- 非测试 `.go` 文件 ≤ 500 行，单函数 ≤ 80 行；交付前运行 `bash scripts/check-file-size.sh hub/pkg/bizpack`。
 - `hub/pkg/bizpack` 禁止 import `net/http`、`database/sql` 或 `hub/internal/*`。
 - 所有 YAML 文档必须声明 `apiVersion: bizpack.fde.dev/v0.2` 与 `kind`，使用 `KnownFields(true)` 严格解码，并扫描 `yaml.Node` 拒绝 YAML 锚点/别名（`AliasNode`）与未加引号的 YAML 1.1 隐式布尔词（`on`/`off`/`yes`/`no`）。
 - 除 `pack.id`（`^[a-z][a-z0-9-]*$`）外，所有资源 `id` 必须匹配 `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`，禁止自带 `req:`/`op:`/`ev:` 前缀。
 - 金额一律使用十进制字符串（`decimal`），严禁经 `float64` 转换。
 - 写操作（绑定或组合了 `effect != read` 请求的操作）`confirm` 必须为 `"required"`；`prepare`、`readback`、`relations.load_request`、`upload_channel.presign_request`、`value_set.load_request`、`auth.permission_keys_request` 只能引用 `effect == "read"` 的 `request`。
-- 测试使用标准库 `testing`（仓库未引入 `testify`），运行命令：`cd hub && go test ./pkg/bizpack/... ./cmd/fde-pack/...`。
+- 测试使用标准库 `testing`（仓库未引入 `testify`），运行命令：`cd hub && go test ./pkg/bizpack/...`。
 
 ## Review Focus
 
@@ -59,14 +59,13 @@
 | `hub/pkg/bizpack/issue.go` | `Issue` 结构与全部错误码常量 |
 | `hub/pkg/bizpack/validate.go` | ID 格式、唯一性、引用存在性、单向 DAG 与组合无环校验 |
 | `hub/pkg/bizpack/validate_safety.go` | `request.effect` 读写边界、`confirm: required`、权限 key、路径模板安全、`select` 消歧必填 |
-| `hub/pkg/bizpack/cel_funcs.go` | 内置 CEL 纯函数：`decimal`、`is_json`、`tree.flatten`、`matrix.cartesian`、`list.merge_by_key` |
+| `hub/pkg/bizpack/cel_funcs.go` | 内置 CEL 纯函数：`decimal`、`is_json`、`tree_flatten`、`matrix_cartesian`、`list_merge_by_key` |
 | `hub/pkg/bizpack/expr.go` | 卫生宏展开（深度/AST 节点上限）、CEL 环境构建与全层表达式编译检查 |
 | `hub/pkg/bizpack/gate.go` | `CheckPublishable`：语义校验 + 冲突清零 + 证据/人工确认 + 不可复现资料签字 |
 | `hub/pkg/bizpack/jcs.go` | RFC 8785 JCS 确定性 JSON 序列化、三层摘要与 `DeriveFeatures` |
 | `hub/pkg/bizpack/archive.go` | `.fdepack` 确定性打包、防 Zip-Slip 解包、Ed25519 签名与验签 |
 | `hub/pkg/bizpack/diff.go` | `Diff(oldPack, newPack)` 版本变更与破坏性变更检测 |
 | `hub/pkg/bizpack/impact.go` | LF 归一化证据哈希核对与上游变更影响分析 |
-| `hub/cmd/fde-pack/main.go` | `fde-pack validate / evidence / build / unpack / diff` CLI |
 | `hub/pkg/bizpack/testdata/kp-mall/**` | 完整 BizPack v0.2 kp 商城商品管理样例包 |
 
 ---
@@ -388,19 +387,19 @@ func TestDiffDetectsBreakingChanges(t *testing.T)       // 删操作、给操作
 
 ---
 
-### Task 8: 证据核对、变化影响分析与 `fde-pack` CLI 门禁
+### Task 8: 证据核对、变化影响分析与全包门禁收口
 
 **Files:**
-- Create: `hub/pkg/bizpack/impact.go`, `hub/cmd/fde-pack/main.go`
-- Test: `hub/pkg/bizpack/impact_test.go`, `hub/cmd/fde-pack/main_test.go`
+- Create: `hub/pkg/bizpack/impact.go`
+- Test: `hub/pkg/bizpack/impact_test.go`
 
 **Interfaces:**
 - Produces:
 
 ```go
 // NormalizeAndHashSlice 读取文件第 start..end 行，统一 CRLF->LF 后计算 "sha256:<hex>"；
-// 若原行号哈希不匹配且 symbol != ""，在全文搜索 symbol 所在区域提示 symbol_shifted。
-func NormalizeAndHashSlice(content []byte, linesSpec string) (string, error)
+// 若原行号哈希不匹配且 symbol != ""，在全文搜索 symbol 所在区域返回 symbolShifted=true。
+func NormalizeAndHashSlice(content []byte, linesSpec string, symbol string, expectedHash string) (actualHash string, symbolShifted bool, err error)
 
 type ImpactReport struct {
     ChangedEvidence []string `json:"changed_evidence"`
@@ -413,24 +412,17 @@ type ImpactReport struct {
 func AnalyzeImpact(p *Pack, currentHashes map[string]string, shifted map[string]bool) ImpactReport
 ```
 
-`hub/cmd/fde-pack/main.go` 提供 `run(args []string, stdout, stderr io.Writer) int`（便于单测直接调，不启子进程）：
-- `fde-pack validate <dir|file>`（退出码 0 / 1，支持 `--json`）
-- `fde-pack build <dir> -o <out.fdepack> --key-seed <hex|auto-dev>`
-- `fde-pack unpack <in.fdepack> -o <dir> --pub-key <hex>`
-- `fde-pack diff <old.fdepack|dir> <new.fdepack|dir>`
-- `fde-pack impact <dir> --hashes <hashes.json>`
-
 - [ ] **Step 1: 写失败测试**
 
 ```go
-func TestNormalizeCRLFAndImpact(t *testing.T) // 同一段 Java 代码用 \r\n 与 \n 计算哈希完全一致；改 validator 哈希后 AnalyzeImpact 精准命中 mall.product.set_level_price 与其规则 r_not_exceed_base，不影响 create_basic
-func TestCLIValidateBuildDiff(t *testing.T)   // 调 run(["validate", "../../pkg/bizpack/testdata/kp-mall"]) 返回 0；build 产出 .fdepack 后 diff 自身输出 0 变更
+func TestNormalizeCRLFAndSymbolShift(t *testing.T) // 同一段 Java 代码用 \r\n 与 \n 计算哈希完全一致；顶部插入 3 行 import 后原行号哈希变但 symbol 命中 -> symbolShifted==true
+func TestAnalyzeImpactPrecision(t *testing.T)      // 改 validator 哈希后 AnalyzeImpact 精准命中 mall.product.set_level_price 与其规则 r_not_exceed_base，不影响 create_basic
 ```
 
-- [ ] **Step 2: 运行确认失败** — `cd hub && go test ./pkg/bizpack/... ./cmd/fde-pack/... -run 'TestNormalizeCRLF|TestCLIValidate' -v`
-- [ ] **Step 3: 实现 `impact.go` 与 `cmd/fde-pack/main.go`**
+- [ ] **Step 2: 运行确认失败** — `cd hub && go test ./pkg/bizpack/... -run 'TestNormalizeCRLF|TestAnalyzeImpact' -v`
+- [ ] **Step 3: 实现 `impact.go`**
 - [ ] **Step 4: 运行全量门禁**
-  - `cd hub && go test ./... && go vet ./pkg/bizpack/... ./cmd/fde-pack/...`
-  - `bash scripts/check-file-size.sh hub/pkg/bizpack hub/cmd/fde-pack`
+  - `cd hub && go test ./... && go vet ./pkg/bizpack/...`
+  - `bash scripts/check-file-size.sh hub/pkg/bizpack`
   预期：全部 PASS，所有非测试 `.go` 文件 ≤ 500 行。
-- [ ] **Step 5: 提交** — `git add hub/pkg/bizpack hub/cmd/fde-pack && git commit -m "feat(bizpack): 证据影响分析与 fde-pack CLI"`
+- [ ] **Step 5: 提交** — `git add hub/pkg/bizpack && git commit -m "feat(bizpack): 证据哈希核对与上游变化影响分析"`
