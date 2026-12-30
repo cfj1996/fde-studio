@@ -233,6 +233,43 @@ func detectRequiresBreaking(oldReqs, newReqs []Requirement) []string {
 	return reasons
 }
 
+func detectCommitBreaking(oldC, newC *CommitSpec) []string {
+	if oldC == nil && newC == nil {
+		return nil
+	}
+	if oldC != nil && newC == nil {
+		return []string{"commit removed (write operation became non-commit)"}
+	}
+	if oldC == nil && newC != nil {
+		return []string{"commit added (non-commit operation became write)"}
+	}
+	var reasons []string
+	if oldC.Mode == "read_modify_write" && newC.Mode != "read_modify_write" {
+		reasons = append(reasons, fmt.Sprintf("commit.mode downgraded from %q to %q", oldC.Mode, newC.Mode))
+	}
+	if oldC.Call != newC.Call {
+		reasons = append(reasons, fmt.Sprintf("commit.call changed from %q to %q", oldC.Call, newC.Call))
+	}
+	if oldC.OptimisticLock != nil && newC.OptimisticLock == nil {
+		reasons = append(reasons, "commit.optimistic_lock removed")
+	}
+	return reasons
+}
+
+func detectRemovedRules(oldRules, newRules []RuleDef) []string {
+	newIDs := make(map[string]struct{}, len(newRules))
+	for _, r := range newRules {
+		newIDs[r.ID] = struct{}{}
+	}
+	var removed []string
+	for _, r := range oldRules {
+		if _, ok := newIDs[r.ID]; !ok {
+			removed = append(removed, fmt.Sprintf("removed rule %q", r.ID))
+		}
+	}
+	return removed
+}
+
 func removedMapKeys[V any](label string, oldM, newM map[string]V) []string {
 	var reasons []string
 	for _, k := range sortedMapKeys(oldM) {

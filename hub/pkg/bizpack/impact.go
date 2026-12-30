@@ -77,25 +77,31 @@ func (s stringSet) sorted() []string {
 }
 
 type impactTracker struct {
-	changedEv, missingEv, shiftedEv, impactedEv stringSet
-	reqs, ucs, vss, mappings                    stringSet
-	directObjs, objects, ops, rules             stringSet
+	changedEv, missingEv, shiftedEv, impactedEv           stringSet
+	types, codecs, envelopes, paginations, headersProfiles stringSet
+	reqs, ucs, vss, mappings                              stringSet
+	directObjs, objects, ops, rules                       stringSet
 }
 
 func newImpactTracker() *impactTracker {
 	return &impactTracker{
-		changedEv:  make(stringSet),
-		missingEv:  make(stringSet),
-		shiftedEv:  make(stringSet),
-		impactedEv: make(stringSet),
-		reqs:       make(stringSet),
-		ucs:        make(stringSet),
-		vss:        make(stringSet),
-		mappings:   make(stringSet),
-		directObjs: make(stringSet),
-		objects:    make(stringSet),
-		ops:        make(stringSet),
-		rules:      make(stringSet),
+		changedEv:       make(stringSet),
+		missingEv:       make(stringSet),
+		shiftedEv:       make(stringSet),
+		impactedEv:      make(stringSet),
+		types:           make(stringSet),
+		codecs:          make(stringSet),
+		envelopes:       make(stringSet),
+		paginations:     make(stringSet),
+		headersProfiles: make(stringSet),
+		reqs:            make(stringSet),
+		ucs:             make(stringSet),
+		vss:             make(stringSet),
+		mappings:        make(stringSet),
+		directObjs:      make(stringSet),
+		objects:         make(stringSet),
+		ops:             make(stringSet),
+		rules:           make(stringSet),
 	}
 }
 
@@ -200,12 +206,23 @@ func (t *impactTracker) applyConflictSubject(p *Pack, subject string) {
 				t.ops.add(ui.ForOperation)
 			}
 		}
+	case "type":
+		t.types.add(id)
+	case "codec":
+		t.codecs.add(id)
+	case "envelope":
+		t.envelopes.add(id)
+	case "pagination":
+		t.paginations.add(id)
 	}
 }
 
 func (t *impactTracker) propagate(p *Pack, sharedTypes map[string]SchemaDef, macros *macroCatalog) {
 	for {
-		changed := t.propagateLayer2And3(p, sharedTypes)
+		changed := t.propagateSharedExprs(p, macros)
+		if t.propagateLayer2And3(p, sharedTypes, macros) {
+			changed = true
+		}
 		if t.propagateOperations(p, sharedTypes, macros) {
 			changed = true
 		}
@@ -215,30 +232,35 @@ func (t *impactTracker) propagate(p *Pack, sharedTypes map[string]SchemaDef, mac
 	}
 }
 
-func (t *impactTracker) propagateLayer2And3(p *Pack, sharedTypes map[string]SchemaDef) bool {
-	changed := false
-	for _, req := range p.Requests {
-		if t.reqs.has(req.ID) {
-			continue
-		}
-		hit := (req.Response != nil && (t.mappings.has(req.Response.Mapping) || t.mappings.has(req.Response.ItemMapping))) ||
-			schemaUsesImpacted(req.Params, sharedTypes, t.ucs, t.vss, nil, nil) ||
-			(req.Response != nil && schemaUsesImpacted(req.Response.DataSchema, sharedTypes, t.ucs, t.vss, nil, nil))
-		if hit && t.reqs.add(req.ID) {
-			changed = true
-		}
+func (t *impactTracker) propagateLayer2And3(p *Pack, sharedTypes map[string]SchemaDef, macros *macroCatalog) bool {
+	changed := t.propagateMappings(p.Mappings)
+	if t.propagateRequests(p, sharedTypes, macros) {
+		changed = true
 	}
 	for _, uc := range p.UploadChannels {
-		if (t.reqs.has(uc.PresignRequest) || t.reqs.has(uc.UploadRequest)) && t.ucs.add(uc.ID) {
+		if t.ucs.has(uc.ID) {
+			continue
+		}
+		if (t.reqs.has(uc.PresignRequest) || t.reqs.has(uc.UploadRequest) ||
+			uploadChannelExprsUseRef(uc, t.mappings, t.codecs, macros)) && t.ucs.add(uc.ID) {
 			changed = true
 		}
 	}
 	for _, vs := range p.ValueSets {
-		if t.reqs.has(vs.LoadRequest) && t.vss.add(vs.ID) {
+		if t.vss.has(vs.ID) {
+			continue
+		}
+		if (t.reqs.has(vs.LoadRequest) || valueSetExprsUseRef(vs, t.mappings, t.codecs, macros)) && t.vss.add(vs.ID) {
 			changed = true
 		}
 	}
 	for _, obj := range p.Objects {
+		if !t.directObjs.has(obj.ID) && t.objectHitByEntityDeps(obj, sharedTypes, macros) {
+			t.directObjs.add(obj.ID)
+			t.objects.add(obj.ID)
+			changed = true
+			continue
+		}
 		if !t.objects.has(obj.ID) && t.objectHitByDeps(obj, sharedTypes) && t.objects.add(obj.ID) {
 			changed = true
 		}
@@ -246,15 +268,85 @@ func (t *impactTracker) propagateLayer2And3(p *Pack, sharedTypes map[string]Sche
 	return changed
 }
 
+func (t *impactTracker) propagateMappings(mappings []Mapping) bool {
+	changed := false
+	for _, m := range mappings {
+		if t.mappings.has(m.ID) {
+			continue
+		}
+		hit := t.directObjs.has(m.Object)
+		if !hit && len(t.codecs) > 0 {
+			for _, fm := range m.Fields {
+				if t.codecs.has(fm.Codec) {
+					hit = true
+					break
+				}
+			}
+		}
+		if hit && t.mappings.add(m.ID) {
+			changed = true
+		}
+	}
+	return changed
+}
+
+func (t *impactTracker) propagateRequests(p *Pack, sharedTypes map[string]SchemaDef, macros *macroCatalog) bool {
+	changed := false
+	for _, req := range p.Requests {
+		if t.reqs.has(req.ID) {
+			continue
+		}
+		envID := req.Envelope
+		if envID == "" {
+			envID = p.Manifest.Defaults.Envelope
+		}
+		hpID := req.HeadersProfile
+		if hpID == "" {
+			hpID = p.Manifest.Defaults.HeadersProfile
+		}
+		hit := t.envelopes.has(envID) ||
+			t.headersProfiles.has(hpID) ||
+			t.paginations.has(req.Pagination) ||
+			(req.Response != nil && (t.mappings.has(req.Response.Mapping) || t.mappings.has(req.Response.ItemMapping))) ||
+			schemaUsesImpacted(req.Params, sharedTypes, t.types, t.ucs, t.vss, nil, nil) ||
+			(req.Response != nil && schemaUsesImpacted(req.Response.DataSchema, sharedTypes, t.types, t.ucs, t.vss, nil, nil)) ||
+			requestExprsUseRef(req, t.mappings, t.codecs, macros)
+		if hit && t.reqs.add(req.ID) {
+			changed = true
+		}
+	}
+	return changed
+}
+
+func (t *impactTracker) objectHitByEntityDeps(obj Object, sharedTypes map[string]SchemaDef, macros *macroCatalog) bool {
+	for _, rel := range obj.Relations {
+		if !rel.OutOfScope && t.directObjs.has(rel.To) {
+			return true
+		}
+	}
+	if objectBindUsesRef(obj, t.mappings, t.codecs, macros) {
+		return true
+	}
+	if len(t.types) > 0 {
+		for _, field := range obj.Fields {
+			f := field
+			if schemaUsesImpacted(&f, sharedTypes, t.types, nil, nil, nil, nil) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (t *impactTracker) objectHitByDeps(obj Object, sharedTypes map[string]SchemaDef) bool {
 	for _, rel := range obj.Relations {
-		if t.reqs.has(rel.LoadRequest) {
+		if t.reqs.has(rel.LoadRequest) || (!rel.OutOfScope && t.directObjs.has(rel.To)) {
 			return true
 		}
 	}
 	for _, field := range obj.Fields {
 		f := field
-		if schemaUsesImpacted(&f, sharedTypes, t.ucs, t.vss, nil, nil) {
+		if schemaUsesImpacted(&f, sharedTypes, t.types, t.ucs, t.vss, nil, nil) {
 			return true
 		}
 	}
@@ -263,27 +355,28 @@ func (t *impactTracker) objectHitByDeps(obj Object, sharedTypes map[string]Schem
 
 func (t *impactTracker) propagateOperations(p *Pack, sharedTypes map[string]SchemaDef, macros *macroCatalog) bool {
 	changed := false
-	authReqImpacted := t.reqs.has(p.Manifest.Auth.PermissionKeysRequest)
+	authImpacted := t.reqs.has(p.Manifest.Auth.PermissionKeysRequest) ||
+		authExprsUseRef(p.Manifest.Auth, t.mappings, t.codecs, macros)
 	for _, op := range p.Operations {
-		if !t.ops.has(op.ID) && t.operationHit(op, authReqImpacted, sharedTypes, macros) && t.ops.add(op.ID) {
+		if !t.ops.has(op.ID) && t.operationHit(op, authImpacted, sharedTypes, macros) && t.ops.add(op.ID) {
 			changed = true
 		}
 	}
 	return changed
 }
 
-func (t *impactTracker) operationHit(op Operation, authReqImpacted bool, sharedTypes map[string]SchemaDef, macros *macroCatalog) bool {
-	if authReqImpacted && (len(op.PermissionKeys.AllOf) > 0 || len(op.PermissionKeys.AnyOf) > 0) {
+func (t *impactTracker) operationHit(op Operation, authImpacted bool, sharedTypes map[string]SchemaDef, macros *macroCatalog) bool {
+	if authImpacted && (len(op.PermissionKeys.AllOf) > 0 || len(op.PermissionKeys.AnyOf) > 0) {
 		return true
 	}
 	if t.directObjs.has(op.Object) || t.opHitByEffectsOrSteps(op) {
 		return true
 	}
-	if schemaUsesImpacted(op.Input, sharedTypes, t.ucs, t.vss, t.directObjs, nil) ||
-		schemaUsesImpacted(op.OutputSchema, sharedTypes, t.ucs, t.vss, t.directObjs, nil) {
+	if schemaUsesImpacted(op.Input, sharedTypes, t.types, t.ucs, t.vss, t.directObjs, nil) ||
+		schemaUsesImpacted(op.OutputSchema, sharedTypes, t.types, t.ucs, t.vss, t.directObjs, nil) {
 		return true
 	}
-	return len(t.mappings) > 0 && opExprsUseMapping(op, t.mappings, macros)
+	return (len(t.mappings) > 0 || len(t.codecs) > 0) && opExprsUseRef(op, t.mappings, t.codecs, macros)
 }
 
 func (t *impactTracker) opHitByEffectsOrSteps(op Operation) bool {
@@ -311,164 +404,6 @@ func (t *impactTracker) opHitByEffectsOrSteps(op Operation) bool {
 		}
 	}
 	return false
-}
-
-func schemaUsesImpacted(s *SchemaDef, sharedTypes map[string]SchemaDef, ucs, vss, directObjs stringSet, visited map[string]bool) bool {
-	if s == nil {
-		return false
-	}
-	if ucs.has(s.XUploadChannel) ||
-		(strings.HasPrefix(s.Ref, "value_set:") && vss.has(strings.TrimPrefix(s.Ref, "value_set:"))) {
-		return true
-	}
-	if len(directObjs) > 0 && s.XFromContext != "" {
-		if dot := strings.LastIndex(s.XFromContext, "."); dot > 0 && directObjs.has(s.XFromContext[:dot]) {
-			return true
-		}
-	}
-	if strings.HasPrefix(s.Ref, "type:") {
-		typeID := strings.TrimPrefix(s.Ref, "type:")
-		if visited == nil {
-			visited = make(map[string]bool)
-		}
-		if !visited[typeID] {
-			visited[typeID] = true
-			if target, ok := sharedTypes[typeID]; ok && schemaUsesImpacted(&target, sharedTypes, ucs, vss, directObjs, visited) {
-				return true
-			}
-		}
-	}
-	for _, prop := range s.Properties {
-		p := prop
-		if schemaUsesImpacted(&p, sharedTypes, ucs, vss, directObjs, visited) {
-			return true
-		}
-	}
-	return schemaUsesImpacted(s.Items, sharedTypes, ucs, vss, directObjs, visited)
-}
-
-func opExprsUseMapping(op Operation, mappings stringSet, macros *macroCatalog) bool {
-	ns := sharedNamespace(op.ID)
-	visitedMacros := make(map[string]bool)
-	hit := func(expr string) bool { return exprUsesMapping(expr, ns, mappings, macros, visitedMacros) }
-	hitMap := func(m map[string]string) bool {
-		for _, v := range m {
-			if hit(v) {
-				return true
-			}
-		}
-		return false
-	}
-
-	if hit(op.OutputExpr) || (op.Precheck != nil && hit(op.Precheck.Expect)) ||
-		(op.Readback != nil && (hitMap(op.Readback.With) || hit(op.Readback.Expect))) {
-		return true
-	}
-	for _, eff := range op.Effects {
-		if hit(eff.ProducesKey) {
-			return true
-		}
-	}
-	for _, req := range op.Requires {
-		if hit(req.RuntimeExpr) {
-			return true
-		}
-	}
-	if opPrepareUsesMapping(op.Prepare, hit, hitMap) || opCommitUsesMapping(op.Commit, hit, hitMap) {
-		return true
-	}
-	for _, r := range op.Rules {
-		if hit(r.Expr) {
-			return true
-		}
-	}
-	for _, st := range op.Compose {
-		if hit(st.When) || hit(st.Foreach) || hitMap(st.With) {
-			return true
-		}
-	}
-	for _, rec := range op.Recommend {
-		if hit(rec.When) {
-			return true
-		}
-	}
-	return false
-}
-
-func opPrepareUsesMapping(prep *PrepareSpec, hit func(string) bool, hitMap func(map[string]string) bool) bool {
-	if prep == nil {
-		return false
-	}
-	if hit(prep.When) {
-		return true
-	}
-	for _, st := range prep.Steps {
-		if hit(st.When) || hitMap(st.With) || hit(st.Let) ||
-			(st.Select != nil && (hit(st.Select.From) || hit(st.Select.Where))) {
-			return true
-		}
-	}
-	return false
-}
-
-func opCommitUsesMapping(c *CommitSpec, hit func(string) bool, hitMap func(map[string]string) bool) bool {
-	if c == nil {
-		return false
-	}
-	if hitMap(c.With) || hitMap(c.LoadWith) || hit(c.OutputExpr) {
-		return true
-	}
-	for _, pt := range c.Patch {
-		if hit(pt.Value) || hit(pt.MergeBy) || hit(pt.When) {
-			return true
-		}
-	}
-	return false
-}
-
-func exprUsesMapping(expr, callerNS string, mappings stringSet, macros *macroCatalog, visitedMacros map[string]bool) bool {
-	if expr == "" {
-		return false
-	}
-	tokens, err := tokenizeCEL(expr)
-	if err != nil {
-		return false
-	}
-	for i := 0; i < len(tokens); i++ {
-		if tokens[i].kind != tokIdent || (i > 0 && tokens[i-1].kind == tokPunct && tokens[i-1].text == ".") {
-			continue
-		}
-		name, endIdx := collectDottedCall(tokens, i)
-		if endIdx < 0 {
-			continue
-		}
-		if (name == "mapping_encode" || name == "mapping_decode") &&
-			endIdx+2 < len(tokens) && tokens[endIdx+2].kind == tokString {
-			if mappings.has(unquoteCELString(tokens[endIdx+2].text)) {
-				return true
-			}
-			continue
-		}
-		if macros != nil {
-			if cm, err := macros.resolve(name, callerNS); err == nil && cm != nil && !visitedMacros[cm.canonID] {
-				visitedMacros[cm.canonID] = true
-				if exprUsesMapping(cm.expr, sharedNamespace(cm.canonID), mappings, macros, visitedMacros) {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
-func collectSharedTypes(shared []Shared) map[string]SchemaDef {
-	out := make(map[string]SchemaDef)
-	for _, s := range shared {
-		for k, v := range s.Types {
-			out[SharedCanonicalID(s.ID, k)] = v
-		}
-	}
-	return out
 }
 
 func (t *impactTracker) toReport() ImpactReport {

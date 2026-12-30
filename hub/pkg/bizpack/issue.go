@@ -18,6 +18,7 @@ const (
 	CodeRefUnknown           = "ref_unknown"
 	CodeCycleDetected        = "cycle_detected"
 	CodeEffectMissing        = "effect_missing"
+	CodeInvalidMethod        = "invalid_method"
 	CodeReadOnlyViolation    = "read_only_violation"
 	CodeConfirmRequired      = "confirm_required"
 	CodePermissionKeyMissing = "permission_key_missing"

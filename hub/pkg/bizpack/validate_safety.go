@@ -10,6 +10,15 @@ import (
 
 var slotIdentPattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
+func isValidRequestMethod(method string) bool {
+	switch method {
+	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE":
+		return true
+	default:
+		return false
+	}
+}
+
 func isValidRequestEffect(effect string) bool {
 	switch effect {
 	case "read", "idempotent_write", "write", "destructive":
@@ -29,13 +38,19 @@ func validateSafetyInvariants(p *Pack, idx *packIndex, c *issueCollector) {
 func validateRequestsSafety(requests []Request, c *issueCollector) {
 	for i, req := range requests {
 		base := fmt.Sprintf("requests[%s]", elemKey(req.ID, i))
+		method := strings.ToUpper(strings.TrimSpace(req.Method))
+		validMethod := isValidRequestMethod(method)
+		if !validMethod {
+			c.addf(CodeInvalidMethod, base+".method",
+				"request method %q must be one of {GET, HEAD, POST, PUT, PATCH, DELETE}", req.Method)
+		}
 		if !isValidRequestEffect(req.Effect) {
 			c.addf(CodeEffectMissing, base+".effect",
 				"request effect %q must be one of {read, idempotent_write, write, destructive}", req.Effect)
-		} else if req.Effect == "read" && strings.EqualFold(strings.TrimSpace(req.Method), "POST") {
+		} else if req.Effect == "read" && validMethod && method != "GET" && method != "HEAD" {
 			if !hasAnyNonEmpty(req.Evidence) {
-				c.add(CodeEvidenceMissing, base+".evidence",
-					"POST request declared as effect: read must cite at least one evidence")
+				c.addf(CodeEvidenceMissing, base+".evidence",
+					"%s request declared as effect: read must cite at least one evidence", method)
 			}
 		}
 		validateRequestPath(req.Path, req.PathParams, base, c)

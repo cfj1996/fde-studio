@@ -469,3 +469,82 @@ func TestPathRejectsDuplicateSlotsAndUnicodeWhitespaceControl(t *testing.T) {
 		})
 	}
 }
+
+func TestRequestMethodWhitelistAndNonGetReadEvidence(t *testing.T) {
+	t.Run("invalid_http_methods_rejected", func(t *testing.T) {
+		for _, badMethod := range []string{"", "   ", "OPTIONS", "TRACE", "CONNECT", "FETCH"} {
+			t.Run("method_"+badMethod, func(t *testing.T) {
+				p := mustLoadKpMall(t)
+				p.Requests = append(p.Requests, Request{
+					APIVersion: APIVersionV02,
+					Kind:       KindRequest,
+					ID:         "mall.test.bad_method",
+					Effect:     "read",
+					Method:     badMethod,
+					Path:       "/admin/bad-method",
+				})
+				issues := Validate(p)
+				assertIssuesSorted(t, issues)
+				requireIssue(t, issues, CodeInvalidMethod, "requests[mall.test.bad_method].method")
+			})
+		}
+	})
+
+	t.Run("non_get_head_read_requests_require_evidence", func(t *testing.T) {
+		for _, m := range []string{"POST", "PUT", "PATCH", "DELETE", " put ", "patch", "delete"} {
+			t.Run("no_evidence_"+m, func(t *testing.T) {
+				p := mustLoadKpMall(t)
+				p.Requests = append(p.Requests, Request{
+					APIVersion: APIVersionV02,
+					Kind:       KindRequest,
+					ID:         "mall.test.non_get_read",
+					Effect:     "read",
+					Method:     m,
+					Path:       "/admin/query",
+				})
+				issues := Validate(p)
+				assertIssuesSorted(t, issues)
+				requireIssue(t, issues, CodeEvidenceMissing, "requests[mall.test.non_get_read].evidence")
+				if hasIssue(issues, CodeInvalidMethod, "mall.test.non_get_read") {
+					t.Fatalf("method %q should be allowed in whitelist, got: %+v", m, issues)
+				}
+			})
+
+			t.Run("with_evidence_"+m, func(t *testing.T) {
+				p := mustLoadKpMall(t)
+				p.Requests = append(p.Requests, Request{
+					APIVersion: APIVersionV02,
+					Kind:       KindRequest,
+					ID:         "mall.test.non_get_read_ok",
+					Effect:     "read",
+					Method:     m,
+					Path:       "/admin/query",
+					Evidence:   []string{"mall.ev.product_page_ctrl"},
+				})
+				issues := Validate(p)
+				if len(issues) != 0 {
+					t.Fatalf("expected 0 issues for %q read request with evidence, got: %+v", m, issues)
+				}
+			})
+		}
+	})
+
+	t.Run("head_read_request_allowed_without_evidence", func(t *testing.T) {
+		for _, m := range []string{"GET", "HEAD", " head "} {
+			p := mustLoadKpMall(t)
+			p.Requests = append(p.Requests, Request{
+				APIVersion: APIVersionV02,
+				Kind:       KindRequest,
+				ID:         "mall.test.head_read",
+				Effect:     "read",
+				Method:     m,
+				Path:       "/admin/ping",
+			})
+			issues := Validate(p)
+			if len(issues) != 0 {
+				t.Fatalf("expected 0 issues for %q read request without evidence, got: %+v", m, issues)
+			}
+		}
+	})
+}
+

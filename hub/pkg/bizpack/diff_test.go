@@ -358,3 +358,99 @@ func assertDiffSorted(t *testing.T, changes []DiffChange) {
 		}
 	}
 }
+
+func TestDiffOperationSafetyRegressions(t *testing.T) {
+	findOp := func(t *testing.T, p *Pack, id string) *Operation {
+		t.Helper()
+		for i := range p.Operations {
+			if p.Operations[i].ID == id {
+				return &p.Operations[i]
+			}
+		}
+		t.Fatalf("operation %q not found", id)
+		return nil
+	}
+
+	t.Run("commit_mode_downgrade_rmw_to_direct_is_breaking", func(t *testing.T) {
+		oldP, newP := mustLoadKpMall(t), mustLoadKpMall(t)
+		op := findOp(t, newP, "mall.product.set_level_price")
+		op.Commit.Mode = "direct"
+
+		changes := Diff(oldP, newP)
+		ch := requireDiffChange(t, changes, KindOperation, "mall.product.set_level_price", diffActionModified)
+		if !ch.Breaking {
+			t.Fatalf("expected commit.mode downgrade from read_modify_write to direct to be breaking: %+v", ch)
+		}
+	})
+
+	t.Run("commit_removed_or_added_is_breaking", func(t *testing.T) {
+		oldP, newP := mustLoadKpMall(t), mustLoadKpMall(t)
+		findOp(t, newP, "mall.product.create_basic").Commit = nil
+		ch := requireDiffChange(t, Diff(oldP, newP), KindOperation, "mall.product.create_basic", diffActionModified)
+		if !ch.Breaking {
+			t.Fatalf("expected removing commit to be breaking: %+v", ch)
+		}
+
+		oldP2, newP2 := mustLoadKpMall(t), mustLoadKpMall(t)
+		findOp(t, oldP2, "mall.product.create_basic").Commit = nil
+		ch2 := requireDiffChange(t, Diff(oldP2, newP2), KindOperation, "mall.product.create_basic", diffActionModified)
+		if !ch2.Breaking {
+			t.Fatalf("expected adding commit to non-commit operation to be breaking: %+v", ch2)
+		}
+	})
+
+	t.Run("commit_call_change_is_breaking", func(t *testing.T) {
+		oldP, newP := mustLoadKpMall(t), mustLoadKpMall(t)
+		findOp(t, newP, "mall.product.create_basic").Commit.Call = "mall.product.save_v2"
+
+		ch := requireDiffChange(t, Diff(oldP, newP), KindOperation, "mall.product.create_basic", diffActionModified)
+		if !ch.Breaking {
+			t.Fatalf("expected commit.call change to be breaking: %+v", ch)
+		}
+	})
+
+	t.Run("removed_rule_is_breaking", func(t *testing.T) {
+		oldP, newP := mustLoadKpMall(t), mustLoadKpMall(t)
+		op := findOp(t, newP, "mall.product.set_level_price")
+		op.Rules = slices.DeleteFunc(op.Rules, func(r RuleDef) bool { return r.ID == "r_svip_le_vip" })
+
+		ch := requireDiffChange(t, Diff(oldP, newP), KindOperation, "mall.product.set_level_price", diffActionModified)
+		if !ch.Breaking {
+			t.Fatalf("expected removing rule r_svip_le_vip to be breaking: %+v", ch)
+		}
+	})
+
+	t.Run("removed_readback_is_breaking", func(t *testing.T) {
+		oldP, newP := mustLoadKpMall(t), mustLoadKpMall(t)
+		findOp(t, newP, "mall.product.set_level_price").Readback = nil
+
+		ch := requireDiffChange(t, Diff(oldP, newP), KindOperation, "mall.product.set_level_price", diffActionModified)
+		if !ch.Breaking {
+			t.Fatalf("expected removing readback to be breaking: %+v", ch)
+		}
+	})
+
+	t.Run("removed_optimistic_lock_is_breaking", func(t *testing.T) {
+		oldP, newP := mustLoadKpMall(t), mustLoadKpMall(t)
+		findOp(t, newP, "mall.product.set_level_price").Commit.OptimisticLock = nil
+
+		ch := requireDiffChange(t, Diff(oldP, newP), KindOperation, "mall.product.set_level_price", diffActionModified)
+		if !ch.Breaking {
+			t.Fatalf("expected removing commit.optimistic_lock to be breaking: %+v", ch)
+		}
+	})
+
+	t.Run("safety_hardening_remains_non_breaking", func(t *testing.T) {
+		oldP, newP := mustLoadKpMall(t), mustLoadKpMall(t)
+		op := findOp(t, newP, "mall.product.create_basic")
+		op.Commit.Mode = "read_modify_write"
+		op.Commit.OptimisticLock = &OptimisticLock{Field: "version"}
+		op.Rules = append(op.Rules, RuleDef{ID: "r_extra_guard", Expr: "true", Message: "extra"})
+
+		ch := requireDiffChange(t, Diff(oldP, newP), KindOperation, "mall.product.create_basic", diffActionModified)
+		if ch.Breaking {
+			t.Fatalf("expected upgrading to read_modify_write + adding optimistic_lock + adding rule to be non-breaking: %+v", ch)
+		}
+	})
+}
+

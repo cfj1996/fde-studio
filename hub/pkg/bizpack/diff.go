@@ -199,6 +199,11 @@ func classifyOperationModify(oldOp, newOp Operation) (bool, string) {
 	reasons = append(reasons, detectOutputSchemaBreaking(oldOp.OutputSchema, newOp.OutputSchema, "")...)
 	reasons = append(reasons, detectEffectsBreaking(oldOp.Effects, newOp.Effects)...)
 	reasons = append(reasons, detectRequiresBreaking(oldOp.Requires, newOp.Requires)...)
+	reasons = append(reasons, detectCommitBreaking(oldOp.Commit, newOp.Commit)...)
+	reasons = append(reasons, detectRemovedRules(oldOp.Rules, newOp.Rules)...)
+	if oldOp.Readback != nil && newOp.Readback == nil {
+		reasons = append(reasons, "readback removed")
+	}
 	if len(reasons) > 0 {
 		return true, joinReasons(reasons)
 	}

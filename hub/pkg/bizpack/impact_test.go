@@ -485,3 +485,372 @@ func TestAnalyzeImpactPrecision(t *testing.T) {
 		assertSortedUnique(t, "Rules", rep.Rules)
 	})
 }
+
+func TestAnalyzeImpactSharedConflictSubjects(t *testing.T) {
+	addConflict := func(p *Pack, id, subject, evID string) {
+		p.Evidence = append(p.Evidence, Evidence{
+			APIVersion:   APIVersionV02,
+			Kind:         KindEvidence,
+			ID:           evID,
+			SourceType:   "code",
+			Material:     "kp-backend",
+			Locator:      EvidenceLocator{File: "src/Shared.java"},
+			ContentHash:  "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+			Reproducible: true,
+		})
+		p.Conflicts = append(p.Conflicts, Conflict{
+			APIVersion: APIVersionV02,
+			Kind:       KindConflict,
+			ID:         id,
+			Subject:    subject,
+			CodeSays:   ConflictClaim{Text: "code", Evidence: evID},
+			DocSays:    ConflictClaim{Text: "doc", Evidence: "mall.ev.level_price_doc"},
+			Default:    "code_wins",
+			Status:     "resolved",
+		})
+	}
+
+	t.Run("type_conflict_propagates_to_objects_requests_and_operations", func(t *testing.T) {
+		p := loadKpMallForImpact(t)
+		p.Shared[0].Types["PriceBundle"] = SchemaDef{
+			Type: "object",
+			Properties: map[string]SchemaDef{
+				"level": {Ref: "type:mall.Level"},
+			},
+		}
+		p.Requests = append(p.Requests, Request{
+			APIVersion: APIVersionV02,
+			Kind:       KindRequest,
+			ID:         "mall.pricing.quote",
+			Effect:     "read",
+			Method:     "GET",
+			Path:       "/admin/pricing/quote",
+			Params: &SchemaDef{
+				Type: "object",
+				Properties: map[string]SchemaDef{
+					"bundle": {Ref: "type:mall.PriceBundle"},
+				},
+			},
+		})
+		p.Operations = append(p.Operations, Operation{
+			APIVersion: APIVersionV02,
+			Kind:       KindOperation,
+			ID:         "mall.pricing.preview",
+			Role:       "get",
+			Title:      "报价预览",
+			Prepare: &PrepareSpec{
+				Steps: []PrepareStep{{ID: "q", Call: "mall.pricing.quote"}},
+			},
+		})
+		addConflict(p, "mall.cf.level_type", "type:mall.Level", "mall.ev.cf_level")
+		hashes := baselineEvidenceHashes(p)
+		hashes["mall.ev.cf_level"] = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+
+		rep := AnalyzeImpact(p, hashes, nil)
+		assertStringSliceEqual(t, "Type.Operations", rep.Operations, []string{
+			"mall.pricing.preview",
+			"mall.product.set_level_price",
+		})
+
+		// Missing evidence on type:mall.Money must hit objects & operations referencing mall.Money.
+		pMoney := loadKpMallForImpact(t)
+		addConflict(pMoney, "mall.cf.money_type", "type:mall.Money", "mall.ev.cf_money")
+		hMoney := baselineEvidenceHashes(pMoney)
+		delete(hMoney, "mall.ev.cf_money")
+		repMoney := AnalyzeImpact(pMoney, hMoney, nil)
+		assertStringSliceEqual(t, "Money.MissingEvidence", repMoney.MissingEvidence, []string{"mall.ev.cf_money"})
+		assertStringSliceEqual(t, "Money.Objects", repMoney.Objects, []string{"mall.product", "mall.sku"})
+		assertStringSliceEqual(t, "Money.Operations", repMoney.Operations, []string{
+			"mall.product.create_basic",
+			"mall.product.set_level_price",
+			"mall.product.set_tags",
+		})
+	})
+
+	t.Run("codec_conflict_propagates_via_mappings_and_cel_codec_calls", func(t *testing.T) {
+		p := loadKpMallForImpact(t)
+		p.Operations = append(p.Operations, Operation{
+			APIVersion: APIVersionV02,
+			Kind:       KindOperation,
+			ID:         "mall.audit.check_status",
+			Role:       "get",
+			Title:      "检查状态编解码",
+			OutputExpr: "codec_decode('mall.sale_status', 1)",
+		})
+		addConflict(p, "mall.cf.money_codec", "codec:mall.money_fen", "mall.ev.cf_money_codec")
+		hashes := baselineEvidenceHashes(p)
+		hashes["mall.ev.cf_money_codec"] = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+
+		rep := AnalyzeImpact(p, hashes, nil)
+		assertStringSliceEqual(t, "Codec.Objects", rep.Objects, []string{"mall.product"})
+		assertStringSliceEqual(t, "Codec.Operations", rep.Operations, []string{
+			"mall.product.create_basic",
+			"mall.product.set_level_price",
+			"mall.product.set_tags",
+		})
+
+		// Direct CEL codec_decode reference
+		p2 := loadKpMallForImpact(t)
+		p2.Operations = append(p2.Operations, Operation{
+			APIVersion: APIVersionV02,
+			Kind:       KindOperation,
+			ID:         "mall.audit.check_status",
+			Role:       "get",
+			Title:      "检查状态编解码",
+			OutputExpr: "codec_decode('mall.sale_status', 1)",
+		})
+		addConflict(p2, "mall.cf.status_codec", "codec:mall.sale_status", "mall.ev.cf_status_codec")
+		h2 := baselineEvidenceHashes(p2)
+		h2["mall.ev.cf_status_codec"] = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+		rep2 := AnalyzeImpact(p2, h2, nil)
+		assertStringSliceEqual(t, "CodecCEL.Operations", rep2.Operations, []string{
+			"mall.audit.check_status",
+			"mall.product.create_basic",
+			"mall.product.set_level_price",
+			"mall.product.set_tags",
+		})
+	})
+
+	t.Run("envelope_conflict_propagates_to_default_and_explicit_requests", func(t *testing.T) {
+		p := loadKpMallForImpact(t)
+		p.Shared[0].Envelopes["alt_env"] = EnvelopeDef{Success: "true", Data: "resp.body"}
+		p.Requests = append(p.Requests, Request{
+			APIVersion: APIVersionV02,
+			Kind:       KindRequest,
+			ID:         "mall.alt.ping",
+			Effect:     "read",
+			Method:     "GET",
+			Path:       "/admin/alt/ping",
+			Envelope:   "mall.alt_env",
+		})
+		p.Operations = append(p.Operations, Operation{
+			APIVersion: APIVersionV02,
+			Kind:       KindOperation,
+			ID:         "mall.alt.check",
+			Role:       "get",
+			Title:      "外部信封探测",
+			Prepare: &PrepareSpec{
+				Steps: []PrepareStep{{ID: "p", Call: "mall.alt.ping"}},
+			},
+		})
+		addConflict(p, "mall.cf.alt_env", "envelope:mall.alt_env", "mall.ev.cf_alt_env")
+		hashes := baselineEvidenceHashes(p)
+		hashes["mall.ev.cf_alt_env"] = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+
+		rep := AnalyzeImpact(p, hashes, nil)
+		assertStringSliceEqual(t, "ExplicitEnv.Operations", rep.Operations, []string{"mall.alt.check"})
+		assertStringSliceEqual(t, "ExplicitEnv.Objects", rep.Objects, []string{})
+
+		// Default envelope mall.kp affects operations using requests that inherit defaults.envelope,
+		// while leaving mall.alt.check (explicit mall.alt_env, no permission_keys) unaffected.
+		pDef := loadKpMallForImpact(t)
+		pDef.Shared[0].Envelopes["alt_env"] = EnvelopeDef{Success: "true", Data: "resp.body"}
+		pDef.Requests = append(pDef.Requests, Request{
+			APIVersion: APIVersionV02,
+			Kind:       KindRequest,
+			ID:         "mall.alt.ping",
+			Effect:     "read",
+			Method:     "GET",
+			Path:       "/admin/alt/ping",
+			Envelope:   "mall.alt_env",
+		})
+		pDef.Operations = append(pDef.Operations, Operation{
+			APIVersion: APIVersionV02,
+			Kind:       KindOperation,
+			ID:         "mall.alt.check",
+			Role:       "get",
+			Title:      "外部信封探测",
+			Prepare: &PrepareSpec{
+				Steps: []PrepareStep{{ID: "p", Call: "mall.alt.ping"}},
+			},
+		})
+		addConflict(pDef, "mall.cf.kp_env", "envelope:mall.kp", "mall.ev.cf_kp_env")
+		hDef := baselineEvidenceHashes(pDef)
+		hDef["mall.ev.cf_kp_env"] = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+		repDef := AnalyzeImpact(pDef, hDef, nil)
+		assertStringSliceEqual(t, "DefaultEnv.Operations", repDef.Operations, []string{
+			"mall.product.create_basic",
+			"mall.product.set_level_price",
+			"mall.product.set_tags",
+		})
+	})
+
+	t.Run("pagination_conflict_propagates_to_paginated_requests_and_operations", func(t *testing.T) {
+		p := loadKpMallForImpact(t)
+		p.Operations = append(p.Operations, Operation{
+			APIVersion: APIVersionV02,
+			Kind:       KindOperation,
+			ID:         "mall.product.list",
+			Object:     "mall.product",
+			Role:       "query",
+			Title:      "分页查商品",
+			Prepare: &PrepareSpec{
+				Steps: []PrepareStep{{ID: "page", Call: "mall.product.search"}},
+			},
+		})
+		addConflict(p, "mall.cf.kp_page", "pagination:mall.kp_post_page", "mall.ev.cf_kp_page")
+		hashes := baselineEvidenceHashes(p)
+		hashes["mall.ev.cf_kp_page"] = "sha256:7777777777777777777777777777777777777777777777777777777777777777"
+
+		rep := AnalyzeImpact(p, hashes, nil)
+		assertStringSliceEqual(t, "Pagination.Operations", rep.Operations, []string{"mall.product.list"})
+		assertStringSliceEqual(t, "Pagination.Objects", rep.Objects, []string{})
+	})
+}
+
+func TestAnalyzeImpactClosureAlignment(t *testing.T) {
+	setupMappingPack := func(t *testing.T) (*Pack, map[string]string) {
+		t.Helper()
+		p := loadKpMallForImpact(t)
+		p.Evidence = append(p.Evidence, Evidence{
+			APIVersion:   APIVersionV02,
+			Kind:         KindEvidence,
+			ID:           "mall.ev.custom_map",
+			SourceType:   "code",
+			Material:     "kp-backend",
+			Locator:      EvidenceLocator{File: "src/CustomMap.java"},
+			ContentHash:  "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			Reproducible: true,
+		})
+		p.Mappings = append(p.Mappings, Mapping{
+			APIVersion: APIVersionV02,
+			Kind:       KindMapping,
+			ID:         "mall.custom_wire",
+			Object:     "mall.category",
+			Fields:     map[string]FieldMapping{"id": {Wire: "cid"}},
+			Evidence:   []string{"mall.ev.custom_map"},
+		})
+		p.Shared[0].Exprs["encode_custom"] = ExprMacroDef{
+			Params: []ExprParamDef{{Name: "v", Type: "any"}},
+			Expr:   "mapping_encode('mall.custom_wire', v)",
+		}
+		hashes := baselineEvidenceHashes(p)
+		hashes["mall.ev.custom_map"] = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		return p, hashes
+	}
+
+	t.Run("request_expr_slots_mapping_and_macro_propagation", func(t *testing.T) {
+		slots := []struct {
+			name string
+			mut  func(*Request)
+		}{
+			{"path_params", func(r *Request) { r.Path = "/admin/x/{k}"; r.PathParams = map[string]string{"k": "mapping_encode('mall.custom_wire', params)"} }},
+			{"headers", func(r *Request) { r.Headers = map[string]string{"X-Enc": "encode_custom(params)"} }},
+			{"query", func(r *Request) { r.Query = map[string]string{"q": "mapping_decode('mall.custom_wire', params)"} }},
+			{"body_fields", func(r *Request) { r.Body = &RequestBody{Fields: map[string]string{"p": "encode_custom(params)"}} }},
+			{"body_raw_expr", func(r *Request) { r.Body = &RequestBody{RawExpr: "mapping_encode('mall.custom_wire', params)"} }},
+		}
+		for _, tc := range slots {
+			t.Run(tc.name, func(t *testing.T) {
+				p, hashes := setupMappingPack(t)
+				req := Request{
+					APIVersion: APIVersionV02,
+					Kind:       KindRequest,
+					ID:         "mall.slot.req",
+					Effect:     "read",
+					Method:     "GET",
+					Path:       "/admin/slot",
+				}
+				tc.mut(&req)
+				p.Requests = append(p.Requests, req)
+				p.Operations = append(p.Operations, Operation{
+					APIVersion: APIVersionV02,
+					Kind:       KindOperation,
+					ID:         "mall.slot.op",
+					Role:       "get",
+					Title:      "槽位操作",
+					Prepare:    &PrepareSpec{Steps: []PrepareStep{{ID: "s", Call: "mall.slot.req"}}},
+				})
+				rep := AnalyzeImpact(p, hashes, nil)
+				assertStringSliceEqual(t, tc.name+".Operations", rep.Operations, []string{"mall.slot.op"})
+			})
+		}
+	})
+
+	t.Run("upload_channel_value_set_object_bind_and_preserve_assert", func(t *testing.T) {
+		// 1) UploadChannel expr uses mapping via macro -> mall.product.create_basic
+		pUC, hUC := setupMappingPack(t)
+		pUC.UploadChannels[0].ObjectURLExpr = "encode_custom(resp)"
+		repUC := AnalyzeImpact(pUC, hUC, nil)
+		assertStringSliceEqual(t, "UCExpr.Operations", repUC.Operations, []string{"mall.product.create_basic"})
+
+		// 2) ValueSet expr uses mapping -> mall.product (Object) & mall.product.set_tags (Operation)
+		pVS, hVS := setupMappingPack(t)
+		pVS.ValueSets[0].ItemsExpr = "mapping_decode('mall.custom_wire', data)"
+		repVS := AnalyzeImpact(pVS, hVS, nil)
+		assertStringSliceEqual(t, "VSExpr.Objects", repVS.Objects, []string{"mall.product"})
+		assertStringSliceEqual(t, "VSExpr.Operations", repVS.Operations, []string{"mall.product.set_tags"})
+
+		// 3) Object.Relations.Bind uses mapping -> mall.product (Object) & its operations
+		pBind, hBind := setupMappingPack(t)
+		for i := range pBind.Objects {
+			if pBind.Objects[i].ID == "mall.product" {
+				rel := pBind.Objects[i].Relations["skus"]
+				rel.Bind = map[string]string{"product_id": "encode_custom(self)"}
+				pBind.Objects[i].Relations["skus"] = rel
+			}
+		}
+		repBind := AnalyzeImpact(pBind, hBind, nil)
+		assertStringSliceEqual(t, "ObjectBind.Objects", repBind.Objects, []string{"mall.product"})
+		assertStringSliceEqual(t, "ObjectBind.Operations", repBind.Operations, []string{
+			"mall.product.create_basic",
+			"mall.product.set_level_price",
+			"mall.product.set_tags",
+		})
+
+		// 4) Operation.Commit.PreserveAssert uses mapping (via macro) -> only set_tags
+		pPA, hPA := setupMappingPack(t)
+		for i := range pPA.Operations {
+			if pPA.Operations[i].ID == "mall.product.set_tags" {
+				pPA.Operations[i].Commit.PreserveAssert = append(
+					pPA.Operations[i].Commit.PreserveAssert,
+					"encode_custom(before) == encode_custom(after)",
+				)
+			}
+		}
+		repPA := AnalyzeImpact(pPA, hPA, nil)
+		assertStringSliceEqual(t, "PreserveAssert.Operations", repPA.Operations, []string{"mall.product.set_tags"})
+	})
+
+	t.Run("in_scope_relation_target_propagates_to_parent_object_and_ops_while_out_of_scope_does_not", func(t *testing.T) {
+		// mall.product -> relations.category -> mall.category (out_of_scope: false)
+		p := loadKpMallForImpact(t)
+		hashes := baselineEvidenceHashes(p)
+		hashes["mall.ev.category_entity"] = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+
+		rep := AnalyzeImpact(p, hashes, nil)
+		assertStringSliceEqual(t, "InScopeRel.Objects", rep.Objects, []string{"mall.category", "mall.product"})
+		assertStringSliceEqual(t, "InScopeRel.Operations", rep.Operations, []string{
+			"mall.product.create_basic",
+			"mall.product.set_level_price",
+			"mall.product.set_tags",
+		})
+
+		// mall.product -> relations.materials -> mall.material (out_of_scope: true) must NOT propagate to mall.product
+		pOut := loadKpMallForImpact(t)
+		pOut.Evidence = append(pOut.Evidence, Evidence{
+			APIVersion:   APIVersionV02,
+			Kind:         KindEvidence,
+			ID:           "mall.ev.material_entity",
+			SourceType:   "code",
+			Material:     "kp-backend",
+			Locator:      EvidenceLocator{File: "src/Material.java"},
+			ContentHash:  "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+			Reproducible: true,
+		})
+		pOut.Objects = append(pOut.Objects, Object{
+			APIVersion: APIVersionV02,
+			Kind:       KindObject,
+			ID:         "mall.material",
+			Identity:   ObjectIdentity{Key: "id"},
+			Evidence:   []string{"mall.ev.material_entity"},
+		})
+		hOut := baselineEvidenceHashes(pOut)
+		hOut["mall.ev.material_entity"] = "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+
+		repOut := AnalyzeImpact(pOut, hOut, nil)
+		assertStringSliceEqual(t, "OutOfScopeRel.Objects", repOut.Objects, []string{"mall.material"})
+		assertStringSliceEqual(t, "OutOfScopeRel.Operations", repOut.Operations, []string{})
+	})
+}
+
