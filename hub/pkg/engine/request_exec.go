@@ -303,10 +303,12 @@ func (r *RequestExecutor) applyHeadersAndContext(ctx context.Context, p Principa
 		profileID = r.pack.Manifest.Defaults.HeadersProfile
 	}
 	if profileID != "" {
-		if profile, ok := r.headersProfiles[profileID]; ok {
-			if err := r.evalHeadersInto(ctx, profile, evalVars, hdr); err != nil {
-				return err
-			}
+		profile, ok := r.headersProfiles[profileID]
+		if !ok {
+			return fmt.Errorf("engine: unknown headers_profile %q", profileID)
+		}
+		if err := r.evalHeadersInto(ctx, profile, evalVars, hdr); err != nil {
+			return err
 		}
 	}
 	for _, cp := range r.contextParams {

@@ -43,6 +43,9 @@ var (
 		"64:ff9b:1::/48",
 		"100::/64",
 		"2001:db8::/32",
+		"fec0::/10",
+		"2002::/16",
+		"2001::/32",
 	)
 )
 
@@ -274,6 +277,11 @@ func validatePathTemplate(pathTemplate string) error {
 			return fmt.Errorf("engine: request path template %q contains control or whitespace", pathTemplate)
 		}
 	}
+	for _, seg := range strings.Split(strings.TrimPrefix(pathTemplate, "/"), "/") {
+		if seg == "." || seg == ".." {
+			return fmt.Errorf("engine: request path template %q must not contain dot segment %q", pathTemplate, seg)
+		}
+	}
 	return nil
 }
 
@@ -295,6 +303,9 @@ func renderPathTemplate(pathTemplate string, pathParams map[string]string) (stri
 		rawBuf.WriteString(literal)
 
 		slot := pathTemplate[i+openIdx+1 : i+closeIdx]
+		if slot == "" || strings.ContainsAny(slot, "{}") {
+			return "", "", fmt.Errorf("engine: invalid slot %q in path template %q", slot, pathTemplate)
+		}
 		val, ok := pathParams[slot]
 		if !ok {
 			return "", "", fmt.Errorf("engine: missing value for path slot {%s}", slot)
@@ -311,8 +322,27 @@ func renderPathTemplate(pathTemplate string, pathParams map[string]string) (stri
 
 // isForbiddenHeader reports whether a header name must not be overridden by business declarations.
 func isForbiddenHeader(name string) bool {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "host", "authorization", "proxy-authorization", "cookie", "transfer-encoding", "content-length":
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if strings.HasPrefix(lower, "x-forwarded-") {
+		return true
+	}
+	switch lower {
+	case "host", "authorization", "proxy-authorization", "cookie",
+		"transfer-encoding", "content-length",
+		"x-real-ip", "forwarded", "connection", "keep-alive",
+		"proxy-connection", "te", "upgrade":
+		return true
+	default:
+		return false
+	}
+}
+
+func isRFC7230TokenChar(b byte) bool {
+	if (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') {
+		return true
+	}
+	switch b {
+	case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
 		return true
 	default:
 		return false
@@ -320,16 +350,19 @@ func isForbiddenHeader(name string) bool {
 }
 
 func validateHeaderKV(name, val string) error {
-	if strings.TrimSpace(name) == "" {
+	if len(name) == 0 {
 		return errors.New("engine: header name must not be empty")
 	}
-	for _, r := range name {
-		if unicode.IsControl(r) || unicode.IsSpace(r) {
-			return fmt.Errorf("engine: invalid header name %q", name)
+	for i := 0; i < len(name); i++ {
+		if !isRFC7230TokenChar(name[i]) {
+			return fmt.Errorf("engine: invalid RFC 7230 header name %q", name)
 		}
 	}
-	if strings.ContainsAny(val, "\r\n\x00") {
-		return fmt.Errorf("engine: header %q value contains forbidden control characters", name)
+	for i := 0; i < len(val); i++ {
+		b := val[i]
+		if (b < 0x20 && b != '\t') || b == 0x7f {
+			return fmt.Errorf("engine: header %q value contains forbidden control byte 0x%02x", name, b)
+		}
 	}
 	return nil
 }

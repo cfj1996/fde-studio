@@ -7,12 +7,16 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/cfj1996/fde-studio/hub/pkg/bizpack"
 )
 
 func (r *RequestExecutor) processResponse(ctx context.Context, req *bizpack.Request, status int, headers http.Header, rawBody []byte) (*RequestResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	decodedBody, isJSON := decodeJSONBody(rawBody, headers.Get("Content-Type"))
 	data, err := r.evaluateEnvelope(ctx, req, status, headers, decodedBody, isJSON)
 	if err != nil {
@@ -25,22 +29,31 @@ func (r *RequestExecutor) processResponse(ctx context.Context, req *bizpack.Requ
 		}
 	}
 	if req.Pagination != "" {
-		if pg, ok := r.paginations[req.Pagination]; ok {
-			origData := data
-			if pg.TotalExpr != "" {
-				if tv, err := r.eval.Eval(ctx, pg.TotalExpr, map[string]any{"data": origData}); err == nil {
-					if total, ok := asInt64(tv); ok {
-						res.Total = &total
-					}
+		pg, ok := r.paginations[req.Pagination]
+		if !ok {
+			return nil, fmt.Errorf("engine: unknown pagination %q", req.Pagination)
+		}
+		origData := data
+		if pg.TotalExpr != "" {
+			tv, err := r.eval.Eval(ctx, pg.TotalExpr, map[string]any{"data": origData})
+			if err != nil && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if err == nil {
+				if total, ok := asInt64(tv); ok {
+					res.Total = &total
 				}
 			}
-			if pg.ItemsExpr != "" {
-				itemsVal, err := r.eval.Eval(ctx, pg.ItemsExpr, map[string]any{"data": origData})
-				if err != nil {
-					return nil, &UpstreamError{Category: ErrSchemaDrift, Status: status, Message: fmt.Sprintf("pagination items_expr failed: %v", err)}
+		}
+		if pg.ItemsExpr != "" {
+			itemsVal, err := r.eval.Eval(ctx, pg.ItemsExpr, map[string]any{"data": origData})
+			if err != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
 				}
-				data = itemsVal
+				return nil, &UpstreamError{Category: ErrSchemaDrift, Status: status, Message: fmt.Sprintf("pagination items_expr failed: %v", err)}
 			}
+			data = itemsVal
 		}
 	}
 	decoded, targetObjID, err := r.decodeResponseData(req, status, data)
@@ -81,16 +94,31 @@ func (r *RequestExecutor) evaluateEnvelope(ctx context.Context, req *bizpack.Req
 	}
 	vars := map[string]any{"resp": respMap}
 	okSuccess, successErr := r.eval.EvalBool(ctx, envDef.Success, vars)
+	if successErr != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if successErr == nil && okSuccess {
+		if strings.TrimSpace(envDef.Data) == "" {
+			return decodedBody, nil
+		}
 		dataVal, err := r.eval.Eval(ctx, envDef.Data, vars)
 		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			return nil, &UpstreamError{Category: ErrSchemaDrift, Status: status, Message: fmt.Sprintf("envelope data expr failed: %v", err)}
 		}
 		return dataVal, nil
 	}
 	msg := r.extractEnvelopeErrorMessage(ctx, envDef.Error, vars, status, successErr)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	for _, rule := range envDef.Errors {
 		matched, err := r.eval.EvalBool(ctx, rule.When, vars)
+		if err != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if err == nil && matched {
 			return nil, &UpstreamError{
 				Category:  ErrorCategory(rule.Category),
@@ -182,8 +210,7 @@ func headersToAnyMap(h http.Header) map[string]any {
 }
 
 // decodeJSONPreservingNumbers parses raw JSON using json.Number and converts exact integer
-// literals to int64 so 64-bit IDs and bizpack.Registry.DecodeObject integer codecs never suffer
-// float64 loss or type rejection.
+// literals to int64/uint64 (or preserves json.Number on overflow) without float64 degradation.
 func decodeJSONPreservingNumbers(raw []byte) (any, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, io.EOF
@@ -202,6 +229,9 @@ func decodeJSONPreservingNumbers(raw []byte) (any, error) {
 }
 
 func decodeJSONBody(raw []byte, contentType string) (any, bool) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil, false
+	}
 	val, err := decodeJSONPreservingNumbers(raw)
 	if err != nil {
 		return string(raw), false
@@ -226,11 +256,15 @@ func normalizeJSONValue(v any) any {
 			if i, err := tv.Int64(); err == nil {
 				return i
 			}
+			if u, err := strconv.ParseUint(raw, 10, 64); err == nil {
+				return u
+			}
+			return tv
 		}
 		if f, err := tv.Float64(); err == nil {
 			return f
 		}
-		return raw
+		return tv
 	case map[string]any:
 		for k, elem := range tv {
 			tv[k] = normalizeJSONValue(elem)

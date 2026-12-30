@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"sort"
 	"strconv"
@@ -91,14 +92,24 @@ func (r *RequestExecutor) evalStringMap(ctx context.Context, exprs map[string]st
 }
 
 func (r *RequestExecutor) buildRequestBody(ctx context.Context, req *bizpack.Request, rawParams, evalVars map[string]any, idempotencyKey string, qVals url.Values) ([]byte, string, error) {
-	pg, hasPG := r.paginations[req.Pagination]
+	var pg bizpack.PaginationDef
+	var hasPG bool
+	if req.Pagination != "" {
+		pg, hasPG = r.paginations[req.Pagination]
+		if !hasPG {
+			return nil, "", fmt.Errorf("engine: unknown pagination %q", req.Pagination)
+		}
+	}
 	if hasPG && strings.EqualFold(pg.In, "query") {
 		for k, v := range r.computePaginationFields(pg, rawParams) {
 			qVals.Set(k, formatScalarString(v))
 		}
 	}
 	pgInBody := hasPG && strings.EqualFold(pg.In, "body")
-	if req.Body == nil && !pgInBody {
+	needsBodyIdem := req.Idempotency != nil &&
+		strings.EqualFold(strings.TrimSpace(req.Idempotency.Mode), "body_field") &&
+		idempotencyKey != "" && req.Idempotency.Key != ""
+	if req.Body == nil && !pgInBody && !needsBodyIdem {
 		return nil, "", nil
 	}
 	ct := strings.ToLower(strings.TrimSpace(req.ContentType))
@@ -106,17 +117,7 @@ func (r *RequestExecutor) buildRequestBody(ctx context.Context, req *bizpack.Req
 		ct = "json"
 	}
 	if req.Body != nil && strings.TrimSpace(req.Body.RawExpr) != "" {
-		val, err := r.eval.Eval(ctx, req.Body.RawExpr, evalVars)
-		if err != nil {
-			return nil, "", fmt.Errorf("engine: eval body.raw_expr: %w", err)
-		}
-		if m, ok := val.(map[string]any); ok {
-			m = deepCloneMap(m)
-			r.injectBodyIdempotency(req, m, idempotencyKey)
-			val = m
-		}
-		raw, err := json.Marshal(val)
-		return raw, "application/json", err
+		return r.buildRawExprBody(ctx, req, pg, pgInBody, needsBodyIdem, rawParams, evalVars, idempotencyKey)
 	}
 	bodyMap := make(map[string]any)
 	if req.Body != nil {
@@ -139,7 +140,42 @@ func (r *RequestExecutor) buildRequestBody(ctx context.Context, req *bizpack.Req
 			bodyMap[k] = v
 		}
 	}
-	r.injectBodyIdempotency(req, bodyMap, idempotencyKey)
+	if needsBodyIdem {
+		if err := injectBodyIdempotency(req.Idempotency.Key, bodyMap, idempotencyKey); err != nil {
+			return nil, "", err
+		}
+	}
+	return encodeBodyMap(ct, bodyMap)
+}
+
+func (r *RequestExecutor) buildRawExprBody(ctx context.Context, req *bizpack.Request, pg bizpack.PaginationDef, pgInBody, needsBodyIdem bool, rawParams, evalVars map[string]any, idempotencyKey string) ([]byte, string, error) {
+	val, err := r.eval.Eval(ctx, req.Body.RawExpr, evalVars)
+	if err != nil {
+		return nil, "", fmt.Errorf("engine: eval body.raw_expr: %w", err)
+	}
+	if pgInBody || needsBodyIdem {
+		m, ok := val.(map[string]any)
+		if !ok {
+			return nil, "", fmt.Errorf("engine: body.raw_expr must evaluate to object map when body pagination or body_field idempotency is enabled, got %T", val)
+		}
+		m = deepCloneMap(m)
+		if pgInBody {
+			for k, v := range r.computePaginationFields(pg, rawParams) {
+				m[k] = v
+			}
+		}
+		if needsBodyIdem {
+			if err := injectBodyIdempotency(req.Idempotency.Key, m, idempotencyKey); err != nil {
+				return nil, "", err
+			}
+		}
+		val = m
+	}
+	raw, err := json.Marshal(val)
+	return raw, "application/json", err
+}
+
+func encodeBodyMap(ct string, bodyMap map[string]any) ([]byte, string, error) {
 	if ct == "form" {
 		form := url.Values{}
 		for _, k := range sortedStringKeys(bodyMap) {
@@ -153,10 +189,15 @@ func (r *RequestExecutor) buildRequestBody(ctx context.Context, req *bizpack.Req
 	return raw, "application/json", err
 }
 
-func (r *RequestExecutor) injectBodyIdempotency(req *bizpack.Request, bodyMap map[string]any, idempotencyKey string) {
-	if req.Idempotency != nil && strings.EqualFold(strings.TrimSpace(req.Idempotency.Mode), "body_field") && idempotencyKey != "" && req.Idempotency.Key != "" {
-		bodyMap[req.Idempotency.Key] = idempotencyKey
+func injectBodyIdempotency(key string, bodyMap map[string]any, idempotencyKey string) error {
+	if existing, exists := bodyMap[key]; exists && existing != nil {
+		existingStr := strings.TrimSpace(formatScalarString(existing))
+		if existingStr != "" && existingStr != idempotencyKey {
+			return fmt.Errorf("engine: body idempotency field %q already set to conflicting value", key)
+		}
 	}
+	bodyMap[key] = idempotencyKey
+	return nil
 }
 
 func (r *RequestExecutor) computePaginationFields(pg bizpack.PaginationDef, rawParams map[string]any) map[string]any {
@@ -267,16 +308,22 @@ func asInt64(v any) (int64, bool) {
 	case int32:
 		return int64(tv), true
 	case uint:
+		if uint64(tv) > math.MaxInt64 {
+			return 0, false
+		}
 		return int64(tv), true
 	case uint64:
+		if tv > math.MaxInt64 {
+			return 0, false
+		}
 		return int64(tv), true
 	case uint32:
 		return int64(tv), true
 	case float64:
-		if float64(int64(tv)) == tv {
-			return int64(tv), true
+		if math.IsNaN(tv) || math.IsInf(tv, 0) || tv < math.MinInt64 || tv >= float64(1<<63) || math.Trunc(tv) != tv {
+			return 0, false
 		}
-		return 0, false
+		return int64(tv), true
 	case json.Number:
 		if n, err := tv.Int64(); err == nil {
 			return n, true
