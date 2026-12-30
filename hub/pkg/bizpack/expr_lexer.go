@@ -171,6 +171,9 @@ func scanCELPunct(src string, i int) (string, int) {
 }
 
 func renderCELTokens(toks []celToken) (string, error) {
+	if len(toks) > maxExpandedTokens {
+		return "", newExprLimitErrorf("expanded expression exceeds token cap (%d)", maxExpandedTokens)
+	}
 	var b strings.Builder
 	for i, tk := range toks {
 		if i > 0 && needsTokenSpace(toks[i-1], tk) {
@@ -205,25 +208,13 @@ func isStructuralPunct(p string) bool {
 	}
 }
 
-func isIdentStart(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
-}
-
-func isIdentPart(c byte) bool {
-	return isIdentStart(c) || (c >= '0' && c <= '9')
-}
-
+func isIdentStart(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' }
+func isIdentPart(c byte) bool  { return isIdentStart(c) || (c >= '0' && c <= '9') }
 func isHexDigit(c byte) bool {
 	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
-
-func isPunct(tk celToken, want string) bool {
-	return tk.kind == tokPunct && tk.text == want
-}
-
-func isPrecededByDot(toks []celToken, idx int) bool {
-	return idx > 0 && isPunct(toks[idx-1], ".")
-}
+func isPunct(tk celToken, want string) bool    { return tk.kind == tokPunct && tk.text == want }
+func isPrecededByDot(t []celToken, i int) bool { return i > 0 && isPunct(t[i-1], ".") }
 
 func collectQualifiedChain(toks []celToken, start int) (string, int) {
 	var b strings.Builder
@@ -308,10 +299,11 @@ func estimateTokensBytes(toks []celToken) int {
 }
 
 func alphaRenameAndCheckFreeVars(toks []celToken, allowedParams map[string]bool, hygPrefix, macroID string) ([]celToken, error) {
-	return rewriteMacroScope(toks, allowedParams, nil, hygPrefix, macroID)
+	seq := 0
+	return rewriteMacroScope(toks, allowedParams, nil, hygPrefix, &seq, macroID)
 }
 
-func rewriteMacroScope(toks []celToken, allowedParams map[string]bool, bound map[string]string, hygPrefix, macroID string) ([]celToken, error) {
+func rewriteMacroScope(toks []celToken, allowedParams map[string]bool, bound map[string]string, hygPrefix string, seq *int, macroID string) ([]celToken, error) {
 	out := make([]celToken, 0, len(toks))
 	for i := 0; i < len(toks); {
 		if isPrecededByDot(toks, i) && toks[i].kind == tokIdent && isComprehensionMethod(toks[i].text) &&
@@ -328,8 +320,9 @@ func rewriteMacroScope(toks []celToken, allowedParams map[string]bool, bound map
 				}
 				out = append(out, toks[i], celToken{kind: tokPunct, text: "("})
 				for bIdx := 0; bIdx < binderCount; bIdx++ {
+					*seq++
 					orig := compArgs[bIdx][0].text
-					fresh := fmt.Sprintf("%s%d_%s", hygPrefix, i, orig)
+					fresh := fmt.Sprintf("%s%d_%s", hygPrefix, *seq, orig)
 					childBound[orig] = fresh
 					if bIdx > 0 {
 						out = append(out, celToken{kind: tokPunct, text: ","})
@@ -338,7 +331,7 @@ func rewriteMacroScope(toks []celToken, allowedParams map[string]bool, bound map
 				}
 				for aIdx := binderCount; aIdx < len(compArgs); aIdx++ {
 					out = append(out, celToken{kind: tokPunct, text: ","})
-					rewritten, err := rewriteMacroScope(compArgs[aIdx], allowedParams, childBound, hygPrefix, macroID)
+					rewritten, err := rewriteMacroScope(compArgs[aIdx], allowedParams, childBound, hygPrefix, seq, macroID)
 					if err != nil {
 						return nil, err
 					}
@@ -352,8 +345,7 @@ func rewriteMacroScope(toks []celToken, allowedParams map[string]bool, bound map
 
 		tk := toks[i]
 		if tk.kind == tokIdent && !isPrecededByDot(toks, i) {
-			isFuncCall := i+1 < len(toks) && isPunct(toks[i+1], "(")
-			if !isFuncCall {
+			if !(i+1 < len(toks) && isPunct(toks[i+1], "(")) {
 				if fresh, ok := bound[tk.text]; ok {
 					out = append(out, celToken{kind: tokIdent, text: fresh})
 					i++
@@ -402,10 +394,7 @@ func comprehensionBinderCount(method string, args [][]celToken) int {
 }
 
 func isValidMacroParamIdent(name string) bool {
-	if name == "" || isCELReservedWord(name) {
-		return false
-	}
-	if !isIdentStart(name[0]) {
+	if name == "" || isCELReservedWord(name) || !isIdentStart(name[0]) {
 		return false
 	}
 	for i := 1; i < len(name); i++ {
@@ -417,12 +406,7 @@ func isValidMacroParamIdent(name string) bool {
 }
 
 func isCELReservedWord(s string) bool {
-	switch s {
-	case "true", "false", "null", "in":
-		return true
-	default:
-		return false
-	}
+	return s == "true" || s == "false" || s == "null" || s == "in"
 }
 
 func isCELKeywordOrStdType(s string) bool {
@@ -440,7 +424,7 @@ func isBuiltinOrKeyword(s string) bool {
 		return true
 	}
 	switch s {
-	case "has", "size", "duration", "timestamp", "dyn",
+	case "has", "_has_path", "size", "duration", "timestamp", "dyn",
 		"decimal", "decimal_cmp", "is_json",
 		"codec_encode", "codec_decode", "mapping_encode", "mapping_decode",
 		"tree_flatten", "matrix_cartesian", "list_merge_by_key":

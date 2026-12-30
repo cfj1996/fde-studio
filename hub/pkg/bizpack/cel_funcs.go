@@ -1,35 +1,42 @@
 package bizpack
 
 import (
-	"encoding/json"
 	"fmt"
 	"reflect"
-	"strings"
 
 	"github.com/google/cel-go/cel"
 	"github.com/google/cel-go/common/operators"
 	"github.com/google/cel-go/common/types"
 	"github.com/google/cel-go/common/types/ref"
 	"github.com/google/cel-go/common/types/traits"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 const (
 	// MaxTreeFlattenNodes caps total visited nodes in tree_flatten to prevent CPU/memory exhaustion.
 	MaxTreeFlattenNodes = 5000
+	// MaxTreeFlattenDepth caps maximum tree depth in tree_flatten.
+	MaxTreeFlattenDepth = 64
 	// MaxCartesianCombinations caps total generated SKU combinations in matrix_cartesian.
 	MaxCartesianCombinations = 500
 	// MaxMergeListItems caps input list sizes in list_merge_by_key.
 	MaxMergeListItems = 5000
+
+	maxNativeConvertDepth = 64
+	maxNativeConvertElems = 100000
 )
 
 var (
-	celDecimalType = cel.OpaqueType("bizpack.Decimal").WithTraits(traits.ComparerType)
-	goDecimalType  = reflect.TypeOf(Decimal{})
-	goStringType   = reflect.TypeOf("")
-	goAnyType      = reflect.TypeOf((*any)(nil)).Elem()
-	celDynMapType  = cel.MapType(cel.StringType, cel.DynType)
-	celDynListType = cel.ListType(cel.DynType)
-	celMapListType = cel.ListType(celDynMapType)
+	celDecimalType    = cel.OpaqueType("bizpack.Decimal").WithTraits(traits.ComparerType)
+	goDecimalType     = reflect.TypeOf(Decimal{})
+	goDecimalPtrType  = reflect.TypeOf((*Decimal)(nil))
+	goStringType      = reflect.TypeOf("")
+	goAnyType         = reflect.TypeOf((*any)(nil)).Elem()
+	goStructPBValType = reflect.TypeOf((*structpb.Value)(nil))
+	celDynMapType     = cel.MapType(cel.StringType, cel.DynType)
+	celDynListType    = cel.ListType(cel.DynType)
+	celStringListType = cel.ListType(cel.StringType)
+	celMapListType    = cel.ListType(celDynMapType)
 )
 
 // celDecimalVal wraps Decimal as an exact-precision comparable CEL ref.Val.
@@ -41,8 +48,13 @@ func (d celDecimalVal) ConvertToNative(typeDesc reflect.Type) (any, error) {
 	switch {
 	case typeDesc == nil || typeDesc == goDecimalType || typeDesc == goAnyType:
 		return d.val, nil
+	case typeDesc == goDecimalPtrType:
+		cp := cloneValue(d.val).(Decimal)
+		return &cp, nil
 	case typeDesc == goStringType:
 		return d.val.String(), nil
+	case typeDesc == goStructPBValType:
+		return structpb.NewStringValue(d.val.String()), nil
 	case typeDesc.Kind() == reflect.Interface && goDecimalType.Implements(typeDesc):
 		return d.val, nil
 	default:
@@ -125,6 +137,18 @@ func isCELNull(v ref.Val) bool {
 }
 
 func celValToNative(v ref.Val) (any, error) {
+	elems := 0
+	return celValToNativeBounded(v, 0, &elems)
+}
+
+func celValToNativeBounded(v ref.Val, depth int, elems *int) (any, error) {
+	if depth > maxNativeConvertDepth {
+		return nil, fmt.Errorf("value nesting depth exceeds limit %d", maxNativeConvertDepth)
+	}
+	*elems++
+	if *elems > maxNativeConvertElems {
+		return nil, fmt.Errorf("value element count exceeds limit %d", maxNativeConvertElems)
+	}
 	if isCELNull(v) {
 		return nil, nil
 	}
@@ -144,23 +168,29 @@ func celValToNative(v ref.Val) (any, error) {
 	case types.Bytes:
 		return []byte(tv), nil
 	case traits.Mapper:
-		return celMapperToNative(tv)
+		return celMapperToNativeBounded(tv, depth+1, elems)
 	case traits.Lister:
-		return celListerToNative(tv)
+		return celListerToNativeBounded(tv, depth+1, elems)
 	default:
 		return v.Value(), nil
 	}
 }
 
-func celListerToNative(l traits.Lister) ([]any, error) {
+func celListerToNativeBounded(l traits.Lister, depth int, elems *int) ([]any, error) {
+	if depth > maxNativeConvertDepth {
+		return nil, fmt.Errorf("value nesting depth exceeds limit %d", maxNativeConvertDepth)
+	}
 	sz, ok := l.Size().(types.Int)
 	if !ok {
 		return nil, fmt.Errorf("invalid list size")
 	}
 	n := int(sz)
+	if *elems+n > maxNativeConvertElems {
+		return nil, fmt.Errorf("value element count exceeds limit %d", maxNativeConvertElems)
+	}
 	out := make([]any, n)
 	for i := 0; i < n; i++ {
-		elem, err := celValToNative(l.Get(types.Int(i)))
+		elem, err := celValToNativeBounded(l.Get(types.Int(i)), depth, elems)
 		if err != nil {
 			return nil, err
 		}
@@ -169,32 +199,37 @@ func celListerToNative(l traits.Lister) ([]any, error) {
 	return out, nil
 }
 
-func celMapperToNative(m traits.Mapper) (map[string]any, error) {
+func celMapperToNativeBounded(m traits.Mapper, depth int, elems *int) (map[string]any, error) {
+	if depth > maxNativeConvertDepth {
+		return nil, fmt.Errorf("value nesting depth exceeds limit %d", maxNativeConvertDepth)
+	}
 	sz, ok := m.Size().(types.Int)
 	if !ok {
 		return nil, fmt.Errorf("invalid map size")
 	}
-	out := make(map[string]any, int(sz))
+	n := int(sz)
+	if *elems+n > maxNativeConvertElems {
+		return nil, fmt.Errorf("value element count exceeds limit %d", maxNativeConvertElems)
+	}
+	out := make(map[string]any, n)
 	it := m.Iterator()
 	for it.HasNext() == types.True {
 		kVal := it.Next()
-		ks, ok := kVal.(types.String)
-		if !ok {
-			rawKey, err := celValToNative(kVal)
+		var keyStr string
+		if ks, ok := kVal.(types.String); ok {
+			keyStr = string(ks)
+		} else {
+			rawKey, err := celValToNativeBounded(kVal, depth, elems)
 			if err != nil {
 				return nil, err
 			}
-			out[fmt.Sprint(rawKey)], err = celValToNative(m.Get(kVal))
-			if err != nil {
-				return nil, err
-			}
-			continue
+			keyStr = fmt.Sprint(rawKey)
 		}
-		val, err := celValToNative(m.Get(kVal))
+		val, err := celValToNativeBounded(m.Get(kVal), depth, elems)
 		if err != nil {
 			return nil, err
 		}
-		out[string(ks)] = val
+		out[keyStr] = val
 	}
 	return out, nil
 }
@@ -282,7 +317,17 @@ func celDecimalCmpFuncOpt() cel.EnvOption {
 	return cel.Function("decimal_cmp",
 		cel.Overload("decimal_cmp_decimal", []*cel.Type{celDecimalType, celDecimalType}, cel.IntType,
 			cel.BinaryBinding(func(lhs, rhs ref.Val) ref.Val {
-				return lhs.(celDecimalVal).Compare(rhs)
+				if types.IsUnknownOrError(lhs) {
+					return lhs
+				}
+				if types.IsUnknownOrError(rhs) {
+					return rhs
+				}
+				ld, ok := lhs.(celDecimalVal)
+				if !ok {
+					return types.MaybeNoSuchOverloadErr(lhs)
+				}
+				return ld.Compare(rhs)
 			})),
 		cel.Overload("decimal_cmp_string", []*cel.Type{cel.StringType, cel.StringType}, cel.IntType,
 			cel.BinaryBinding(func(lhs, rhs ref.Val) ref.Val {
@@ -302,100 +347,6 @@ func celDecimalCmpFuncOpt() cel.EnvOption {
 				return types.Int(d1.Cmp(d2))
 			})),
 	)
-}
-
-func celIsJSONFuncOpt() cel.EnvOption {
-	return cel.Function("is_json",
-		cel.Overload("is_json_dyn", []*cel.Type{cel.DynType}, cel.BoolType,
-			cel.UnaryBinding(evalIsJSON)),
-	)
-}
-
-func evalIsJSON(arg ref.Val) ref.Val {
-	if types.IsUnknownOrError(arg) {
-		return arg
-	}
-	if isCELNull(arg) {
-		return types.False
-	}
-	native, err := celValToNative(arg)
-	if err != nil || native == nil {
-		return types.False
-	}
-	switch v := native.(type) {
-	case map[string]any:
-		return types.Bool(isRespMapJSON(v))
-	case string:
-		trimmed := strings.TrimSpace(v)
-		return types.Bool(trimmed != "" && json.Valid([]byte(trimmed)))
-	case []byte:
-		trimmed := strings.TrimSpace(string(v))
-		return types.Bool(trimmed != "" && json.Valid([]byte(trimmed)))
-	default:
-		return types.False
-	}
-}
-
-func isRespMapJSON(resp map[string]any) bool {
-	if explicit, ok := resp["is_json"].(bool); ok {
-		return explicit
-	}
-	ct, hasCT := extractRespContentType(resp)
-	if hasCT && !strings.Contains(strings.ToLower(ct), "json") {
-		return false
-	}
-	body, hasBody := resp["body"]
-	if !hasBody || body == nil {
-		return false
-	}
-	switch b := body.(type) {
-	case map[string]any, []any:
-		return true
-	case string:
-		if !hasCT {
-			return false
-		}
-		trimmed := strings.TrimSpace(b)
-		return trimmed != "" && json.Valid([]byte(trimmed))
-	case []byte:
-		if !hasCT {
-			return false
-		}
-		trimmed := strings.TrimSpace(string(b))
-		return trimmed != "" && json.Valid([]byte(trimmed))
-	default:
-		return hasCT
-	}
-}
-
-func extractRespContentType(resp map[string]any) (string, bool) {
-	if ct, ok := resp["content_type"].(string); ok && strings.TrimSpace(ct) != "" {
-		return ct, true
-	}
-	hdrs, ok := resp["headers"].(map[string]any)
-	if !ok {
-		return "", false
-	}
-	for k, v := range hdrs {
-		if !strings.EqualFold(k, "content-type") {
-			continue
-		}
-		switch hv := v.(type) {
-		case string:
-			if strings.TrimSpace(hv) != "" {
-				return hv, true
-			}
-		case []any:
-			if len(hv) > 0 {
-				return fmt.Sprint(hv[0]), true
-			}
-		case []string:
-			if len(hv) > 0 {
-				return hv[0], true
-			}
-		}
-	}
-	return "", false
 }
 
 func celCodecFuncOpt(fnName string, reg *Registry, encode bool) cel.EnvOption {

@@ -1,6 +1,7 @@
 package bizpack
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/big"
 	"strings"
@@ -221,4 +222,27 @@ func (d Decimal) ScaleByInt(factor int64) (int64, error) {
 		return 0, fmt.Errorf("bizpack: decimal %q scaled by %d overflows int64", d.String(), factor)
 	}
 	return num.Int64(), nil
+}
+
+// MarshalJSON serializes Decimal as an exact base-10 JSON string (never "{}" or float).
+func (d Decimal) MarshalJSON() ([]byte, error) {
+	return json.Marshal(d.String())
+}
+
+// UnmarshalJSON parses Decimal strictly from a quoted JSON decimal string, rejecting floats/numbers/null/objects.
+func (d *Decimal) UnmarshalJSON(data []byte) error {
+	trimmed := strings.TrimSpace(string(data))
+	if len(trimmed) < 2 || trimmed[0] != '"' || trimmed[len(trimmed)-1] != '"' {
+		return fmt.Errorf("bizpack: Decimal JSON value must be a quoted decimal string, got %s", trimmed)
+	}
+	var raw string
+	if err := json.Unmarshal([]byte(trimmed), &raw); err != nil {
+		return fmt.Errorf("bizpack: invalid Decimal JSON string: %w", err)
+	}
+	parsed, err := ParseDecimal(raw)
+	if err != nil {
+		return err
+	}
+	*d = parsed
+	return nil
 }

@@ -2,16 +2,12 @@ package bizpack
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/cel-go/cel"
-	"github.com/google/cel-go/common"
-	celast "github.com/google/cel-go/common/ast"
-	"github.com/google/cel-go/common/operators"
 	"github.com/google/cel-go/common/types"
 	"github.com/google/cel-go/common/types/ref"
-	"github.com/google/cel-go/common/types/traits"
-	"github.com/google/cel-go/parser"
 )
 
 func celTreeFlattenFuncOpt() cel.EnvOption {
@@ -50,6 +46,9 @@ func flattenTreeNodes(roots []any, childrenField string) ([]any, error) {
 	visited := 0
 	var walk func(nodes []any, depth int, ancIDs, ancNames []string) error
 	walk = func(nodes []any, depth int, ancIDs, ancNames []string) error {
+		if len(nodes) > 0 && depth > MaxTreeFlattenDepth {
+			return fmt.Errorf("tree depth %d exceeds limit %d", depth, MaxTreeFlattenDepth)
+		}
 		for _, raw := range nodes {
 			visited++
 			if visited > MaxTreeFlattenNodes {
@@ -64,6 +63,9 @@ func flattenTreeNodes(roots []any, childrenField string) ([]any, error) {
 				return err
 			}
 			idStr := pickMapString(nodeMap, "id", "value")
+			if idStr != "" && slices.Contains(ancIDs, idStr) {
+				return fmt.Errorf("ancestor cycle detected at node id %q", idStr)
+			}
 			nameStr := pickMapString(nodeMap, "name", "label", "title")
 			pathIDs := append(append([]string(nil), ancIDs...), idStr)
 			pathNames := append(append([]string(nil), ancNames...), nameStr)
@@ -328,60 +330,4 @@ func mergeListsByKey(oldList, newList []any, keyField string) ([]any, error) {
 		out = append(out, merged)
 	}
 	return out, nil
-}
-
-func celSafeHasOptions() []cel.EnvOption {
-	return []cel.EnvOption{
-		cel.Function("_has_target",
-			cel.Overload("_has_target_dyn", []*cel.Type{cel.DynType}, cel.BoolType,
-				cel.UnaryBinding(func(arg ref.Val) ref.Val {
-					if types.IsUnknownOrError(arg) {
-						return arg
-					}
-					if isCELNull(arg) {
-						return types.False
-					}
-					if _, ok := arg.(traits.Mapper); ok {
-						return types.True
-					}
-					if _, ok := arg.(traits.FieldTester); ok {
-						return types.True
-					}
-					return types.False
-				}))),
-		cel.Macros(safeChainedHasMacro()),
-	}
-}
-
-func safeChainedHasMacro() cel.Macro {
-	return parser.NewGlobalMacro(operators.Has, 1, func(eh parser.ExprHelper, _ celast.Expr, args []celast.Expr) (celast.Expr, *common.Error) {
-		if len(args) != 1 || args[0].Kind() != celast.SelectKind {
-			return nil, eh.NewError(args[0].ID(), "invalid argument to has() macro")
-		}
-		var fields []string
-		curr := args[0]
-		for curr.Kind() == celast.SelectKind {
-			sel := curr.AsSelect()
-			fields = append(fields, sel.FieldName())
-			curr = sel.Operand()
-		}
-		var result celast.Expr
-		prefix := curr
-		for i := len(fields) - 1; i >= 0; i-- {
-			f := fields[i]
-			stepCheck := eh.NewCall(operators.LogicalAnd,
-				eh.NewCall("_has_target", eh.Copy(prefix)),
-				eh.NewPresenceTest(eh.Copy(prefix), f),
-			)
-			if result == nil {
-				result = stepCheck
-			} else {
-				result = eh.NewCall(operators.LogicalAnd, result, stepCheck)
-			}
-			if i > 0 {
-				prefix = eh.NewSelect(eh.Copy(prefix), f)
-			}
-		}
-		return result, nil
-	})
 }

@@ -18,7 +18,8 @@ const (
 	// MaxExpandedAST caps total CEL AST nodes after macro expansion.
 	MaxExpandedAST = 2000
 
-	maxExpandedExprBytes = 256 * 1024
+	maxExpandedExprBytes = 64 * 1024
+	maxExpandedTokens    = 16384
 )
 
 type exprLimitError struct {
@@ -242,6 +243,9 @@ func chooseFreshHygienePrefix(rawExpr string, cat *macroCatalog) string {
 }
 
 func (s *macroExpandState) expandTokens(toks []celToken, callerNS string, depth int) ([]celToken, error) {
+	if len(toks) > maxExpandedTokens {
+		return nil, newExprLimitErrorf("expression token count %d exceeds cap (%d)", len(toks), maxExpandedTokens)
+	}
 	out := make([]celToken, 0, len(toks))
 	byteEst := 0
 	for i := 0; i < len(toks); {
@@ -261,21 +265,27 @@ func (s *macroExpandState) expandTokens(toks []celToken, callerNS string, depth 
 					if err != nil {
 						return nil, err
 					}
-					out = append(out, repl...)
+					if len(out)+len(repl) > maxExpandedTokens {
+						return nil, newExprLimitErrorf("expanded expression exceeds token cap (%d)", maxExpandedTokens)
+					}
 					byteEst += estimateTokensBytes(repl)
 					if byteEst > maxExpandedExprBytes {
 						return nil, newExprLimitErrorf("expanded expression exceeds intermediate byte cap (%d)", maxExpandedExprBytes)
 					}
+					out = append(out, repl...)
 					i = closeIdx + 1
 					continue
 				}
 			}
 		}
-		out = append(out, toks[i])
+		if len(out)+1 > maxExpandedTokens {
+			return nil, newExprLimitErrorf("expanded expression exceeds token cap (%d)", maxExpandedTokens)
+		}
 		byteEst += len(toks[i].text) + 1
 		if byteEst > maxExpandedExprBytes {
 			return nil, newExprLimitErrorf("expanded expression exceeds intermediate byte cap (%d)", maxExpandedExprBytes)
 		}
+		out = append(out, toks[i])
 		i++
 	}
 	return out, nil
@@ -296,20 +306,10 @@ func (s *macroExpandState) invokeMacro(m *compiledMacro, rawArgs [][]celToken, c
 		return nil, newExprLimitErrorf("macro %q body length %d exceeds MaxExprBytes (%d)", m.canonID, len(m.expr), MaxExprBytes)
 	}
 
-	expArgs := make(map[string][]celToken, len(m.params))
-	seenParam := make(map[string]bool, len(m.params))
-	for idx, pName := range m.params {
-		if !isValidMacroParamIdent(pName) || seenParam[pName] {
-			return nil, fmt.Errorf("bizpack: macro %q has invalid or duplicate parameter %q", m.canonID, pName)
-		}
-		seenParam[pName] = true
-		argExpanded, err := s.expandTokens(rawArgs[idx], callerNS, nextDepth)
-		if err != nil {
-			return nil, err
-		}
-		expArgs[pName] = wrapInParens(argExpanded)
+	expArgs, argBytes, seenParam, err := s.expandMacroArgs(m, rawArgs, callerNS, nextDepth)
+	if err != nil {
+		return nil, err
 	}
-
 	bodyToks, err := tokenizeCEL(m.expr)
 	if err != nil {
 		return nil, fmt.Errorf("bizpack: macro %q invalid syntax: %w", m.canonID, err)
@@ -330,14 +330,65 @@ func (s *macroExpandState) invokeMacro(m *compiledMacro, rawArgs [][]celToken, c
 	if err != nil {
 		return nil, err
 	}
+	return substituteMacroParamsBounded(m.canonID, hygienicBody, expArgs, argBytes)
+}
 
-	substituted := make([]celToken, 0, len(hygienicBody)+len(expArgs)*4)
+func (s *macroExpandState) expandMacroArgs(
+	m *compiledMacro,
+	rawArgs [][]celToken,
+	callerNS string,
+	nextDepth int,
+) (map[string][]celToken, map[string]int, map[string]bool, error) {
+	expArgs := make(map[string][]celToken, len(m.params))
+	argBytes := make(map[string]int, len(m.params))
+	seenParam := make(map[string]bool, len(m.params))
+	for idx, pName := range m.params {
+		if !isValidMacroParamIdent(pName) || seenParam[pName] {
+			return nil, nil, nil, fmt.Errorf("bizpack: macro %q has invalid or duplicate parameter %q", m.canonID, pName)
+		}
+		seenParam[pName] = true
+		argExpanded, err := s.expandTokens(rawArgs[idx], callerNS, nextDepth)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		wrapped := wrapInParens(argExpanded)
+		if len(wrapped) > maxExpandedTokens || estimateTokensBytes(wrapped) > maxExpandedExprBytes {
+			return nil, nil, nil, newExprLimitErrorf("macro %q argument exceeds expansion cap", m.canonID)
+		}
+		expArgs[pName] = wrapped
+		argBytes[pName] = estimateTokensBytes(wrapped)
+	}
+	return expArgs, argBytes, seenParam, nil
+}
+
+func substituteMacroParamsBounded(
+	macroID string,
+	hygienicBody []celToken,
+	expArgs map[string][]celToken,
+	argBytes map[string]int,
+) ([]celToken, error) {
+	substituted := make([]celToken, 0, len(hygienicBody))
+	subBytes := 2 // outer '(' and ')'
 	for i, tk := range hygienicBody {
 		if tk.kind == tokIdent && !isPrecededByDot(hygienicBody, i) {
 			if argToks, ok := expArgs[tk.text]; ok {
+				if len(substituted)+len(argToks)+2 > maxExpandedTokens {
+					return nil, newExprLimitErrorf("macro %q substitution exceeds token cap (%d)", macroID, maxExpandedTokens)
+				}
+				subBytes += argBytes[tk.text]
+				if subBytes > maxExpandedExprBytes {
+					return nil, newExprLimitErrorf("macro %q substitution exceeds intermediate byte cap (%d)", macroID, maxExpandedExprBytes)
+				}
 				substituted = append(substituted, argToks...)
 				continue
 			}
+		}
+		if len(substituted)+3 > maxExpandedTokens {
+			return nil, newExprLimitErrorf("macro %q substitution exceeds token cap (%d)", macroID, maxExpandedTokens)
+		}
+		subBytes += len(tk.text) + 1
+		if subBytes > maxExpandedExprBytes {
+			return nil, newExprLimitErrorf("macro %q substitution exceeds intermediate byte cap (%d)", macroID, maxExpandedExprBytes)
 		}
 		substituted = append(substituted, tk)
 	}
