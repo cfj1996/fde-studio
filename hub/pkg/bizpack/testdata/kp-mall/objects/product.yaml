@@ -1,0 +1,123 @@
+apiVersion: bizpack.fde.dev/v0.2
+kind: object
+id: mall.product
+scope_ref: product_mgmt
+title: 商品
+identity:
+  key: id
+  display: name
+  match_fields: [id, spu_code, name]
+  disambiguate_by: [spu_code, status, price, category_name]
+  summary_fields: [id, spu_code, name, status, price]
+fields:
+  id: { type: string }
+  spu_code: { type: string, title: 商品编码 }
+  name: { type: string, title: 商品名称 }
+  status:
+    type: string
+    enum: [on_sale, off_sale, draft]
+    x-labels: { on_sale: 在售, off_sale: 下架, draft: 草稿 }
+  price: { $ref: "type:mall.Money", title: 原价 }
+  cost_price: { $ref: "type:mall.Money", title: 成本价, sensitivity: confidential }
+  category_id: { type: string, title: 商品分类 }
+  category_name: { type: string, title: 商品分类名称 }
+  tag_ids:
+    type: array
+    items: { $ref: "value_set:mall.product_tags" }
+    title: 商品标签
+  images:
+    type: array
+    title: 商品图片
+    items:
+      type: object
+      properties:
+        url: { type: string }
+        is_cover: { type: boolean }
+        sort: { type: integer }
+  detail_html: { type: string, title: 商品详情, opaque_to_llm: true }
+  version: { type: integer, title: 乐观锁版本 }
+relations:
+  skus:
+    to: mall.sku
+    cardinality: many
+    load_request: mall.sku.list
+    bind: { product_id: "self.id" }
+  category:
+    to: mall.category
+    cardinality: one
+  materials:
+    to: mall.material
+    cardinality: many
+    out_of_scope: true
+    fallback_hint: 本期暂未接入素材库，请直接上传图片或前往老后台选择
+    legacy_page_path: /admin/material/pick
+evidence: [mall.ev.product_entity]
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: object
+id: mall.category
+scope_ref: product_mgmt
+title: 商品分类
+identity:
+  key: id
+  display: name
+  summary_fields: [id, name, parent_id]
+tree:
+  parent_field: parent_id
+  children_field: children
+  path_separator: " > "
+  selectable: leaf_only
+fields:
+  id: { type: string }
+  name: { type: string }
+  parent_id: { type: string }
+evidence: [mall.ev.category_entity]
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: object
+id: mall.sku
+scope_ref: product_mgmt
+title: 商品规格
+identity:
+  key: id
+  display: name
+  summary_fields: [id, product_id, name, status, price]
+fields:
+  id: { type: string }
+  product_id: { type: string, title: 所属商品 }
+  name: { type: string, title: 规格名称 }
+  status:
+    type: string
+    enum: [on_sale, off_sale, draft]
+    x-labels: { on_sale: 在售, off_sale: 下架, draft: 草稿 }
+  price: { $ref: "type:mall.Money", title: 规格售价 }
+evidence: [mall.ev.sku_entity]
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: mapping
+id: mall.product_wire
+object: mall.product
+fields:
+  id: { wire: prod_id, codec: mall.snowflake_str }
+  spu_code: { wire: spu_cd }
+  name: { wire: prod_nm }
+  status: { wire: sale_sts, codec: mall.sale_status }
+  price: { wire: min_prc, codec: mall.money_fen }
+  cost_price: { wire: cost_prc, codec: mall.money_fen }
+  category_id: { wire: cat_id, codec: mall.snowflake_str }
+  category_name: { wire: cat_nm }
+  tag_ids: { wire: tag_id_lst }
+  images: { wire: img_list }
+  detail_html: { wire: detail_html }
+  version: { wire: ver }
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: mapping
+id: mall.sku_wire
+object: mall.sku
+fields:
+  id: { wire: sku_id, codec: mall.snowflake_str }
+  product_id: { wire: prod_id, codec: mall.snowflake_str }
+  name: { wire: sku_nm }
+  status: { wire: sale_sts, codec: mall.sale_status }
+  price: { wire: sale_prc, codec: mall.money_fen }

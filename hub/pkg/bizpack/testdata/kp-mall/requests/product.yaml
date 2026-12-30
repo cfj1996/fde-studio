@@ -1,0 +1,159 @@
+apiVersion: bizpack.fde.dev/v0.2
+kind: request
+id: mall.auth.permission_keys
+effect: read
+method: GET
+path: /admin/auth/permission-keys
+response:
+  data_schema:
+    type: object
+    required: [user_id, permission_keys]
+    properties:
+      user_id: { type: string }
+      permission_keys:
+        type: array
+        items: { type: string }
+evidence: [mall.ev.auth_perm_ctrl]
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: request
+id: mall.oss.policy
+effect: read
+method: GET
+path: /admin/oss/policy
+response:
+  data_schema:
+    type: object
+    required: [host, dir, policy, accessId, signature]
+    properties:
+      host: { type: string }
+      dir: { type: string }
+      policy: { type: string }
+      accessId: { type: string }
+      signature: { type: string }
+evidence: [mall.ev.oss_policy_ctrl]
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: request
+id: mall.tag.list_all
+effect: read
+method: GET
+path: /admin/tag/list
+response:
+  data_schema:
+    type: array
+    items:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+evidence: [mall.ev.tag_list_ctrl]
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: request
+id: mall.sku.list
+effect: read
+method: GET
+path: /admin/sku/list
+params:
+  type: object
+  required: [product_id]
+  additionalProperties: false
+  properties:
+    product_id: { type: string }
+query:
+  productId: "params.product_id"
+response:
+  item_mapping: mall.sku_wire
+evidence: [mall.ev.sku_list_ctrl]
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: request
+id: mall.product.search
+effect: read
+method: POST
+path: /admin/product/page
+content_type: json
+pagination: mall.kp_post_page
+params:
+  type: object
+  additionalProperties: false
+  properties:
+    keyword: { type: string }
+    category_ids:
+      type: array
+      items: { type: string }
+    status: { type: string, enum: [on_sale, off_sale, draft] }
+body:
+  omit_if_null: true
+  fields:
+    keyword: "params.keyword"
+    categoryIds: "params.category_ids"
+    saleSts: "codec_encode('mall.sale_status', params.status)"
+response:
+  item_mapping: mall.product_wire
+evidence: [mall.ev.product_page_ctrl]
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: request
+id: mall.product.raw_detail
+effect: read
+method: GET
+path: /admin/product/{id}
+path_params:
+  id: "params.id"
+params:
+  type: object
+  required: [id]
+  additionalProperties: false
+  properties:
+    id: { type: string }
+response:
+  mapping: mall.product_wire
+  keep_raw: true
+evidence: [mall.ev.product_detail_ctrl]
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: request
+id: mall.product.save_full
+effect: write
+method: POST
+path: /admin/product/save
+content_type: json
+idempotency: { mode: header, key: X-Request-Id }
+params:
+  type: object
+body:
+  raw_expr: "params.payload"
+response:
+  data_schema:
+    type: object
+    required: [id]
+    properties:
+      id: { type: string }
+evidence: [mall.ev.product_save_ctrl]
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: upload_channel
+id: mall.product_image_oss
+style: post_policy
+presign_request: mall.oss.policy
+accept: [image/png, image/jpeg, image/webp]
+max_mb: 5
+max_count: 9
+form_fields:
+  key: "data.dir + '/' + upload.uuid + upload.ext"
+  policy: "data.policy"
+  OSSAccessKeyId: "data.accessId"
+  signature: "data.signature"
+file_field: file
+object_url_expr: "data.host + '/' + form.key"
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: value_set
+id: mall.product_tags
+load_request: mall.tag.list_all
+value_expr: "string(item.id)"
+label_expr: "item.name"
+cache_ttl_s: 60

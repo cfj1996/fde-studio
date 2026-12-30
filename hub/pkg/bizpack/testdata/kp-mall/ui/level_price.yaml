@@ -1,0 +1,21 @@
+apiVersion: bizpack.fde.dev/v0.2
+kind: ui_section
+id: mall.ui.level_price_section
+for_operation: mall.product.set_level_price
+extends: auto
+preferred_surface: side_panel
+overrides:
+  fields:
+    items:
+      widget: table_editor
+      rows_from: "has(prepare.product.skus) && size(prepare.product.skus) > 0 ? prepare.product.skus : [{'id': 'default', 'name': '默认规格', 'status': 'on_sale'}]"
+      row_key: id
+      row_label: name
+      columns_type: "type:mall.Level"
+      cell:
+        value_type: "type:mall.Money"
+        dirty_only: true
+        disabled_when: "row.status != 'on_sale'"
+        disabled_reason: 已下架规格不可调价
+      batch_fill: [column_set, column_discount]
+      mobile_compact: accordion_cards

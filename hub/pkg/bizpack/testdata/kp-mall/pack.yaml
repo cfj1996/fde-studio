@@ -1,0 +1,34 @@
+apiVersion: bizpack.fde.dev/v0.2
+kind: pack
+id: kp-mall
+version: 1.0.0
+security_epoch: 1
+title: KP 商城
+includes:
+  - shared/common.yaml
+  - requests/product.yaml
+  - objects/product.yaml
+  - operations/product.yaml
+  - ui/level_price.yaml
+  - evidence/product.yaml
+scope:
+  - { id: product_mgmt, menu: 商品管理/商品列表, status: in_scope, phase: 1 }
+  - { id: material_lib, menu: 素材管理, status: out_of_scope }
+auth:
+  type: oauth2
+  required_scopes: [openid, mall.product]
+  permission_keys_request: mall.auth.permission_keys
+  user_id_expr: "data.user_id"
+  keys_expr: "data.permission_keys"
+  permission_cache_ttl_s: 60
+defaults:
+  envelope: mall.kp
+  headers_profile: mall.kp_default
+limits:
+  compose_max_depth: 2
+  foreach_max: 50
+  max_writes_per_confirm: 50
+  query_page_max: 100
+  max_response_bytes: 2097152
+  llm_max_bytes: 16384
+  llm_max_rows: 20

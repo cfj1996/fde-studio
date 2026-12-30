@@ -1,0 +1,234 @@
+apiVersion: bizpack.fde.dev/v0.2
+kind: operation
+id: mall.product.create_basic
+object: mall.product
+role: create
+aspect: basic
+domain: product
+exposure: primary
+title: 创建商品基本信息
+when_to_use: 新建商品并填写名称、分类、原价、主图等基础属性
+permission_keys:
+  all_of: ["product:create"]
+confirm: required
+input:
+  type: object
+  required: [name, category_id, price]
+  additionalProperties: false
+  properties:
+    name: { type: string, title: 商品名称, minLength: 1, maxLength: 120 }
+    category_id: { type: string, title: 商品分类 }
+    price: { $ref: "type:mall.Money", title: 原价 }
+    images:
+      type: array
+      title: 商品图片
+      x-upload-channel: mall.product_image_oss
+      items:
+        type: object
+        properties:
+          asset_id: { type: string }
+          url: { type: string }
+          is_cover: { type: boolean }
+          sort: { type: integer }
+output_schema:
+  type: object
+  required: [product_id, price]
+  properties:
+    product_id: { type: string }
+    price: { $ref: "type:mall.Money" }
+effects:
+  - { kind: create, object: mall.product, aspects: [basic], produces_key: "output.product_id" }
+rules:
+  - id: r_price_pos
+    expr: "decimal(input.price) > decimal('0.00')"
+    message: 商品原价必须大于 0
+    evidence: [mall.ev.product_save_validator]
+commit:
+  mode: direct
+  call: mall.product.save_full
+  with:
+    payload: "mapping_encode('mall.product_wire', input)"
+  output_expr: "{ 'product_id': data.id, 'price': input.price }"
+readback:
+  call: mall.product.raw_detail
+  with:
+    id: "commit.output.product_id"
+  retry:
+    max_attempts: 3
+    backoff_ms: [300, 800, 1500]
+  expect: "readback.name == input.name && readback.price == input.price"
+recommend:
+  - { id: next_level_price, priority: 1, reason: 可继续配置会员等级价格, op: mall.product.set_level_price }
+  - { id: next_tags, priority: 2, reason: 可为新品添加分组与标签, op: mall.product.set_tags }
+evidence: [mall.ev.product_save_ctrl]
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: operation
+id: mall.product.set_level_price
+object: mall.product
+role: action
+aspect: level_price
+domain: product
+exposure: primary
+title: 配置等级价格
+when_to_use: 设置或修改商品各 SKU / 会员等级（普通、VIP、SVIP）的价格
+when_not_to_use: 修改商品基础原价请使用修改商品基本信息
+intents:
+  phrases: [配置等级价格, 改VIP价, 设置会员价]
+  not_for: [改商品原价]
+  examples:
+    - text: "把它的 VIP 价设为 99"
+      slots:
+        items:
+          - { level: vip, price: "99.00" }
+permission_keys:
+  all_of: ["price:set"]
+confirm: required
+input:
+  type: object
+  required: [product_id, items]
+  additionalProperties: false
+  properties:
+    product_id:
+      type: string
+      title: 商品
+      x-from-context: mall.product.id
+      x-from-upstream:
+        aspect: basic
+        output_field: product_id
+    items:
+      type: array
+      title: 等级价格明细
+      minItems: 1
+      items:
+        type: object
+        required: [level, price]
+        properties:
+          sku_id: { type: string }
+          level: { $ref: "type:mall.Level" }
+          price: { $ref: "type:mall.Money" }
+output_schema:
+  type: object
+  required: [product_id, updated_count]
+  properties:
+    product_id: { type: string }
+    updated_count: { type: integer }
+requires:
+  - id: req_product_exists
+    satisfiable_by_aspect: basic
+    runtime_expr: "has(prepare.product.id)"
+    hint: 请先指定或创建商品
+prepare:
+  when: "input.product_id != '$pending'"
+  steps:
+    - id: product
+      call: mall.product.raw_detail
+      with:
+        id: "input.product_id"
+rules:
+  - id: r_not_exceed_base
+    expr: >
+      input.items.all(it,
+        decimal(it.price) <= decimal(has(draft.basic.price) ? draft.basic.price : prepare.product.price)
+      )
+    message: 等级价格不能高于商品原价
+    evidence: [mall.ev.sku_price_validator]
+  - id: r_svip_le_vip
+    expr: >
+      !input.items.exists(v, v.level == 'vip') || !input.items.exists(s, s.level == 'svip') ||
+      decimal(input.items.filter(s, s.level == 'svip')[0].price) <= decimal(input.items.filter(v, v.level == 'vip')[0].price)
+    message: SVIP 价不能高于 VIP 价
+    confirmed_by: dev@kp
+commit:
+  mode: read_modify_write
+  load_step: product
+  merge_group: product_full_save
+  patch:
+    - { path: "levelPrices", value: "input.items", merge_by: "sku_id + ':' + level" }
+  preserve_assert: [detail_html, "size(images)"]
+  optimistic_lock: { field: version }
+  call: mall.product.save_full
+  output_expr: "{ 'product_id': input.product_id, 'updated_count': size(input.items) }"
+readback:
+  call: mall.product.raw_detail
+  with:
+    id: "input.product_id"
+  retry:
+    max_attempts: 3
+    backoff_ms: [300, 800, 1500]
+  expect: "size(readback.images) == size(prepare.product.images)"
+evidence: [mall.ev.level_price_ctrl, mall.ev.level_price_doc]
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: operation
+id: mall.product.set_tags
+object: mall.product
+role: update
+aspect: tags
+domain: product
+exposure: primary
+title: 设置商品标签
+when_to_use: 为商品绑定或更新运营标签
+permission_keys:
+  all_of: ["product:edit"]
+confirm: required
+input:
+  type: object
+  required: [product_id, tag_ids]
+  additionalProperties: false
+  properties:
+    product_id:
+      type: string
+      title: 商品
+      x-from-context: mall.product.id
+      x-from-upstream:
+        aspect: basic
+        output_field: product_id
+    tag_ids:
+      type: array
+      title: 商品标签
+      minItems: 1
+      items:
+        $ref: "value_set:mall.product_tags"
+output_schema:
+  type: object
+  required: [product_id, tag_count]
+  properties:
+    product_id: { type: string }
+    tag_count: { type: integer }
+requires:
+  - id: req_product_exists
+    satisfiable_by_aspect: basic
+    runtime_expr: "has(prepare.product.id)"
+    hint: 请先指定或创建商品
+prepare:
+  when: "input.product_id != '$pending'"
+  steps:
+    - id: product
+      call: mall.product.raw_detail
+      with:
+        id: "input.product_id"
+rules:
+  - id: r_tag_limit
+    expr: "size(input.tag_ids) <= 10"
+    message: 单个商品最多绑定 10 个标签
+    evidence: [mall.ev.product_tag_validator]
+commit:
+  mode: read_modify_write
+  load_step: product
+  merge_group: product_full_save
+  patch:
+    - { path: "tagIdLst", value: "input.tag_ids" }
+  preserve_assert: [detail_html, "size(images)"]
+  optimistic_lock: { field: version }
+  call: mall.product.save_full
+  output_expr: "{ 'product_id': input.product_id, 'tag_count': size(input.tag_ids) }"
+readback:
+  call: mall.product.raw_detail
+  with:
+    id: "input.product_id"
+  retry:
+    max_attempts: 3
+    backoff_ms: [300, 800, 1500]
+  expect: "size(readback.tag_ids) == size(input.tag_ids)"
+evidence: [mall.ev.product_save_ctrl]

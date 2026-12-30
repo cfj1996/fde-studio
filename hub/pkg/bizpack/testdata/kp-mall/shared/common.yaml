@@ -1,0 +1,52 @@
+apiVersion: bizpack.fde.dev/v0.2
+kind: shared
+id: mall.common
+types:
+  Money:
+    type: decimal
+    scale: 2
+    min: "0.00"
+    unit: CNY
+  Level:
+    type: string
+    enum: [normal, vip, svip]
+    x-labels: { normal: 普通价, vip: VIP价, svip: SVIP价 }
+    x-aliases: { vip: [会员价, VIP, 金卡], svip: [超级会员, 黑卡] }
+codecs:
+  money_fen: { wire: integer, domain: decimal, scale: 2, factor: 100 }
+  sale_status: { wire: integer, domain: string, map: { 1: on_sale, 0: off_sale, 2: draft } }
+  yn_bool: { wire: string, domain: boolean, map: { "Y": true, "N": false } }
+  snowflake_str: { wire: string, domain: string }
+  cn_datetime: { wire: string, domain: timestamp, format: "2006-01-02 15:04:05", tz: "Asia/Shanghai" }
+context_params:
+  shop_id: { header: X-Shop-Id, required: false, description: 当前操作门店 ID }
+headers_profiles:
+  kp_default: { X-Client-Type: "'fde-agent'" }
+envelopes:
+  kp:
+    success: "resp.status == 200 && is_json(resp) && resp.body.code == 0"
+    data: "resp.body.data"
+    error: "is_json(resp) ? string(resp.body.msg) : 'HTTP ' + string(resp.status)"
+    errors:
+      - { when: "resp.status == 401 || (is_json(resp) && resp.body.code == 401)", category: auth_expired, retryable: false }
+      - { when: "resp.status == 403 || (is_json(resp) && resp.body.code == 403)", category: permission_denied, retryable: false }
+      - { when: "is_json(resp) && resp.body.code == 409", category: conflict, retryable: false }
+      - { when: "is_json(resp) && resp.body.code == 400", category: validation_failed, retryable: false }
+      - { when: "resp.status == 429", category: rate_limited, retryable: true }
+      - { when: "resp.status >= 500", category: retryable_upstream, retryable: true }
+paginations:
+  kp_post_page:
+    style: page
+    in: body
+    base: 1
+    page_param: pageNum
+    size_param: pageSize
+    max_size: 100
+    items_expr: "data.records"
+    total_expr: "int(data.total)"
+exprs:
+  match_sku_by_name:
+    params:
+      - { name: skus, type: list }
+      - { name: target_name, type: string }
+    expr: "skus.filter(s, s.name == target_name)"

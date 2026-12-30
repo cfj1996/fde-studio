@@ -1,0 +1,197 @@
+apiVersion: bizpack.fde.dev/v0.2
+kind: evidence
+id: mall.ev.auth_perm_ctrl
+source_type: code
+material: kp-backend
+locator:
+  file: src/main/java/com/kp/mall/controller/AuthController.java
+  symbol: AuthController.permissionKeys
+  lines: "20-35"
+content_hash: sha256:1111111111111111111111111111111111111111111111111111111111111111
+reproducible: true
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: evidence
+id: mall.ev.oss_policy_ctrl
+source_type: code
+material: kp-backend
+locator:
+  file: src/main/java/com/kp/mall/controller/OssController.java
+  symbol: OssController.policy
+  lines: "18-40"
+content_hash: sha256:2222222222222222222222222222222222222222222222222222222222222222
+reproducible: true
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: evidence
+id: mall.ev.tag_list_ctrl
+source_type: code
+material: kp-backend
+locator:
+  file: src/main/java/com/kp/mall/controller/TagController.java
+  symbol: TagController.listAll
+  lines: "25-39"
+content_hash: sha256:3333333333333333333333333333333333333333333333333333333333333333
+reproducible: true
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: evidence
+id: mall.ev.sku_list_ctrl
+source_type: code
+material: kp-backend
+locator:
+  file: src/main/java/com/kp/mall/controller/SkuController.java
+  symbol: SkuController.listByProduct
+  lines: "30-48"
+content_hash: sha256:4444444444444444444444444444444444444444444444444444444444444444
+reproducible: true
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: evidence
+id: mall.ev.product_page_ctrl
+source_type: code
+material: kp-backend
+locator:
+  file: src/main/java/com/kp/mall/controller/ProductController.java
+  symbol: ProductController.page
+  lines: "35-64"
+content_hash: sha256:5555555555555555555555555555555555555555555555555555555555555555
+reproducible: true
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: evidence
+id: mall.ev.product_detail_ctrl
+source_type: code
+material: kp-backend
+locator:
+  file: src/main/java/com/kp/mall/controller/ProductController.java
+  symbol: ProductController.detail
+  lines: "66-82"
+content_hash: sha256:6666666666666666666666666666666666666666666666666666666666666666
+reproducible: true
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: evidence
+id: mall.ev.product_save_ctrl
+source_type: code
+material: kp-backend
+locator:
+  file: src/main/java/com/kp/mall/controller/ProductController.java
+  symbol: ProductController.save
+  lines: "84-128"
+content_hash: sha256:7777777777777777777777777777777777777777777777777777777777777777
+reproducible: true
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: evidence
+id: mall.ev.product_entity
+source_type: code
+material: kp-backend
+locator:
+  file: src/main/java/com/kp/mall/entity/ProductDO.java
+  symbol: ProductDO
+  lines: "12-78"
+content_hash: sha256:8888888888888888888888888888888888888888888888888888888888888888
+reproducible: true
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: evidence
+id: mall.ev.category_entity
+source_type: code
+material: kp-backend
+locator:
+  file: src/main/java/com/kp/mall/entity/CategoryDO.java
+  symbol: CategoryDO
+  lines: "10-42"
+content_hash: sha256:9999999999999999999999999999999999999999999999999999999999999999
+reproducible: true
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: evidence
+id: mall.ev.sku_entity
+source_type: code
+material: kp-backend
+locator:
+  file: src/main/java/com/kp/mall/entity/SkuDO.java
+  symbol: SkuDO
+  lines: "10-50"
+content_hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+reproducible: true
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: evidence
+id: mall.ev.product_save_validator
+source_type: code
+material: kp-backend
+locator:
+  file: src/main/java/com/kp/mall/validator/ProductValidator.java
+  symbol: ProductValidator.validateBasePrice
+  lines: "21-38"
+content_hash: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+reproducible: true
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: evidence
+id: mall.ev.sku_price_validator
+source_type: code
+material: kp-backend
+locator:
+  file: src/main/java/com/kp/mall/validator/SkuPriceValidator.java
+  symbol: SkuPriceValidator.validateLevelPrice
+  lines: "42-58"
+content_hash: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+reproducible: true
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: evidence
+id: mall.ev.level_price_ctrl
+source_type: code
+material: kp-backend
+locator:
+  file: src/main/java/com/kp/mall/controller/LevelPriceController.java
+  symbol: LevelPriceController.updateLevelPrices
+  lines: "28-61"
+content_hash: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+reproducible: true
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: evidence
+id: mall.ev.level_price_doc
+source_type: doc
+material: kp-product-docs
+locator:
+  file: docs/product/level-pricing.md
+  symbol: 会员等级价格规则
+  lines: "15-32"
+content_hash: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+reproducible: true
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: evidence
+id: mall.ev.product_tag_validator
+source_type: code
+material: kp-backend
+locator:
+  file: src/main/java/com/kp/mall/validator/ProductValidator.java
+  symbol: ProductValidator.validateTags
+  lines: "40-55"
+content_hash: sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+reproducible: true
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: conflict
+id: mall.conflict.level_price_floor
+subject: "operation:mall.product.set_level_price#/rules/r_not_exceed_base"
+code_says:
+  text: 等级价 <= 原价
+  evidence: mall.ev.sku_price_validator
+doc_says:
+  text: 等级价 >= 成本价
+  evidence: mall.ev.level_price_doc
+default: code
+status: resolved
+resolution:
+  adopted: code
+  resolved_by: dev@kp
+  resolved_at: "2026-12-30T00:00:00Z"
+  note: 与业务确认产品文档已过期，成本价保护另走促销审批
