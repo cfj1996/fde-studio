@@ -17,17 +17,17 @@ type compiledCodec interface {
 	decode(wireVal any) (any, error)
 }
 
-// Registry indexes all shared codecs and object wire mappings declared in a Pack.
+// Registry indexes all shared codecs and compiled object wire mappings declared in a Pack.
 type Registry struct {
 	codecs   map[string]compiledCodec
-	mappings map[string]Mapping
+	mappings map[string]compiledMapping
 }
 
 // NewRegistry compiles and indexes all shared codecs and mappings from p.
 func NewRegistry(p *Pack) (*Registry, error) {
 	reg := &Registry{
 		codecs:   make(map[string]compiledCodec),
-		mappings: make(map[string]Mapping),
+		mappings: make(map[string]compiledMapping),
 	}
 	if p == nil {
 		return reg, nil
@@ -37,8 +37,9 @@ func NewRegistry(p *Pack) (*Registry, error) {
 			return nil, err
 		}
 	}
+	shapes := indexObjectFieldShapes(p)
 	for _, m := range p.Mappings {
-		if err := reg.registerMapping(m); err != nil {
+		if err := reg.registerMapping(m, shapes); err != nil {
 			return nil, err
 		}
 	}
@@ -69,40 +70,9 @@ func (r *Registry) registerSharedCodecs(s Shared) error {
 	return nil
 }
 
-func (r *Registry) registerMapping(m Mapping) error {
-	if m.ID == "" {
-		return fmt.Errorf("bizpack: mapping has empty id")
-	}
-	if _, exists := r.mappings[m.ID]; exists {
-		return fmt.Errorf("bizpack: duplicate mapping %q", m.ID)
-	}
-	seenWire := make(map[string]string, len(m.Fields))
-	for _, dk := range sortedMapKeys(m.Fields) {
-		fm := m.Fields[dk]
-		if fm.Wire == "" {
-			return fmt.Errorf("bizpack: mapping %q field %q has empty wire field", m.ID, dk)
-		}
-		if prev, dup := seenWire[fm.Wire]; dup {
-			return fmt.Errorf("bizpack: mapping %q has duplicate wire field %q (domain fields %q and %q)", m.ID, fm.Wire, prev, dk)
-		}
-		seenWire[fm.Wire] = dk
-	}
-	r.mappings[m.ID] = m
-	return nil
-}
-
 // HasCodec reports whether codecID is registered.
 func (r *Registry) HasCodec(codecID string) bool {
 	return r != nil && r.codecs[codecID] != nil
-}
-
-// HasMapping reports whether mappingID is registered.
-func (r *Registry) HasMapping(mappingID string) bool {
-	if r == nil {
-		return false
-	}
-	_, ok := r.mappings[mappingID]
-	return ok
 }
 
 // EncodeValue converts a domain value into its wire representation using codecID.
@@ -132,87 +102,6 @@ func (r *Registry) lookupCodec(codecID string) (compiledCodec, error) {
 		return nil, fmt.Errorf("bizpack: unknown codec %q", codecID)
 	}
 	return cc, nil
-}
-
-func (r *Registry) lookupMapping(mappingID string) (Mapping, error) {
-	if r == nil {
-		return Mapping{}, fmt.Errorf("bizpack: nil codec registry")
-	}
-	m, ok := r.mappings[mappingID]
-	if !ok {
-		return Mapping{}, fmt.Errorf("bizpack: unknown mapping %q", mappingID)
-	}
-	return m, nil
-}
-
-// EncodeObject converts a domain object map into a wire object map according to mappingID.
-func (r *Registry) EncodeObject(mappingID string, domainObj map[string]any) (map[string]any, error) {
-	m, err := r.lookupMapping(mappingID)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]any, len(m.Fields))
-	for _, domainField := range sortedMapKeys(m.Fields) {
-		fm := m.Fields[domainField]
-		rawVal, exists := domainObj[domainField]
-		if !exists {
-			continue
-		}
-		converted, err := r.convertFieldValue(mappingID, domainField, fm, rawVal, true)
-		if err != nil {
-			return nil, err
-		}
-		out[fm.Wire] = converted
-	}
-	return out, nil
-}
-
-// DecodeObject converts a wire object map into a domain object map according to mappingID.
-func (r *Registry) DecodeObject(mappingID string, wireObj map[string]any) (map[string]any, error) {
-	m, err := r.lookupMapping(mappingID)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]any, len(m.Fields))
-	for _, domainField := range sortedMapKeys(m.Fields) {
-		fm := m.Fields[domainField]
-		rawVal, exists := wireObj[fm.Wire]
-		if !exists {
-			if fm.Default != nil {
-				out[domainField] = fm.Default
-			}
-			continue
-		}
-		converted, err := r.convertFieldValue(mappingID, domainField, fm, rawVal, false)
-		if err != nil {
-			return nil, err
-		}
-		out[domainField] = converted
-	}
-	return out, nil
-}
-
-func (r *Registry) convertFieldValue(mappingID, domainField string, fm FieldMapping, rawVal any, encode bool) (any, error) {
-	if fm.Codec == "" {
-		return rawVal, nil
-	}
-	cc, err := r.lookupCodec(fm.Codec)
-	if err != nil {
-		return nil, fmt.Errorf("bizpack: mapping %q field %q references unknown codec %q", mappingID, domainField, fm.Codec)
-	}
-	if rawVal == nil {
-		return nil, nil
-	}
-	var out any
-	if encode {
-		out, err = cc.encode(rawVal)
-	} else {
-		out, err = cc.decode(rawVal)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("mapping %q field %q (wire %q): %w", mappingID, domainField, fm.Wire, err)
-	}
-	return out, nil
 }
 
 func compileCodec(id string, def CodecDef) (compiledCodec, error) {
@@ -308,6 +197,9 @@ type biMapCodec struct {
 }
 
 func compileMapCodec(id string, def CodecDef) (*biMapCodec, error) {
+	if def.Format != "" || def.TZ != "" || def.Scale != 0 || def.Factor != 0 {
+		return nil, fmt.Errorf("bizpack: map codec %q cannot specify format/tz/scale/factor", id)
+	}
 	if !isSupportedMapType(def.Wire) || !isSupportedMapType(def.Domain) {
 		return nil, fmt.Errorf("bizpack: codec %q map unsupported types (wire=%q, domain=%q)", id, def.Wire, def.Domain)
 	}
@@ -383,6 +275,9 @@ type datetimeCodec struct {
 }
 
 func compileDatetimeCodec(id string, def CodecDef) (*datetimeCodec, error) {
+	if def.Scale != 0 || def.Factor != 0 {
+		return nil, fmt.Errorf("bizpack: datetime codec %q cannot specify scale/factor", id)
+	}
 	if def.Format == "" || def.TZ == "" {
 		return nil, fmt.Errorf("bizpack: datetime codec %q requires non-empty format and tz", id)
 	}

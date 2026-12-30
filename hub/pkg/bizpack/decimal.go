@@ -19,22 +19,26 @@ type Decimal struct {
 	scale int
 }
 
+func mustCheckDecimalScale(scale int) {
+	if scale < 0 || scale > maxDecimalScale {
+		panic(fmt.Sprintf("bizpack: decimal scale %d out of range [0, %d]", scale, maxDecimalScale))
+	}
+}
+
 func pow10Big(n int) *big.Int {
-	if n <= 0 {
+	mustCheckDecimalScale(n)
+	if n == 0 {
 		return big.NewInt(1)
 	}
 	return new(big.Int).Exp(bigTen, big.NewInt(int64(n)), nil)
 }
 
 func newNormalizedDecimal(coef *big.Int, scale int) Decimal {
+	mustCheckDecimalScale(scale)
 	if coef == nil || coef.Sign() == 0 {
 		return Decimal{coef: big.NewInt(0), scale: 0}
 	}
 	c := new(big.Int).Set(coef)
-	if scale < 0 {
-		c.Mul(c, pow10Big(-scale))
-		scale = 0
-	}
 	quo := new(big.Int)
 	rem := new(big.Int)
 	for scale > 0 {
@@ -49,6 +53,7 @@ func newNormalizedDecimal(coef *big.Int, scale int) Decimal {
 }
 
 func (d Decimal) coefOrZero() (*big.Int, int) {
+	mustCheckDecimalScale(d.scale)
 	if d.coef == nil || d.coef.Sign() == 0 {
 		return big.NewInt(0), 0
 	}
@@ -121,7 +126,9 @@ func ParseDecimal(s string) (Decimal, error) {
 }
 
 // DecimalFromScaledInt constructs a Decimal equal to v * 10^-scale (e.g., 1999, scale=2 -> 19.99).
+// It panics if scale is outside [0, maxDecimalScale].
 func DecimalFromScaledInt(v int64, scale int) Decimal {
+	mustCheckDecimalScale(scale)
 	return newNormalizedDecimal(big.NewInt(v), scale)
 }
 
@@ -194,9 +201,12 @@ func (d Decimal) Cmp(other Decimal) int {
 	return c1.Cmp(rhs)
 }
 
-// ScaleByInt computes d * factor as an exact int64.
-// It returns an error if the product is not an exact integer or overflows int64.
+// ScaleByInt computes d * factor as an exact int64 for a positive factor.
+// It returns an error if factor <= 0, the product is not an exact integer, or it overflows int64.
 func (d Decimal) ScaleByInt(factor int64) (int64, error) {
+	if factor <= 0 {
+		return 0, fmt.Errorf("bizpack: scale factor must be positive, got %d", factor)
+	}
 	c, sc := d.coefOrZero()
 	num := new(big.Int).Mul(c, big.NewInt(factor))
 	if sc > 0 {

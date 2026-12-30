@@ -346,7 +346,7 @@ func TestCodecEnumBoolAndDatetime(t *testing.T) {
 					ID:     "mall.custom_wire",
 					Object: "mall.custom",
 					Fields: map[string]FieldMapping{
-						"flag":       {Wire: "is_ok", Codec: "mall.bool_flag", Default: int64(0)},
+						"flag":       {Wire: "is_ok", Codec: "mall.bool_flag", Default: int(0)},
 						"created_at": {Wire: "ctime", Codec: "mall.cn_datetime_ms"},
 					},
 				},
@@ -465,5 +465,331 @@ func TestMappingSnowflakePreserved(t *testing.T) {
 	}
 	if _, err := reg.EncodeObject("mall.product_wire", map[string]any{"id": int64(1)}); err == nil {
 		t.Fatalf("expected EncodeObject to reject non-string snowflake id")
+	}
+}
+
+func TestDecimalScaleBoundsAndFactorValidation(t *testing.T) {
+	assertPanics := func(name string, fn func()) {
+		t.Helper()
+		defer func() {
+			if r := recover(); r == nil {
+				t.Errorf("%s: expected panic, got none", name)
+			}
+		}()
+		fn()
+	}
+
+	assertPanics("negative_scale", func() {
+		_ = DecimalFromScaledInt(100, -1)
+	})
+	assertPanics("min_int_scale", func() {
+		_ = DecimalFromScaledInt(100, math.MinInt)
+	})
+	assertPanics("over_max_scale", func() {
+		_ = DecimalFromScaledInt(100, maxDecimalScale+1)
+	})
+	assertPanics("huge_dos_scale", func() {
+		_ = DecimalFromScaledInt(1, 1_000_000_000)
+	})
+
+	// Boundary scales 0 and maxDecimalScale must succeed without panicking.
+	if d0 := DecimalFromScaledInt(42, 0); d0.String() != "42" {
+		t.Fatalf("DecimalFromScaledInt(42, 0) = %q, want 42", d0.String())
+	}
+	if dMax := DecimalFromScaledInt(1, maxDecimalScale); dMax.Scale() != maxDecimalScale {
+		t.Fatalf("DecimalFromScaledInt(1, maxDecimalScale).Scale() = %d, want %d", dMax.Scale(), maxDecimalScale)
+	}
+
+	d, err := ParseDecimal("19.99")
+	if err != nil {
+		t.Fatalf("ParseDecimal: %v", err)
+	}
+	for _, badFactor := range []int64{0, -1, -100, math.MinInt64} {
+		if v, err := d.ScaleByInt(badFactor); err == nil {
+			t.Errorf("ScaleByInt(%d) unexpectedly succeeded with %d", badFactor, v)
+		}
+	}
+}
+
+func TestMappingDeepCopyAndNilValidation(t *testing.T) {
+	reg := loadKpMallRegistry(t)
+
+	if _, err := reg.DecodeObject("mall.product_wire", nil); err == nil {
+		t.Fatalf("expected DecodeObject with nil wireObj to return error")
+	}
+	if _, err := reg.EncodeObject("mall.product_wire", nil); err == nil {
+		t.Fatalf("expected EncodeObject with nil domainObj to return error")
+	}
+
+	rawImg := map[string]any{"url": "https://cdn.kp/orig.png", "sort": 1}
+	rawImages := []any{rawImg}
+	rawTags := []string{"tag_1", "tag_2"}
+	wireSnap := map[string]any{
+		"prod_id":    "1874938291047281664",
+		"img_list":   rawImages,
+		"tag_id_lst": rawTags,
+	}
+
+	decoded, err := reg.DecodeObject("mall.product_wire", wireSnap)
+	if err != nil {
+		t.Fatalf("DecodeObject: %v", err)
+	}
+	// Mutate returned nested map and slice; original keep_raw snapshot must remain untouched.
+	decoded["images"].([]any)[0].(map[string]any)["url"] = "https://evil/tampered.png"
+	decoded["tag_ids"].([]string)[0] = "tampered_tag"
+
+	if rawImg["url"] != "https://cdn.kp/orig.png" {
+		t.Fatalf("DecodeObject shared nested map reference with wireObj: got %v", rawImg["url"])
+	}
+	if rawTags[0] != "tag_1" {
+		t.Fatalf("DecodeObject shared slice reference with wireObj: got %v", rawTags[0])
+	}
+
+	// Mutate EncodeObject output and verify domainObj is untouched.
+	domainInput := map[string]any{
+		"images": []any{map[string]any{"url": "https://cdn.kp/clean.png"}},
+	}
+	encoded, err := reg.EncodeObject("mall.product_wire", domainInput)
+	if err != nil {
+		t.Fatalf("EncodeObject: %v", err)
+	}
+	encoded["img_list"].([]any)[0].(map[string]any)["url"] = "https://evil/mutated.png"
+	if domainInput["images"].([]any)[0].(map[string]any)["url"] != "https://cdn.kp/clean.png" {
+		t.Fatalf("EncodeObject shared nested map reference with domainObj")
+	}
+
+	// Default slice/map must also be deep-copied so mutating one result never pollutes Registry.
+	defPack := &Pack{
+		Mappings: []Mapping{
+			{
+				ID:     "mall.def_wire",
+				Object: "mall.def",
+				Fields: map[string]FieldMapping{
+					"tags": {Wire: "tag_lst", Default: []any{"default_a", "default_b"}},
+					"meta": {Wire: "meta_obj", Default: map[string]any{"env": "prod"}},
+				},
+			},
+		},
+	}
+	defReg, err := NewRegistry(defPack)
+	if err != nil {
+		t.Fatalf("NewRegistry(defPack): %v", err)
+	}
+	first, err := defReg.DecodeObject("mall.def_wire", map[string]any{})
+	if err != nil {
+		t.Fatalf("first DecodeObject: %v", err)
+	}
+	first["tags"].([]any)[0] = "POLLUTED"
+	first["meta"].(map[string]any)["env"] = "POLLUTED"
+
+	second, err := defReg.DecodeObject("mall.def_wire", map[string]any{})
+	if err != nil {
+		t.Fatalf("second DecodeObject: %v", err)
+	}
+	if second["tags"].([]any)[0] != "default_a" || second["meta"].(map[string]any)["env"] != "prod" {
+		t.Fatalf("Registry Default was mutated across DecodeObject calls: %#v", second)
+	}
+}
+
+func TestNewRegistryRejectsConflictingCodecAndInvalidMapping(t *testing.T) {
+	cases := []struct {
+		name string
+		pack *Pack
+	}{
+		{
+			name: "map_codec_with_factor",
+			pack: &Pack{
+				Shared: []Shared{{
+					ID: "mall.common",
+					Codecs: map[string]CodecDef{
+						"bad": {Wire: "integer", Domain: "string", Factor: 100, Map: map[string]any{"1": "a"}},
+					},
+				}},
+			},
+		},
+		{
+			name: "map_codec_with_format",
+			pack: &Pack{
+				Shared: []Shared{{
+					ID: "mall.common",
+					Codecs: map[string]CodecDef{
+						"bad": {Wire: "string", Domain: "string", Format: "2006", Map: map[string]any{"a": "b"}},
+					},
+				}},
+			},
+		},
+		{
+			name: "datetime_codec_with_scale",
+			pack: &Pack{
+				Shared: []Shared{{
+					ID: "mall.common",
+					Codecs: map[string]CodecDef{
+						"bad": {Wire: "string", Domain: "timestamp", Format: "2006-01-02", TZ: "UTC", Scale: 2},
+					},
+				}},
+			},
+		},
+		{
+			name: "datetime_codec_with_factor",
+			pack: &Pack{
+				Shared: []Shared{{
+					ID: "mall.common",
+					Codecs: map[string]CodecDef{
+						"bad": {Wire: "string", Domain: "timestamp", Format: "2006-01-02", TZ: "UTC", Factor: 10},
+					},
+				}},
+			},
+		},
+		{
+			name: "mapping_empty_domain_field",
+			pack: &Pack{
+				Mappings: []Mapping{{
+					ID:     "mall.bad_map",
+					Object: "mall.product",
+					Fields: map[string]FieldMapping{"": {Wire: "prod_id"}},
+				}},
+			},
+		},
+		{
+			name: "mapping_unknown_codec",
+			pack: &Pack{
+				Mappings: []Mapping{{
+					ID:     "mall.bad_map",
+					Object: "mall.product",
+					Fields: map[string]FieldMapping{"id": {Wire: "prod_id", Codec: "mall.missing_codec"}},
+				}},
+			},
+		},
+		{
+			name: "mapping_invalid_default_for_codec",
+			pack: &Pack{
+				Shared: []Shared{{
+					ID: "mall.common",
+					Codecs: map[string]CodecDef{
+						"sale_status": {Wire: "integer", Domain: "string", Map: map[string]any{"1": "on_sale"}},
+					},
+				}},
+				Mappings: []Mapping{{
+					ID:     "mall.bad_map",
+					Object: "mall.product",
+					Fields: map[string]FieldMapping{"status": {Wire: "sts", Codec: "mall.sale_status", Default: "not_in_enum"}},
+				}},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := NewRegistry(tc.pack); err == nil {
+				t.Fatalf("expected NewRegistry to reject %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestMappingArrayElementCodec(t *testing.T) {
+	p := &Pack{
+		Shared: []Shared{{
+			ID: "mall.common",
+			Codecs: map[string]CodecDef{
+				"snowflake_str": {Wire: "string", Domain: "string"},
+				"money_fen":     {Wire: "integer", Domain: "decimal", Scale: 2, Factor: 100},
+			},
+		}},
+		Objects: []Object{{
+			ID: "mall.bundle",
+			Fields: map[string]SchemaDef{
+				"id":          {Type: "string"},
+				"sku_ids":     {Type: "array", Items: &SchemaDef{Type: "string"}},
+				"tier_prices": {Type: "array", Items: &SchemaDef{Type: "decimal"}},
+			},
+		}},
+		Mappings: []Mapping{
+			{
+				ID:     "mall.bundle_wire",
+				Object: "mall.bundle",
+				Fields: map[string]FieldMapping{
+					"id":          {Wire: "bundle_id", Codec: "mall.snowflake_str"},
+					"sku_ids":     {Wire: "sku_id_lst", Codec: "mall.snowflake_str"},
+					"tier_prices": {Wire: "tier_prc_lst", Codec: "mall.money_fen", Default: []any{"10"}},
+				},
+			},
+			{
+				ID:     "mall.untyped_wire",
+				Object: "mall.unregistered_object",
+				Fields: map[string]FieldMapping{
+					"rel_ids": {Wire: "rel_id_lst", Codec: "mall.snowflake_str"},
+				},
+			},
+		},
+	}
+
+	reg, err := NewRegistry(p)
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+
+	// 1) Object array fields decode and encode element-by-element.
+	decoded, err := reg.DecodeObject("mall.bundle_wire", map[string]any{
+		"bundle_id":    "1874938291047281664",
+		"sku_id_lst":   []string{"1874938291047281665", "1874938291047281666"},
+		"tier_prc_lst": []int{19900, 9950},
+	})
+	if err != nil {
+		t.Fatalf("DecodeObject(bundle_wire): %v", err)
+	}
+	skuIDs, ok := decoded["sku_ids"].([]any)
+	if !ok || len(skuIDs) != 2 || skuIDs[0] != "1874938291047281665" || skuIDs[1] != "1874938291047281666" {
+		t.Fatalf("decoded sku_ids = %#v", decoded["sku_ids"])
+	}
+	prices, ok := decoded["tier_prices"].([]any)
+	if !ok || len(prices) != 2 || prices[0] != "199.00" || prices[1] != "99.50" {
+		t.Fatalf("decoded tier_prices = %#v", decoded["tier_prices"])
+	}
+
+	encoded, err := reg.EncodeObject("mall.bundle_wire", decoded)
+	if err != nil {
+		t.Fatalf("EncodeObject(bundle_wire): %v", err)
+	}
+	encPrices, ok := encoded["tier_prc_lst"].([]any)
+	if !ok || len(encPrices) != 2 || encPrices[0] != int64(19900) || encPrices[1] != int64(9950) {
+		t.Fatalf("encoded tier_prc_lst = %#v", encoded["tier_prc_lst"])
+	}
+
+	// Normalized Default on array field ("10" -> "10.00").
+	withDef, err := reg.DecodeObject("mall.bundle_wire", map[string]any{"bundle_id": "1"})
+	if err != nil {
+		t.Fatalf("DecodeObject default array: %v", err)
+	}
+	defPrices, ok := withDef["tier_prices"].([]any)
+	if !ok || len(defPrices) != 1 || defPrices[0] != "10.00" {
+		t.Fatalf("default tier_prices = %#v, want [\"10.00\"]", withDef["tier_prices"])
+	}
+
+	// 2) Explicitly non-array scalar field on Object must reject slice input.
+	if _, err := reg.DecodeObject("mall.bundle_wire", map[string]any{"bundle_id": []string{"1874938291047281664"}}); err == nil {
+		t.Fatalf("expected scalar field bundle_id to reject slice input on DecodeObject")
+	}
+	if _, err := reg.EncodeObject("mall.bundle_wire", map[string]any{"id": []string{"1874938291047281664"}}); err == nil {
+		t.Fatalf("expected scalar field id to reject slice input on EncodeObject")
+	}
+	// Explicitly array field on Object must reject scalar input.
+	if _, err := reg.DecodeObject("mall.bundle_wire", map[string]any{"sku_id_lst": "1874938291047281664"}); err == nil {
+		t.Fatalf("expected array field sku_id_lst to reject scalar string input")
+	}
+
+	// 3) Unregistered Object falls back to element-wise conversion for non-[]byte slices, rejecting []byte.
+	untypedDec, err := reg.DecodeObject("mall.untyped_wire", map[string]any{
+		"rel_id_lst": []string{"1874938291047281664", "1874938291047281665"},
+	})
+	if err != nil {
+		t.Fatalf("DecodeObject(untyped_wire): %v", err)
+	}
+	relIDs, ok := untypedDec["rel_ids"].([]any)
+	if !ok || len(relIDs) != 2 || relIDs[0] != "1874938291047281664" {
+		t.Fatalf("untyped rel_ids = %#v", untypedDec["rel_ids"])
+	}
+	if _, err := reg.DecodeObject("mall.untyped_wire", map[string]any{"rel_id_lst": []byte("123")}); err == nil {
+		t.Fatalf("expected []byte not to be treated as element slice for snowflake_str")
 	}
 }
