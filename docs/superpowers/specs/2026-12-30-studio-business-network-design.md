@@ -1,8 +1,9 @@
 # FDE Studio 业务网接入设计（路径 B：业务对象模型 + 声明式操作）
 
-> 状态：设计稿（待用户批准）
+> 状态：已批准定稿
 > 日期：2026-12-30
-> 来源：2026-12-30 需求同频会话（用户明确要求「抛弃历史包袱」，本设计不受现有代码与旧设计约束）
+> 来源：2026-12-30 需求同频、Studio 交互讨论与五方协议评审会话（用户明确要求「抛弃历史包袱」，本设计不受现有代码与旧设计约束）
+> 配套协议规范：[2026-12-30-bizpack-protocol-v0.2.md](./2026-12-30-bizpack-protocol-v0.2.md)
 > 标注约定：**【已定】** = 用户在会话中亲口确认；**【设计决定】** = 设计者的判断，可被用户推翻；**【留给实现】** = 实现者可自行决定。
 
 ---
@@ -110,6 +111,12 @@ B 留一个口子：声明式表达不了的操作，由引擎**内置的标准�
 | D18 | **旧系统**：尚未定版，不做兼容层，直接替换；原「两阶段审批」由写操作确认卡取代 | 设计决定 |
 | D19 | **提取器技术栈**：一期针对 kp 的技术栈实现，保留提取器抽象；菜单树优先从前端路由配置导入，导入失败可手工录入 | 设计决定 |
 | D20 | **接入成本目标人天**：暂不设定，不阻塞开工 | 已定 |
+| D21 | **AI 仅作辅助，纯手动可接入**：无 AI 也能完全手动（或经 OpenAPI/HAR/curl 导入）完成接入；AI 产出与手写产物必须通过同一套 `fde pack validate / evidence / test` 脚本验证 | 已定 |
+| D22 | **源码与产物双形态**：日常开发源码存 Git（分层 YAML 目录，小项目也支持单文件）；发布与迁移产物打包为单文件 `<id>-<version>.fdepack`（含 JCS 规范化内容、三层摘要、外层签名验证报告，不含客户源码与环境信息） | 已定 |
+| D23 | **建项极简，资料按需喂给 AI**：创建项目只需名称和包源码位置；文件夹、文档、Git、远程链接、MCP 等只是提效资料，随时添加或在开发助手对话中 `@` 引用，不进包 | 已定 |
+| D24 | **Studio 双对话框分离**：右侧为「开发助手」（面向开发：读资料、提业务网修改建议）+「证据」标签页；底部为「运营模拟」（面向试跑：模拟员工说话、查看引擎每步执行轨迹） | 已定 |
+| D25 | **包协议六层单向解耦 + CEL 编排**：包分公共层、请求层、对象层、操作层、A2UI 表单块层、证据冲突层；编排交给 Agent Web，包提供双向字段映射（`codecs/mappings`）、全量覆盖安全补丁（`read_modify_write`）与状态驱动下一步推荐（详见 [BizPack v0.2](./2026-12-30-bizpack-protocol-v0.2.md)） | 已定 |
+| D26 | **A2UI 表单间接操作会话 + 会话内差异确认**：缺参或一次新建多属性块（如「基本信息 + 等级价格」）时，动态拼成单张 A2UI 表单，手填与对话实时同步同一份会话草稿；**表单绝不直接提交写数据**，UI 降级时退化为会话逐项提问；变更差异与「确认保存」唯一收口在会话流消息中 | 已定 |
 
 ---
 
@@ -117,22 +124,22 @@ B 留一个口子：声明式表达不了的操作，由引擎**内置的标准�
 
 ```mermaid
 flowchart LR
-    subgraph Studio["FDE Studio（研发态，桌面端）"]
-        SRC["代码 + 文档"] --> EXT["AI 提取"]
-        EXT --> NET["候选业务网 + 证据 + 冲突清单"]
-        NET --> REV["开发审核"]
-        REV --> TRY["本地试跑（本地环境覆盖）"]
-        TRY --> CHK["验收清单自动执行"]
-        CHK --> PUB["发布版本"]
+    subgraph Studio["FDE Studio（研发态，桌面端 + fde pack CLI）"]
+        SRC["手动 / OpenAPI / HAR / AI 辅助读资料"] --> NET["Git 分层源码（BizPack v0.2）"]
+        NET --> CLI["脚本门禁：validate / evidence / test"]
+        CLI --> TRY["底部运营模拟（本地环境覆盖）"]
+        TRY --> PUB["打包签名 .fdepack"]
     end
     subgraph Hub["FDE Hub（运行态控制面）"]
-        VER["版本库（不可变）"] --> INST["安装：正式版 / 候选版 + 指定人员"]
+        VER["版本库（.fdepack 不可变）"] --> INST["租户+包：正式版 / 候选版 + 指定人员"]
         OAUTH["员工 OAuth 连接（token 加密存储）"]
-        KS["熔断 / 自动停用"]
-        AUD["审计"]
+        KS["熔断 / 漂移自动停用"]
+        AUD["两阶段不可变审计"]
     end
-    subgraph Agent["FDE Agent（运行态）"]
-        LLM["模型：理解意图、填参数"] --> ENG["执行引擎：上下文 / 依赖 / 规则 / 确认 / 回读"]
+    subgraph Agent["FDE Agent Web（会话主线 + A2UI 投影）"]
+        SES["会话草稿（单块/多块动态合表）"] <--> A2UI["A2UI 表单（手填 ⇄ 对话同步，不直写）"]
+        SES --> DIFF["会话流差异展示 + 确认保存"]
+        DIFF --> ENG["执行引擎：权限裁剪 / CEL 规则 / 预检 / 写入 / 回读"]
     end
     PUB --> VER
     INST --> ENG
@@ -143,169 +150,60 @@ flowchart LR
 ```
 
 边界划分：
-- **包（Pack）**：只描述「做什么」——对象、关联、操作、规则、步骤、权限 key、证据。**不含任何环境信息。**
-- **环境（Environment）**：描述「在哪跑、用谁的身份」——`baseUrl`、授权方式。本地环境由 Studio 管理，生产环境由 Hub 管理；发布或安装时才与包绑定。
-- **执行引擎**：Agent 侧的通用组件，只解释包，不含任何客户专属代码。
-- **模型**：只在引擎给出的「当前用户有权限的操作清单」内做选择和填参数，不直接调用接口。
+- **包（Pack）**：只描述「做什么、怎么转换、什么规则、怎么填表」，**不含任何环境信息**。
+- **环境（Environment）**：描述「在哪跑、用谁的身份」——`baseUrl`、授权方式、运行时上下文头（如门店 `X-Shop-Id`）。本地环境由 Studio 管理（token 存系统钥匙串），生产环境由 Hub 管理。
+- **会话与执行引擎**：会话持有草稿与确认状态机；A2UI 表单只发草稿修改事件，不碰业务写接口；只有引擎能在真人点击会话确认按钮后调用业务写接口。
 
 ---
 
-## 9. 业务网数据结构【设计决定】
+## 9. 业务包数据结构（BizPack v0.2 摘要）
 
-以下用 YAML 示意结构，字段名可在实现时微调，**层次和语义不变**。
+> 完整规范、字段约束与 kp 商品管理样例见 **[2026-12-30-bizpack-protocol-v0.2.md](./2026-12-30-bizpack-protocol-v0.2.md)**。
 
-### 9.1 包清单 `pack.yaml`
+包采用**严格单向无环（DAG）**六层结构（`⑥ → ⑤ → ④ → ③ → ② → ①`）：
 
-```yaml
-pack:
-  id: kp-mall                    # 公司 + 平台
-  version: 1.0.0                 # 发布后不可修改
-  title: KP 商城
-  scope:                         # 本期接入范围（对应老后台菜单）
-    - menu: 商品管理/商品列表
-      status: in_scope
-    - menu: 素材管理
-      status: out_of_scope       # D2
-  auth:
-    type: oauth2                 # 一期仅支持标准 OAuth 2.1 + PKCE
-    scopes: [openid, mall.product]
-    permission_endpoint: op:auth.list_permission_keys   # D6，引用一个查询操作
-  objects: [objects/product.yaml, objects/sku.yaml, objects/tag.yaml, objects/group.yaml]
-  flows: [flows/create_product.yaml]
-  checklist: checklist.yaml      # 自动生成的验收清单
-  conflicts: conflicts.yaml      # D1：必须全部 resolved 才能发布
-  digest: sha256:...             # 规范化后内容的摘要
-```
-
-### 9.2 对象 `Object`
-
-```yaml
-object:
-  id: product
-  title: 商品
-  identity: { field: id, display: name }      # 用于指代与确认卡展示
-  fields:
-    - { name: id, type: string }
-    - { name: name, type: string, title: 商品名称 }
-    - { name: status, type: enum, values: [on_sale, off_sale] }
-    - { name: price, type: money, title: 原价 }
-  relations:
-    - { name: skus, to: sku, cardinality: many }
-    - { name: tags, to: tag, cardinality: many }
-    - { name: group, to: group, cardinality: one }
-    - name: images
-      to: material                              # 范围外对象
-      out_of_scope: true
-      fallback: op:product.upload_image         # D2 替代做法
-  operations: [product.search, product.get, product.create, product.update_basic, product.set_level_price, product.add_tag, product.upload_image]
-  evidence: [ev:product-entity]
-```
-
-### 9.3 操作 `Operation`
-
-```yaml
-operation:
-  id: product.set_level_price
-  object: product
-  kind: update                    # query | create | update | delete | upload
-  title: 设置等级价格
-  intents: ["改VIP价", "设置会员价", "等级价格"]   # 帮助模型理解，非路由依据
-  permission_key: price:set       # D6；缺失则该操作不可见、不可执行
-  confirm: required               # 写操作强制 required，不可配置为 none
-  requires:                       # 步骤依赖（连贯性）
-    - { relation: skus, condition: "size(product.skus) > 0", hint: "请先为商品创建 SKU" }
-  input:
-    - { name: sku_id, type: string, from_context: sku }        # 可从上下文推断
-    - { name: level, type: enum, values: [normal, vip, svip] }
-    - { name: price, type: money }
-  rules:                          # 执行前由引擎校验（机器可执行表达式）
-    - id: r1
-      expr: "input.price <= sku.price"
-      message: 等级价不能高于原价
-      evidence: [ev:sku-price-validator]
-  binding:                        # 如何调用业务平台（相对路径，不含 baseUrl）
-    method: POST
-    path: /admin/product/sku/level-price
-    body: { skuId: "{{input.sku_id}}", level: "{{input.level}}", price: "{{input.price}}" }
-    success: "resp.code == 0"
-    error_message: "resp.msg"
-  readback:                       # 写后回读核对
-    op: product.get_level_prices
-    expect: "result.find(level == input.level).price == input.price"
-  evidence: [ev:level-price-controller, ev:level-price-doc]
-```
-
-### 9.4 引导流程 `Flow`
-
-用于跨步骤连贯（如新建商品），引擎按顺序引导，每步仍是普通操作，依然要校验规则、确认。
-
-```yaml
-flow:
-  id: create_product
-  title: 新建商品
-  steps:
-    - { op: product.create }
-    - { op: sku.create, repeat: true }
-    - { op: product.set_level_price, optional: true }
-    - { op: product.upload_image, optional: true }
-    - { op: product.add_tag, optional: true }
-```
-
-### 9.5 证据 `Evidence` 与冲突 `Conflict`
-
-```yaml
-evidence:
-  id: ev:sku-price-validator
-  kind: code                      # code | doc
-  source: backend/src/.../SkuPriceValidator.java
-  lines: "42-58"
-  content_hash: sha256:...        # 用于变化检测（G4）
-
-conflict:
-  id: c1
-  subject: rule:product.set_level_price/r1
-  code_says: 等级价 <= 原价         # 证据 ev:sku-price-validator
-  doc_says: 等级价 >= 成本价         # 证据 ev:level-price-doc
-  default: code                   # D1：执行以代码为准
-  status: open                    # open | resolved
-  resolution: null                # resolved 时必填：采用哪种、谁、何时、备注
-```
-
-### 9.6 验收清单 `Checklist`
-
-由业务网自动生成：每个操作至少一条正常用例、每条规则至少一条违规用例、每个流程一条端到端用例。Studio 在本地环境执行，全部通过才能发布（D3）。
+1. **`pack.yaml`（清单与范围）**：`apiVersion: bizpack.fde.dev/v0.2`、包 ID/版本、老后台菜单范围清单（迁移进度分母）、标准 OAuth 声明、安全与上下文预算上限。
+2. **① `shared/`（公共纯数据层）**：十进制金额等公共类型、接口↔领域双向编解码器 `codecs`（分↔元、状态码↔枚举、时区时间、雪花字符串 ID）、响应包络 `envelopes`、分页 `paginations`、运行时上下文参数声明 `context_params`、卫生 CEL 宏 `exprs`。
+3. **② `requests/`（原子接口层）**：纯 HTTP 调用定义（必填 `effect: read | idempotent_write | write | destructive`、入参/响应 JSON Schema、受控 `{slot}` 路径模板）、独立无状态上传通道 `upload_channel`（兼容表单代理、预签名与 OSS `204` Post Policy）、远程动态字典 `value_set`。
+4. **③ `objects/`（业务对象层）**：领域字段（唯一真源 `sensitivity` 脱敏标记、大字段 `opaque_to_llm` 原样透传）、同名消歧字段 `disambiguate_by`、树结构 `tree`、关联关系 `relations`、接口↔领域双向映射 `mapping`（对象不反向列出操作，消除循环依赖与多人 Git 冲突）。
+5. **④ `operations/`（业务操作层）**：通过 `object` + `role` + `aspect` 挂载到对象；采用 `prepare`（只读加载与精确消歧，禁 `[0]` 盲取）→ `rules`（支持读库快照与同草稿跨块双源 CEL 校验）→ `commit`（直接写或 `read_modify_write` 全量覆盖安全补丁 + `preserve_assert` 防置空）→ `readback`（带退避重试）；附状态驱动的 `recommend` 下一步推荐。
+6. **⑤ `ui/`（A2UI 表单块层） & ⑥ `evidence/`（证据与冲突层）**：
+   - `ui_section` 默认由 `operation.input` 自动推导，支持 `extends: auto` 只覆写个别复杂控件（`table_editor` 二维表、`spec_matrix` 多规格矩阵、`tree_select` 分类树、`remote_select` 远程搜索、`media_gallery` 多图排序；手机 PWA 自动降级手风琴卡片）；
+   - `evidence` 记录资料定位锚点（文件 + 类/函数 `symbol` + 行号 + LF 哈希 + `reproducible`），`conflict` 必须在全部 `resolved` 后方可打包发布；
+   - `tests/`（仅存源码库，不打进 `.fdepack`）承载离线抓包样本、在线测试环境 `setup/teardown` 夹具与自动生成的 Agent 编排评测。
 
 ---
 
-## 10. 执行引擎（Agent 侧）【设计决定】
+## 10. 会话交互与执行引擎（Agent Web + Engine）【已定 + 设计决定】
 
-每一轮对话的处理顺序：
-
-1. **裁剪**：用员工 token 调用权限 key 接口（结果短时缓存），得到当前用户可用的操作清单；熔断或已停用的操作同样剔除。
-2. **理解**：模型只能在这份清单内选择操作并填写参数；缺少的参数优先从**上下文**补全，补不全再追问。
-3. **上下文**：引擎维护「当前焦点对象」及最近操作过的对象栈。「它」「这个商品」都解析到焦点对象；所有关联都沿业务网的 `relations` 查找。
-4. **依赖**：检查 `requires`；不满足就引导先做前序步骤，或进入对应的 `Flow`。
-5. **规则**：逐条执行 `rules`，不通过就明确告知原因，不调用接口。
-6. **确认**：写操作生成确认卡（对象、改动前 → 改动后、影响范围），员工点确认后才执行。
-7. **执行**：用员工本人的 token，按 `binding` 调用业务平台。
-8. **回读**：按 `readback` 核对结果；不一致就明确提示「结果待核实」，不能报成功。
-9. **审计**：记录人、会话、操作、入参、改动前后的值、结果。
-10. **自动停用**：连续出现响应结构不符、接口 404 等「对不上」的信号时，停用该操作并通知维护人（D4）。
-
-模型不能绕过第 1、4、5、6 步：只有引擎能调用接口。
+1. **权限与域裁剪**：用员工 token 调业务平台权限 key 接口（短缓存），剔除无权限、已熔断或自动停用的操作；百级操作按业务域与渐进披露检索，避免撑爆上下文。
+2. **上下文与同名消歧**：维护当前焦点对象栈（「它」「这个商品」）；匹配到多个同名商品或 SKU 时，按 `disambiguate_by` 列展示候选项让用户点选，严禁静默取第一条。
+3. **A2UI 单块唤起与多块动态合表（D26）**：
+   - **场景 1（分步）**：建完商品后说「配置等级价」但未给参数 → 创建含 `[等级价格]` 块的会话草稿并唤起 A2UI 表单；
+   - **场景 2（一步多块）**：说「创建商品并带等级价格」 → 自动将同一对象的 `[基本信息]` + `[等级价格]` 拼成**同一张复合 A2UI 表单**，未创建的 `product_id` 自动前向绑定并隐藏，跨块规则（如 `等级价 ≤ 原价`）直接引用上半张表单刚填的原价实时校验；
+   - **手填 ⇄ 对话双向同步 & 无缝降级**：手填控件与聊天口述修改同一份版本化草稿；客户端不支持表单时自动退化为会话逐项问答；**表单永不直调业务写接口**。
+4. **会话流差异展示与唯一保存门禁**：草稿齐备且规则通过后，统一回到会话流展示权威变更差异（新建摘要 / 修改「改前 → 改后」，`null` 显式标「未设置/未核实」，高风险项高亮）与 `[确认保存]` 按钮；继续修改则旧卡自动作废。
+5. **两阶段审计、并发预检、提交与回读**：点击 `[确认保存]`（校验服务端单次 `confirm_token`，禁口头文字确认）→ 重验权限/熔断/版本 → 写 `WRITE_INTENT` 审计日志（失败即阻断）→ 执行 `precheck` 快照比对 → 按员工本人 token 提交（多块按拓扑序或合并请求执行，任一步失败或超时置 `UNKNOWN_OUTCOME` 即停并报告进度）→ `readback` 回读核实 → 输出结果与 `recommend` 下一步推荐按钮。
 
 ---
 
-## 11. Studio 流程【设计决定】
+## 11. Studio 界面与七步工作流【已定 + 设计决定】
 
-1. **圈范围**：导入老后台的菜单树作为范围清单，逐项勾选 `in_scope` / `out_of_scope`，它同时也是长期迁移进度的分母。
-2. **读取**：接入代码仓库与文档；本地环境配置 `baseUrl` + `token`（D7）。
-3. **AI 提取**：按范围生成候选业务网（对象、关联、操作、规则、流程），**每一项都必须附证据**；没有证据的项标记为「推测」，必须由人确认。同时生成冲突清单。
-4. **审核**：以业务对象为单位展示（「商品」及其各个侧面和关联），开发人员接受、修改或驳回。审核界面看的是业务网，不是代码。
-5. **本地试跑**：在 Studio 里模拟员工对话，用本地环境真实调用。
-6. **验收清单**：自动生成并执行，全部通过 + 冲突清单清零 → 允许发布。
-7. **发布**：生成不可变版本，上传到 Hub。
-8. **变化检测**（D4）：重新读取代码和文档，比对证据的 `content_hash`，列出受影响的对象、操作、规则；由人确认后发布新版本。
+Studio 采用**以业务对象为中心**的三栏主工作台 + 双对话框分离布局（D21–D24）：
+
+- **左栏**：老后台菜单范围树与业务对象列表（显示迁移覆盖率、范围外标记）。
+- **中栏**：当前对象编辑区（字段、双向映射、关联、操作、规则、A2UI 表单块预览），每项实时展示脚本验证徽章（`结构 ✓` / `证据 ✓` / `实测 ✓`）。操作支持三种创建入口：**① 手动表单新建**、**② 从 OpenAPI / Swagger / HAR 抓包 / curl 一键导入**、**③ 开发助手 AI 起草差异审阅**。
+- **右栏（双标签页）**：**`[开发助手]`**（随时拖入或 `@` 引用文件夹、文档、Git、远程链接、MCP 资料，让 AI 分析老代码并提出业务网 diff 供逐条接受/驳回）与 **`[证据]`**（定位源码行与冲突裁决）。
+- **底栏（可展开全屏）**：**`[运营模拟]`**（以运营口吻试跑对话与 A2UI 合表交互，透明展示引擎裁剪、草稿合并、CEL 求值、差异确认卡、HTTP 请求与回读全过程）。
+
+七步路径：
+1. **项目首页**：查看各「公司 + 平台」项目的当前正式版、迁移进度（已接入菜单 / 总菜单）、待处理冲突与上游变更失效项。
+2. **极简新建项目**：仅填项目名与 Git 包源码目录；资料与本地环境（`baseUrl` + 系统钥匙串 `token`）随时按需补充。
+3. **圈范围**：从前端路由配置导入或手工录入老后台菜单树，勾选本期 `in_scope` / `out_of_scope`。
+4. **构建与审核业务网**：手动 / 接口导入 / AI 辅助起草，围绕业务对象编辑属性块与规则，逐条裁决代码与文档冲突（D1）。
+5. **脚本验证（`fde pack validate / evidence / test`）**：一键或命令行运行静态校验、证据哈希核对、离线样本与在线测试实例夹具实测（老系统漏写后端校验时自动回滚并标黄提醒确认）。
+6. **打包发布（`fde pack build`）**：生成版本差异对比报告与签名的 `<id>-<version>.fdepack`，一键上传 Hub 或导出文件迁移。
+7. **手动重扫维护（D4、D16）**：上游老系统迭代后重新扫描资料，生成精确到对象/操作/规则的影响报告，修订后发新版本（发布前强制重扫一次）。
 
 ---
 
