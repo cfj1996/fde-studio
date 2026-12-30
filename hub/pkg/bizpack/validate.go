@@ -95,6 +95,7 @@ func Validate(p *Pack) []Issue {
 	validateSafetyInvariants(p, idx, &c)
 	validateComposeDAG(p, idx, &c)
 	validateSharedTypeAliasCycles(idx, &c)
+	checkAllExprs(p, idx, &c)
 	return c.sorted()
 }
 
