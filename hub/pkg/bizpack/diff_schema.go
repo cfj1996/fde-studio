@@ -1,0 +1,210 @@
+package bizpack
+
+import (
+	"fmt"
+	"strings"
+)
+
+func detectRequestResponseBreaking(oldR, newR *RequestResponse) []string {
+	if oldR == nil {
+		return nil
+	}
+	if newR == nil {
+		return []string{"removed request response spec"}
+	}
+	var reasons []string
+	if oldR.Mapping != newR.Mapping {
+		reasons = append(reasons, fmt.Sprintf("response mapping changed from %q to %q", oldR.Mapping, newR.Mapping))
+	}
+	if oldR.ItemMapping != newR.ItemMapping {
+		reasons = append(reasons, fmt.Sprintf("response item_mapping changed from %q to %q", oldR.ItemMapping, newR.ItemMapping))
+	}
+	if oldR.KeepRaw && !newR.KeepRaw {
+		reasons = append(reasons, "response keep_raw disabled")
+	}
+	reasons = append(reasons, detectOutputSchemaBreaking(oldR.DataSchema, newR.DataSchema, "")...)
+	return reasons
+}
+
+func detectInputSchemaBreaking(oldS, newS *SchemaDef, prefix string) []string {
+	if oldS == nil && newS == nil {
+		return nil
+	}
+	if oldS == nil {
+		var reasons []string
+		for _, r := range newS.Required {
+			reasons = append(reasons, fmt.Sprintf("added required input field %q", joinPath(prefix, r)))
+		}
+		return reasons
+	}
+	if newS == nil {
+		return []string{fmt.Sprintf("removed input schema %q", schemaLabel(prefix))}
+	}
+
+	var reasons []string
+	if oldS.Type != newS.Type || oldS.Ref != newS.Ref {
+		reasons = append(reasons, fmt.Sprintf("changed input schema %q type/ref", schemaLabel(prefix)))
+	}
+	if oldS.Nullable && !newS.Nullable {
+		reasons = append(reasons, fmt.Sprintf("input schema %q no longer nullable", schemaLabel(prefix)))
+	}
+	if (oldS.AdditionalProperties == nil || *oldS.AdditionalProperties) &&
+		newS.AdditionalProperties != nil && !*newS.AdditionalProperties {
+		reasons = append(reasons, fmt.Sprintf("input schema %q tightened additionalProperties to false", schemaLabel(prefix)))
+	}
+	oldReq := toStringSet(oldS.Required)
+	for _, r := range newS.Required {
+		if _, ok := oldReq[r]; !ok {
+			reasons = append(reasons, fmt.Sprintf("added required input field %q", joinPath(prefix, r)))
+		}
+	}
+	reasons = append(reasons, detectEnumNarrowed(oldS.Enum, newS.Enum, prefix)...)
+	for _, k := range sortedMapKeys(oldS.Properties) {
+		p := joinPath(prefix, k)
+		newProp, ok := newS.Properties[k]
+		if !ok {
+			reasons = append(reasons, fmt.Sprintf("removed input field %q", p))
+			continue
+		}
+		oldProp := oldS.Properties[k]
+		reasons = append(reasons, detectInputSchemaBreaking(&oldProp, &newProp, p)...)
+	}
+	if oldS.Items != nil || newS.Items != nil {
+		reasons = append(reasons, detectInputSchemaBreaking(oldS.Items, newS.Items, joinPath(prefix, "[]"))...)
+	}
+	return reasons
+}
+
+func detectOutputSchemaBreaking(oldS, newS *SchemaDef, prefix string) []string {
+	if oldS == nil {
+		return nil
+	}
+	if newS == nil {
+		return []string{fmt.Sprintf("removed output_schema %q", schemaLabel(prefix))}
+	}
+
+	var reasons []string
+	if oldS.Type != newS.Type || oldS.Ref != newS.Ref {
+		reasons = append(reasons, fmt.Sprintf("changed output_schema %q type/ref", schemaLabel(prefix)))
+	}
+	if !oldS.Nullable && newS.Nullable {
+		reasons = append(reasons, fmt.Sprintf("output_schema %q became nullable", schemaLabel(prefix)))
+	}
+	newReq := toStringSet(newS.Required)
+	for _, r := range oldS.Required {
+		if _, ok := newReq[r]; !ok {
+			reasons = append(reasons, fmt.Sprintf("output_schema field %q no longer required", joinPath(prefix, r)))
+		}
+	}
+	for _, k := range sortedMapKeys(oldS.Properties) {
+		p := joinPath(prefix, k)
+		newProp, ok := newS.Properties[k]
+		if !ok {
+			reasons = append(reasons, fmt.Sprintf("removed output_schema field %q", p))
+			continue
+		}
+		oldProp := oldS.Properties[k]
+		reasons = append(reasons, detectOutputSchemaBreaking(&oldProp, &newProp, p)...)
+	}
+	if oldS.Items != nil || newS.Items != nil {
+		reasons = append(reasons, detectOutputSchemaBreaking(oldS.Items, newS.Items, joinPath(prefix, "[]"))...)
+	}
+	return reasons
+}
+
+func detectEnumNarrowed(oldEnum, newEnum []any, prefix string) []string {
+	if len(newEnum) == 0 {
+		return nil
+	}
+	if len(oldEnum) == 0 {
+		return []string{fmt.Sprintf("added enum constraint on input %q", schemaLabel(prefix))}
+	}
+	newSet := make(map[string]struct{}, len(newEnum))
+	for _, v := range newEnum {
+		if b, err := marshalJCS(v); err == nil {
+			newSet[string(b)] = struct{}{}
+		}
+	}
+	for _, v := range oldEnum {
+		b, err := marshalJCS(v)
+		if err != nil {
+			continue
+		}
+		if _, ok := newSet[string(b)]; !ok {
+			return []string{fmt.Sprintf("narrowed enum on input %q", schemaLabel(prefix))}
+		}
+	}
+	return nil
+}
+
+func detectEffectsBreaking(oldEff, newEff []OperationEffect) []string {
+	newSet := make(map[string]struct{}, len(newEff))
+	for _, e := range newEff {
+		if b, err := marshalJCS(e); err == nil {
+			newSet[string(b)] = struct{}{}
+		}
+	}
+	for _, e := range oldEff {
+		if b, err := marshalJCS(e); err == nil {
+			if _, ok := newSet[string(b)]; !ok {
+				return []string{"operation effects changed or removed"}
+			}
+		}
+	}
+	return nil
+}
+
+func detectRequiresBreaking(oldReqs, newReqs []Requirement) []string {
+	oldByID := make(map[string]Requirement, len(oldReqs))
+	for _, r := range oldReqs {
+		oldByID[r.ID] = r
+	}
+	var reasons []string
+	for _, nr := range newReqs {
+		or, ok := oldByID[nr.ID]
+		if !ok {
+			reasons = append(reasons, fmt.Sprintf("added requirement %q", nr.ID))
+			continue
+		}
+		if or.RuntimeExpr != nr.RuntimeExpr || or.SatisfiableByAspect != nr.SatisfiableByAspect {
+			reasons = append(reasons, fmt.Sprintf("modified requirement %q", nr.ID))
+		}
+	}
+	return reasons
+}
+
+func removedMapKeys[V any](label string, oldM, newM map[string]V) []string {
+	var reasons []string
+	for _, k := range sortedMapKeys(oldM) {
+		if _, ok := newM[k]; !ok {
+			reasons = append(reasons, fmt.Sprintf("removed %s %q", label, k))
+		}
+	}
+	return reasons
+}
+
+func toStringSet(items []string) map[string]struct{} {
+	out := make(map[string]struct{}, len(items))
+	for _, s := range items {
+		out[s] = struct{}{}
+	}
+	return out
+}
+
+func joinPath(prefix, name string) string {
+	if prefix == "" {
+		return name
+	}
+	return prefix + "." + name
+}
+
+func schemaLabel(prefix string) string {
+	if prefix == "" {
+		return "<root>"
+	}
+	return prefix
+}
+
+func joinReasons(reasons []string) string {
+	return strings.Join(reasons, "; ")
+}

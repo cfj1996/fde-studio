@@ -1,0 +1,356 @@
+package bizpack
+
+import (
+	"bytes"
+	"fmt"
+	"slices"
+	"sort"
+)
+
+const (
+	diffActionAdded    = "added"
+	diffActionModified = "modified"
+	diffActionRemoved  = "removed"
+)
+
+// DiffChange describes a single resource-level change between two Pack versions.
+type DiffChange struct {
+	Kind     string `json:"kind"`
+	ID       string `json:"id"`
+	Action   string `json:"action"` // added | modified | removed
+	Breaking bool   `json:"breaking"`
+	Reason   string `json:"reason"`
+}
+
+// Diff compares oldPack and newPack without mutating either pack and returns a
+// deterministically sorted list of changes ordered by (Kind, ID, Action).
+func Diff(oldPack, newPack *Pack) []DiffChange {
+	if oldPack == nil && newPack == nil {
+		return nil
+	}
+
+	oldN := cloneForDiff(oldPack)
+	newN := cloneForDiff(newPack)
+
+	var changes []DiffChange
+	diffManifest(oldPack == nil, newPack == nil, oldN.Manifest, newN.Manifest, &changes)
+	diffResourceSlice(KindShared, oldN.Shared, newN.Shared, func(v Shared) string { return v.ID }, true, classifySharedModify, &changes)
+	diffResourceSlice(KindRequest, oldN.Requests, newN.Requests, func(v Request) string { return v.ID }, true, classifyRequestModify, &changes)
+	diffResourceSlice(KindUploadChannel, oldN.UploadChannels, newN.UploadChannels, func(v UploadChannel) string { return v.ID }, true, classifyUploadChannelModify, &changes)
+	diffResourceSlice(KindValueSet, oldN.ValueSets, newN.ValueSets, func(v ValueSet) string { return v.ID }, true, classifyValueSetModify, &changes)
+	diffResourceSlice(KindObject, oldN.Objects, newN.Objects, func(v Object) string { return v.ID }, true, classifyObjectModify, &changes)
+	diffResourceSlice(KindMapping, oldN.Mappings, newN.Mappings, func(v Mapping) string { return v.ID }, true, classifyMappingModify, &changes)
+	diffResourceSlice(KindOperation, oldN.Operations, newN.Operations, func(v Operation) string { return v.ID }, true, classifyOperationModify, &changes)
+	diffResourceSlice(KindUISection, oldN.UISections, newN.UISections, func(v UISection) string { return v.ID }, false, classifyUISectionModify, &changes)
+	diffResourceSlice(KindEvidence, oldN.Evidence, newN.Evidence, func(v Evidence) string { return v.ID }, false, classifyEvidenceModify, &changes)
+	diffResourceSlice(KindConflict, oldN.Conflicts, newN.Conflicts, func(v Conflict) string { return v.ID }, false, classifyConflictModify, &changes)
+
+	sort.Slice(changes, func(i, j int) bool {
+		if changes[i].Kind != changes[j].Kind {
+			return changes[i].Kind < changes[j].Kind
+		}
+		if changes[i].ID != changes[j].ID {
+			return changes[i].ID < changes[j].ID
+		}
+		if changes[i].Action != changes[j].Action {
+			return changes[i].Action < changes[j].Action
+		}
+		return changes[i].Reason < changes[j].Reason
+	})
+	return changes
+}
+
+func cloneForDiff(p *Pack) *Pack {
+	if p == nil {
+		return &Pack{}
+	}
+	norm, err := normalizePackClone(p)
+	if err != nil {
+		cp := *p
+		return &cp
+	}
+	return norm
+}
+
+func diffManifest(oldNil, newNil bool, oldM, newM Manifest, out *[]DiffChange) {
+	switch {
+	case oldNil && !newNil:
+		if newM.ID != "" {
+			*out = append(*out, DiffChange{
+				Kind: KindPack, ID: newM.ID, Action: diffActionAdded, Breaking: false, Reason: "pack added",
+			})
+		}
+	case !oldNil && newNil:
+		if oldM.ID != "" {
+			*out = append(*out, DiffChange{
+				Kind: KindPack, ID: oldM.ID, Action: diffActionRemoved, Breaking: true, Reason: "pack removed",
+			})
+		}
+	case !canonicalEqual(oldM, newM):
+		breaking, reason := classifyManifestModify(oldM, newM)
+		id := newM.ID
+		if id == "" {
+			id = oldM.ID
+		}
+		*out = append(*out, DiffChange{
+			Kind: KindPack, ID: id, Action: diffActionModified, Breaking: breaking, Reason: reason,
+		})
+	}
+}
+
+func diffResourceSlice[T any](
+	kind string,
+	oldItems, newItems []T,
+	idFn func(T) string,
+	removeBreaking bool,
+	classifyModify func(oldItem, newItem T) (bool, string),
+	out *[]DiffChange,
+) {
+	oldMap := make(map[string]T, len(oldItems))
+	newMap := make(map[string]T, len(newItems))
+	idSet := make(map[string]struct{}, len(oldItems)+len(newItems))
+
+	for _, it := range oldItems {
+		id := idFn(it)
+		oldMap[id] = it
+		idSet[id] = struct{}{}
+	}
+	for _, it := range newItems {
+		id := idFn(it)
+		newMap[id] = it
+		idSet[id] = struct{}{}
+	}
+
+	for _, id := range sortedMapKeys(idSet) {
+		oldVal, inOld := oldMap[id]
+		newVal, inNew := newMap[id]
+		switch {
+		case !inOld && inNew:
+			*out = append(*out, DiffChange{
+				Kind: kind, ID: id, Action: diffActionAdded, Breaking: false, Reason: kind + " added",
+			})
+		case inOld && !inNew:
+			*out = append(*out, DiffChange{
+				Kind: kind, ID: id, Action: diffActionRemoved, Breaking: removeBreaking, Reason: kind + " removed",
+			})
+		case !canonicalEqual(oldVal, newVal):
+			breaking, reason := classifyModify(oldVal, newVal)
+			*out = append(*out, DiffChange{
+				Kind: kind, ID: id, Action: diffActionModified, Breaking: breaking, Reason: reason,
+			})
+		}
+	}
+}
+
+func canonicalEqual(a, b any) bool {
+	ba, errA := marshalJCS(a)
+	bb, errB := marshalJCS(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return bytes.Equal(ba, bb)
+}
+
+func classifyManifestModify(oldM, newM Manifest) (bool, string) {
+	var reasons []string
+	if oldM.ID != newM.ID {
+		reasons = append(reasons, fmt.Sprintf("pack id changed from %q to %q", oldM.ID, newM.ID))
+	}
+	if oldM.APIVersion != newM.APIVersion {
+		reasons = append(reasons, fmt.Sprintf("apiVersion changed from %q to %q", oldM.APIVersion, newM.APIVersion))
+	}
+	if newM.SecurityEpoch < oldM.SecurityEpoch {
+		reasons = append(reasons, fmt.Sprintf("security_epoch decreased from %d to %d", oldM.SecurityEpoch, newM.SecurityEpoch))
+	}
+	if oldM.Auth.Type != newM.Auth.Type || oldM.Auth.PermissionKeysRequest != newM.Auth.PermissionKeysRequest {
+		reasons = append(reasons, "auth configuration changed")
+	}
+	oldScopes := toStringSet(oldM.Auth.RequiredScopes)
+	for _, sc := range newM.Auth.RequiredScopes {
+		if _, ok := oldScopes[sc]; !ok {
+			reasons = append(reasons, fmt.Sprintf("added required oauth scope %q", sc))
+		}
+	}
+	if len(reasons) > 0 {
+		return true, joinReasons(reasons)
+	}
+	return false, "pack metadata updated"
+}
+
+func classifyOperationModify(oldOp, newOp Operation) (bool, string) {
+	var reasons []string
+	if oldOp.Object != newOp.Object {
+		reasons = append(reasons, fmt.Sprintf("object changed from %q to %q", oldOp.Object, newOp.Object))
+	}
+	if oldOp.Role != newOp.Role {
+		reasons = append(reasons, fmt.Sprintf("role changed from %q to %q", oldOp.Role, newOp.Role))
+	}
+	if oldOp.Aspect != newOp.Aspect {
+		reasons = append(reasons, fmt.Sprintf("aspect changed from %q to %q", oldOp.Aspect, newOp.Aspect))
+	}
+	if oldOp.Confirm != newOp.Confirm {
+		reasons = append(reasons, fmt.Sprintf("confirm changed from %q to %q", oldOp.Confirm, newOp.Confirm))
+	}
+	if !slices.Equal(oldOp.PermissionKeys.AllOf, newOp.PermissionKeys.AllOf) ||
+		!slices.Equal(oldOp.PermissionKeys.AnyOf, newOp.PermissionKeys.AnyOf) {
+		reasons = append(reasons, "permission_keys changed")
+	}
+	reasons = append(reasons, detectInputSchemaBreaking(oldOp.Input, newOp.Input, "")...)
+	reasons = append(reasons, detectOutputSchemaBreaking(oldOp.OutputSchema, newOp.OutputSchema, "")...)
+	reasons = append(reasons, detectEffectsBreaking(oldOp.Effects, newOp.Effects)...)
+	reasons = append(reasons, detectRequiresBreaking(oldOp.Requires, newOp.Requires)...)
+	if len(reasons) > 0 {
+		return true, joinReasons(reasons)
+	}
+	return false, "operation updated (non-breaking)"
+}
+
+func classifyRequestModify(oldReq, newReq Request) (bool, string) {
+	var reasons []string
+	if oldReq.Effect != newReq.Effect {
+		reasons = append(reasons, fmt.Sprintf("request effect changed from %q to %q", oldReq.Effect, newReq.Effect))
+	}
+	if oldReq.Method != newReq.Method {
+		reasons = append(reasons, fmt.Sprintf("request method changed from %q to %q", oldReq.Method, newReq.Method))
+	}
+	if oldReq.Path != newReq.Path {
+		reasons = append(reasons, fmt.Sprintf("request path changed from %q to %q", oldReq.Path, newReq.Path))
+	}
+	reasons = append(reasons, detectInputSchemaBreaking(oldReq.Params, newReq.Params, "")...)
+	reasons = append(reasons, detectRequestResponseBreaking(oldReq.Response, newReq.Response)...)
+	if len(reasons) > 0 {
+		return true, joinReasons(reasons)
+	}
+	return false, "request updated (non-breaking)"
+}
+
+func classifyObjectModify(oldObj, newObj Object) (bool, string) {
+	var reasons []string
+	if oldObj.Identity.Key != newObj.Identity.Key {
+		reasons = append(reasons, fmt.Sprintf("identity.key changed from %q to %q", oldObj.Identity.Key, newObj.Identity.Key))
+	}
+	for _, k := range sortedMapKeys(oldObj.Fields) {
+		oldF := oldObj.Fields[k]
+		newF, ok := newObj.Fields[k]
+		if !ok {
+			reasons = append(reasons, fmt.Sprintf("removed object field %q", k))
+			continue
+		}
+		if oldF.Type != newF.Type || oldF.Ref != newF.Ref {
+			reasons = append(reasons, fmt.Sprintf("changed object field %q type", k))
+		}
+	}
+	for _, k := range sortedMapKeys(oldObj.Relations) {
+		oldRel := oldObj.Relations[k]
+		newRel, ok := newObj.Relations[k]
+		if !ok {
+			reasons = append(reasons, fmt.Sprintf("removed relation %q", k))
+			continue
+		}
+		if oldRel.To != newRel.To || oldRel.Cardinality != newRel.Cardinality {
+			reasons = append(reasons, fmt.Sprintf("changed relation %q target or cardinality", k))
+		}
+	}
+	if len(reasons) > 0 {
+		return true, joinReasons(reasons)
+	}
+	return false, "object updated (non-breaking)"
+}
+
+func classifyMappingModify(oldM, newM Mapping) (bool, string) {
+	var reasons []string
+	if oldM.Object != newM.Object {
+		reasons = append(reasons, fmt.Sprintf("mapping object changed from %q to %q", oldM.Object, newM.Object))
+	}
+	for _, k := range sortedMapKeys(oldM.Fields) {
+		oldF := oldM.Fields[k]
+		newF, ok := newM.Fields[k]
+		if !ok {
+			reasons = append(reasons, fmt.Sprintf("removed mapping field %q", k))
+			continue
+		}
+		if oldF.Wire != newF.Wire || oldF.Codec != newF.Codec {
+			reasons = append(reasons, fmt.Sprintf("changed mapping field %q wire/codec", k))
+		}
+	}
+	if len(reasons) > 0 {
+		return true, joinReasons(reasons)
+	}
+	return false, "mapping updated (non-breaking)"
+}
+
+func classifySharedModify(oldS, newS Shared) (bool, string) {
+	var reasons []string
+	reasons = append(reasons, removedMapKeys("type", oldS.Types, newS.Types)...)
+	reasons = append(reasons, removedMapKeys("codec", oldS.Codecs, newS.Codecs)...)
+	reasons = append(reasons, removedMapKeys("envelope", oldS.Envelopes, newS.Envelopes)...)
+	reasons = append(reasons, removedMapKeys("pagination", oldS.Paginations, newS.Paginations)...)
+	reasons = append(reasons, removedMapKeys("headers_profile", oldS.HeadersProfiles, newS.HeadersProfiles)...)
+	reasons = append(reasons, removedMapKeys("expr", oldS.Exprs, newS.Exprs)...)
+	reasons = append(reasons, removedMapKeys("context_param", oldS.ContextParams, newS.ContextParams)...)
+
+	for _, k := range sortedMapKeys(oldS.Codecs) {
+		if newC, ok := newS.Codecs[k]; ok && !canonicalEqual(oldS.Codecs[k], newC) {
+			reasons = append(reasons, fmt.Sprintf("modified codec %q", k))
+		}
+	}
+	for _, k := range sortedMapKeys(newS.ContextParams) {
+		newCP := newS.ContextParams[k]
+		oldCP, existed := oldS.ContextParams[k]
+		if newCP.Required && (!existed || !oldCP.Required) {
+			reasons = append(reasons, fmt.Sprintf("added required context_param %q", k))
+		}
+	}
+	if len(reasons) > 0 {
+		return true, joinReasons(reasons)
+	}
+	return false, "shared updated (non-breaking)"
+}
+
+func classifyUploadChannelModify(oldU, newU UploadChannel) (bool, string) {
+	var reasons []string
+	if oldU.Style != newU.Style {
+		reasons = append(reasons, fmt.Sprintf("upload style changed from %q to %q", oldU.Style, newU.Style))
+	}
+	newAccept := toStringSet(newU.Accept)
+	for _, m := range oldU.Accept {
+		if _, ok := newAccept[m]; !ok {
+			reasons = append(reasons, fmt.Sprintf("removed accepted mime %q", m))
+		}
+	}
+	if newU.MaxMB > 0 && (oldU.MaxMB == 0 || newU.MaxMB < oldU.MaxMB) {
+		reasons = append(reasons, fmt.Sprintf("max_mb tightened from %d to %d", oldU.MaxMB, newU.MaxMB))
+	}
+	if newU.MaxCount > 0 && (oldU.MaxCount == 0 || newU.MaxCount < oldU.MaxCount) {
+		reasons = append(reasons, fmt.Sprintf("max_count tightened from %d to %d", oldU.MaxCount, newU.MaxCount))
+	}
+	if len(reasons) > 0 {
+		return true, joinReasons(reasons)
+	}
+	return false, "upload_channel updated (non-breaking)"
+}
+
+func classifyValueSetModify(oldV, newV ValueSet) (bool, string) {
+	if oldV.LoadRequest != newV.LoadRequest || oldV.ValueExpr != newV.ValueExpr {
+		return true, "value_set load_request or value_expr changed"
+	}
+	return false, "value_set updated (non-breaking)"
+}
+
+func classifyUISectionModify(oldUI, newUI UISection) (bool, string) {
+	if oldUI.ForOperation != newUI.ForOperation {
+		return true, fmt.Sprintf("ui_section for_operation changed from %q to %q", oldUI.ForOperation, newUI.ForOperation)
+	}
+	return false, "ui_section updated"
+}
+
+func classifyEvidenceModify(_, _ Evidence) (bool, string) {
+	return false, "evidence updated"
+}
+
+func classifyConflictModify(oldC, newC Conflict) (bool, string) {
+	if oldC.Status == "resolved" && newC.Status != "resolved" {
+		return true, fmt.Sprintf("conflict status reopened to %q", newC.Status)
+	}
+	return false, "conflict updated"
+}
