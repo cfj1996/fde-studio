@@ -341,7 +341,24 @@ func writeJCSString(buf *bytes.Buffer, s string) {
 	buf.WriteByte('"')
 }
 
+const maxSafeJCSInt int64 = (1 << 53) - 1 // 9007199254740991
+
 func writeJCSNumber(buf *bytes.Buffer, numStr string) error {
+	if !strings.ContainsAny(numStr, ".eE") {
+		iv, err := strconv.ParseInt(numStr, 10, 64)
+		if err != nil {
+			return fmt.Errorf("bizpack: integer %q exceeds IEEE 754 safe integer range: %w", numStr, err)
+		}
+		if iv > maxSafeJCSInt || iv < -maxSafeJCSInt {
+			return fmt.Errorf("bizpack: integer %q exceeds IEEE 754 safe integer range [-(2^53-1), 2^53-1]", numStr)
+		}
+		if iv == 0 {
+			buf.WriteByte('0')
+			return nil
+		}
+		buf.WriteString(strconv.FormatInt(iv, 10))
+		return nil
+	}
 	f, err := strconv.ParseFloat(numStr, 64)
 	if err != nil {
 		return fmt.Errorf("bizpack: invalid JCS number %q: %w", numStr, err)

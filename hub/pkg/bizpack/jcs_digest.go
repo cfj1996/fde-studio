@@ -3,6 +3,8 @@ package bizpack
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"sort"
 	"strings"
 )
@@ -19,6 +21,9 @@ type Digests struct {
 func ComputeDigests(p *Pack) (Digests, error) {
 	norm, err := normalizePackClone(p)
 	if err != nil {
+		return Digests{}, err
+	}
+	if err := validateUniqueOperationIDs(norm.Operations); err != nil {
 		return Digests{}, err
 	}
 	bundleBytes, err := marshalJCS(norm)
@@ -50,16 +55,32 @@ func ComputeDigests(p *Pack) (Digests, error) {
 	}, nil
 }
 
+func validateUniqueOperationIDs(ops []Operation) error {
+	seen := make(map[string]struct{}, len(ops))
+	for _, op := range ops {
+		if strings.TrimSpace(op.ID) == "" {
+			return errors.New("bizpack: operation id must not be empty")
+		}
+		if _, dup := seen[op.ID]; dup {
+			return fmt.Errorf("bizpack: duplicate operation id %q", op.ID)
+		}
+		seen[op.ID] = struct{}{}
+	}
+	return nil
+}
+
 func sha256Digest(data []byte) string {
 	sum := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 func stripPackForSemantic(p *Pack) {
+	p.Manifest.Version = ""
 	p.Manifest.Title = ""
 	p.Manifest.Description = ""
 	p.Manifest.Includes = nil
 	for i := range p.Manifest.Scope {
+		p.Manifest.Scope[i].Menu = ""
 		p.Manifest.Scope[i].Note = ""
 	}
 
@@ -132,6 +153,7 @@ func stripOperationDisplay(op *Operation) {
 		op.Requires[i].Hint = ""
 	}
 	for i := range op.Rules {
+		op.Rules[i].Message = ""
 		op.Rules[i].Evidence = nil
 		op.Rules[i].ConfirmedBy = ""
 	}
@@ -232,6 +254,8 @@ func collectUIAndDomainFeatures(p *Pack, add func(string)) {
 
 type semanticPackIndex struct {
 	defaults       PackDefaults
+	limits         PackLimits
+	auth           AuthConfig
 	operations     map[string]Operation
 	objects        map[string]Object
 	requests       map[string]Request
@@ -252,6 +276,8 @@ type semanticPackIndex struct {
 func newSemanticPackIndex(p *Pack) *semanticPackIndex {
 	idx := &semanticPackIndex{
 		defaults:       p.Manifest.Defaults,
+		limits:         p.Manifest.Limits,
+		auth:           p.Manifest.Auth,
 		operations:     make(map[string]Operation, len(p.Operations)),
 		objects:        make(map[string]Object, len(p.Objects)),
 		requests:       make(map[string]Request, len(p.Requests)),

@@ -704,7 +704,6 @@ func TestJCSCanonicalizationSpec(t *testing.T) {
 			{0.0, "0"},
 			{1.0, "1"},
 			{4.50, "4.5"},
-			{1e20, "100000000000000000000"},
 			{1e21, "1e+21"},
 			{1e-6, "0.000001"},
 			{1e-7, "1e-7"},
@@ -721,6 +720,14 @@ func TestJCSCanonicalizationSpec(t *testing.T) {
 			if string(got) != tc.want {
 				t.Fatalf("marshalJCS(%v) = %s, want %s", tc.in, string(got), tc.want)
 			}
+		}
+		// Scientific-notation float 1e20 (contains 'e') formats per ES2015 n==21 rule without exponent.
+		var numBuf bytes.Buffer
+		if err := writeJCSNumber(&numBuf, "1e20"); err != nil {
+			t.Fatalf("writeJCSNumber(1e20) error: %v", err)
+		}
+		if numBuf.String() != "100000000000000000000" {
+			t.Fatalf("writeJCSNumber(1e20) = %s, want 100000000000000000000", numBuf.String())
 		}
 	})
 

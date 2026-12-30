@@ -7,6 +7,8 @@ import (
 
 type opClosure struct {
 	Operation       Operation                    `json:"operation"`
+	Limits          *PackLimits                  `json:"limits,omitempty"`
+	Auth            *AuthConfig                  `json:"auth,omitempty"`
 	SubOperations   []Operation                  `json:"sub_operations,omitempty"`
 	Objects         []Object                     `json:"objects,omitempty"`
 	Requests        []Request                    `json:"requests,omitempty"`
@@ -23,20 +25,23 @@ type opClosure struct {
 }
 
 type closureBuilder struct {
-	idx            *semanticPackIndex
-	ops            map[string]Operation
-	objects        map[string]Object
-	requests       map[string]Request
-	mappings       map[string]Mapping
-	uploadChannels map[string]UploadChannel
-	valueSets      map[string]ValueSet
-	types          map[string]SchemaDef
-	codecs         map[string]CodecDef
-	contextParams  map[string]ContextParamDef
-	headersProfile map[string]map[string]string
-	envelopes      map[string]EnvelopeDef
-	paginations    map[string]PaginationDef
-	exprs          map[string]ExprMacroDef
+	idx             *semanticPackIndex
+	includeAuth     bool
+	usesCompose     bool
+	addedImplicitCP bool
+	ops             map[string]Operation
+	objects         map[string]Object
+	requests        map[string]Request
+	mappings        map[string]Mapping
+	uploadChannels  map[string]UploadChannel
+	valueSets       map[string]ValueSet
+	types           map[string]SchemaDef
+	codecs          map[string]CodecDef
+	contextParams   map[string]ContextParamDef
+	headersProfile  map[string]map[string]string
+	envelopes       map[string]EnvelopeDef
+	paginations     map[string]PaginationDef
+	exprs           map[string]ExprMacroDef
 }
 
 func (idx *semanticPackIndex) buildOperationClosure(root Operation) opClosure {
@@ -66,8 +71,21 @@ func (idx *semanticPackIndex) buildOperationClosure(root Operation) opClosure {
 	}
 	sort.Slice(subOps, func(i, j int) bool { return subOps[i].ID < subOps[j].ID })
 
+	var limits *PackLimits
+	if len(b.requests) > 0 || b.usesCompose {
+		limCopy := idx.limits
+		limits = &limCopy
+	}
+	var auth *AuthConfig
+	if b.includeAuth {
+		authCopy := idx.auth
+		auth = &authCopy
+	}
+
 	return opClosure{
 		Operation:       root,
+		Limits:          limits,
+		Auth:            auth,
 		SubOperations:   subOps,
 		Objects:         sortedValues(b.objects),
 		Requests:        sortedValues(b.requests),
@@ -89,73 +107,94 @@ func (b *closureBuilder) visitOperation(op Operation) {
 		return
 	}
 	b.ops[op.ID] = op
+	ns := sharedNamespace(op.ID)
 
+	if len(op.PermissionKeys.AllOf) > 0 || len(op.PermissionKeys.AnyOf) > 0 {
+		b.includeManifestAuth()
+	}
 	b.addObject(op.Object)
 	b.walkSchema(op.Input)
 	b.walkSchema(op.OutputSchema)
 	for _, eff := range op.Effects {
 		b.addObject(eff.Object)
+		b.scanExpr(eff.ProducesKey, ns)
 	}
 	for _, req := range op.Requires {
-		b.scanExpr(req.RuntimeExpr)
+		b.scanExpr(req.RuntimeExpr, ns)
 	}
-	b.visitPrepare(op.Prepare)
+	b.visitPrepare(op.Prepare, ns)
 	for _, r := range op.Rules {
-		b.scanExpr(r.Expr)
+		b.scanExpr(r.Expr, ns)
 	}
 	if op.Precheck != nil {
-		b.scanExpr(op.Precheck.Expect)
+		b.scanExpr(op.Precheck.Expect, ns)
 	}
-	b.visitCommit(op.Commit)
+	b.visitCommit(op.Commit, ns)
 	if op.Readback != nil {
 		b.addRequest(op.Readback.Call)
-		b.scanExprMap(op.Readback.With)
-		b.scanExpr(op.Readback.Expect)
+		b.scanExprMap(op.Readback.With, ns)
+		b.scanExpr(op.Readback.Expect, ns)
+	}
+	if len(op.Compose) > 0 {
+		b.usesCompose = true
 	}
 	for _, step := range op.Compose {
-		b.scanExpr(step.When)
-		b.scanExpr(step.Foreach)
-		b.scanExprMap(step.With)
+		b.scanExpr(step.When, ns)
+		b.scanExpr(step.Foreach, ns)
+		b.scanExprMap(step.With, ns)
 		if sub, ok := b.idx.operations[step.Op]; ok {
 			b.visitOperation(sub)
 		}
 	}
-	b.scanExpr(op.OutputExpr)
+	for _, rec := range op.Recommend {
+		b.scanExpr(rec.When, ns)
+	}
+	b.scanExpr(op.OutputExpr, ns)
 }
 
-func (b *closureBuilder) visitPrepare(prep *PrepareSpec) {
+func (b *closureBuilder) includeManifestAuth() {
+	if b.includeAuth {
+		return
+	}
+	b.includeAuth = true
+	b.addRequest(b.idx.auth.PermissionKeysRequest)
+	b.scanExpr(b.idx.auth.UserIDExpr, "")
+	b.scanExpr(b.idx.auth.KeysExpr, "")
+}
+
+func (b *closureBuilder) visitPrepare(prep *PrepareSpec, ns string) {
 	if prep == nil {
 		return
 	}
-	b.scanExpr(prep.When)
+	b.scanExpr(prep.When, ns)
 	for _, st := range prep.Steps {
-		b.scanExpr(st.When)
+		b.scanExpr(st.When, ns)
 		b.addRequest(st.Call)
-		b.scanExprMap(st.With)
-		b.scanExpr(st.Let)
+		b.scanExprMap(st.With, ns)
+		b.scanExpr(st.Let, ns)
 		if st.Select != nil {
-			b.scanExpr(st.Select.From)
-			b.scanExpr(st.Select.Where)
+			b.scanExpr(st.Select.From, ns)
+			b.scanExpr(st.Select.Where, ns)
 		}
 	}
 }
 
-func (b *closureBuilder) visitCommit(c *CommitSpec) {
+func (b *closureBuilder) visitCommit(c *CommitSpec, ns string) {
 	if c == nil {
 		return
 	}
 	b.addRequest(c.Call)
 	b.addRequest(c.LoadCall)
-	b.scanExprMap(c.With)
-	b.scanExprMap(c.LoadWith)
-	b.scanExpr(c.OutputExpr)
+	b.scanExprMap(c.With, ns)
+	b.scanExprMap(c.LoadWith, ns)
+	b.scanExpr(c.OutputExpr, ns)
 	for _, p := range c.Patch {
-		b.scanExpr(p.Value)
-		b.scanExpr(p.MergeBy)
-		b.scanExpr(p.When)
+		b.scanExpr(p.Value, ns)
+		b.scanExpr(p.MergeBy, ns)
+		b.scanExpr(p.When, ns)
 	}
 	for _, pa := range c.PreserveAssert {
-		b.scanExpr(pa)
+		b.scanExpr(pa, ns)
 	}
 }
 
@@ -164,6 +203,7 @@ func (b *closureBuilder) addObject(id string) {
 	if !ok {
 		return
 	}
+	ns := sharedNamespace(obj.ID)
 	for _, fName := range sortedMapKeys(obj.Fields) {
 		f := obj.Fields[fName]
 		b.walkSchema(&f)
@@ -174,7 +214,7 @@ func (b *closureBuilder) addObject(id string) {
 			b.addObject(rel.To)
 		}
 		b.addRequest(rel.LoadRequest)
-		b.scanExprMap(rel.Bind)
+		b.scanExprMap(rel.Bind, ns)
 	}
 }
 
@@ -183,6 +223,9 @@ func (b *closureBuilder) addRequest(id string) {
 	if !ok {
 		return
 	}
+	b.addImplicitRequestContextParams()
+	ns := sharedNamespace(req.ID)
+
 	envID := req.Envelope
 	if envID == "" {
 		envID = b.idx.defaults.Envelope
@@ -197,17 +240,30 @@ func (b *closureBuilder) addRequest(id string) {
 	b.addPagination(req.Pagination)
 
 	b.walkSchema(req.Params)
-	b.scanExprMap(req.PathParams)
-	b.scanExprMap(req.Headers)
-	b.scanExprMap(req.Query)
+	b.scanExprMap(req.PathParams, ns)
+	b.scanExprMap(req.Headers, ns)
+	b.scanExprMap(req.Query, ns)
 	if req.Body != nil {
-		b.scanExprMap(req.Body.Fields)
-		b.scanExpr(req.Body.RawExpr)
+		b.scanExprMap(req.Body.Fields, ns)
+		b.scanExpr(req.Body.RawExpr, ns)
 	}
 	if req.Response != nil {
 		b.addMapping(req.Response.Mapping)
 		b.addMapping(req.Response.ItemMapping)
 		b.walkSchema(req.Response.DataSchema)
+	}
+}
+
+func (b *closureBuilder) addImplicitRequestContextParams() {
+	if b.addedImplicitCP {
+		return
+	}
+	b.addedImplicitCP = true
+	for _, cid := range sortedMapKeys(b.idx.contextParams) {
+		cp := b.idx.contextParams[cid]
+		if cp.Header != "" || cp.Query != "" || cp.Required {
+			b.contextParams[cid] = cp
+		}
 	}
 }
 
@@ -227,12 +283,13 @@ func (b *closureBuilder) addUploadChannel(id string) {
 	if !ok {
 		return
 	}
+	ns := sharedNamespace(uc.ID)
 	b.addRequest(uc.PresignRequest)
 	b.addRequest(uc.UploadRequest)
-	b.scanExpr(uc.UploadURLExpr)
-	b.scanExprMap(uc.Headers)
-	b.scanExprMap(uc.FormFields)
-	b.scanExpr(uc.ObjectURLExpr)
+	b.scanExpr(uc.UploadURLExpr, ns)
+	b.scanExprMap(uc.Headers, ns)
+	b.scanExprMap(uc.FormFields, ns)
+	b.scanExpr(uc.ObjectURLExpr, ns)
 }
 
 func (b *closureBuilder) addValueSet(id string) {
@@ -240,10 +297,11 @@ func (b *closureBuilder) addValueSet(id string) {
 	if !ok {
 		return
 	}
+	ns := sharedNamespace(vs.ID)
 	b.addRequest(vs.LoadRequest)
-	b.scanExpr(vs.ItemsExpr)
-	b.scanExpr(vs.ValueExpr)
-	b.scanExpr(vs.LabelExpr)
+	b.scanExpr(vs.ItemsExpr, ns)
+	b.scanExpr(vs.ValueExpr, ns)
+	b.scanExpr(vs.LabelExpr, ns)
 }
 
 func (b *closureBuilder) addType(id string) {
@@ -261,7 +319,8 @@ func (b *closureBuilder) addContextRef(ref string) {
 		return
 	}
 	trimmed := strings.TrimPrefix(ref, "context_param:")
-	if _, ok := claimEntry(trimmed, b.contextParams, b.idx.contextParams); ok {
+	if _, exists := b.idx.contextParams[trimmed]; exists {
+		claimEntry(trimmed, b.contextParams, b.idx.contextParams)
 		return
 	}
 	if cids, ok := b.idx.rawContextIDs[trimmed]; ok {
@@ -277,7 +336,7 @@ func (b *closureBuilder) addContextRef(ref string) {
 
 func (b *closureBuilder) addHeadersProfile(id string) {
 	if hp, ok := claimEntry(id, b.headersProfile, b.idx.headersProfile); ok {
-		b.scanExprMap(hp)
+		b.scanExprMap(hp, sharedNamespace(id))
 	}
 }
 
@@ -286,11 +345,12 @@ func (b *closureBuilder) addEnvelope(id string) {
 	if !ok {
 		return
 	}
-	b.scanExpr(env.Success)
-	b.scanExpr(env.Data)
-	b.scanExpr(env.Error)
+	ns := sharedNamespace(id)
+	b.scanExpr(env.Success, ns)
+	b.scanExpr(env.Data, ns)
+	b.scanExpr(env.Error, ns)
 	for _, er := range env.Errors {
-		b.scanExpr(er.When)
+		b.scanExpr(er.When, ns)
 	}
 }
 
@@ -299,14 +359,15 @@ func (b *closureBuilder) addPagination(id string) {
 	if !ok {
 		return
 	}
-	b.scanExpr(pg.ItemsExpr)
-	b.scanExpr(pg.TotalExpr)
-	b.scanExpr(pg.NextCursorExpr)
+	ns := sharedNamespace(id)
+	b.scanExpr(pg.ItemsExpr, ns)
+	b.scanExpr(pg.TotalExpr, ns)
+	b.scanExpr(pg.NextCursorExpr, ns)
 }
 
 func (b *closureBuilder) addExprMacro(id string) {
 	if m, ok := claimEntry(id, b.exprs, b.idx.exprs); ok {
-		b.scanExpr(m.Expr)
+		b.scanExpr(m.Expr, sharedNamespace(id))
 	}
 }
 
@@ -330,13 +391,13 @@ func (b *closureBuilder) walkSchema(s *SchemaDef) {
 	}
 }
 
-func (b *closureBuilder) scanExprMap(m map[string]string) {
+func (b *closureBuilder) scanExprMap(m map[string]string, callerNS string) {
 	for _, k := range sortedMapKeys(m) {
-		b.scanExpr(m[k])
+		b.scanExpr(m[k], callerNS)
 	}
 }
 
-func (b *closureBuilder) scanExpr(expr string) {
+func (b *closureBuilder) scanExpr(expr, callerNS string) {
 	if expr == "" {
 		return
 	}
@@ -351,6 +412,12 @@ func (b *closureBuilder) scanExpr(expr string) {
 		if i > 0 && tokens[i-1].kind == tokPunct && tokens[i-1].text == "." {
 			continue
 		}
+		if tokens[i].text == "ctx" && i+2 < len(tokens) &&
+			tokens[i+1].kind == tokPunct && tokens[i+1].text == "." &&
+			tokens[i+2].kind == tokIdent {
+			b.addContextRef(tokens[i+2].text)
+			continue
+		}
 		name, endIdx := collectDottedCall(tokens, i)
 		if endIdx < 0 {
 			continue
@@ -359,10 +426,8 @@ func (b *closureBuilder) scanExpr(expr string) {
 			b.addCodec(unquoteCELString(tokens[endIdx+2].text))
 		} else if (name == "mapping_encode" || name == "mapping_decode") && endIdx+2 < len(tokens) && tokens[endIdx+2].kind == tokString {
 			b.addMapping(unquoteCELString(tokens[endIdx+2].text))
-		} else if cm, ok := b.idx.macros.byExact[name]; ok {
+		} else if cm, err := b.idx.macros.resolve(name, callerNS); err == nil && cm != nil {
 			b.addExprMacro(cm.canonID)
-		} else if list := b.idx.macros.byShort[name]; len(list) == 1 {
-			b.addExprMacro(list[0].canonID)
 		}
 	}
 }
