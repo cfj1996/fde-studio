@@ -236,9 +236,7 @@ func classifyObjectModify(oldObj, newObj Object) (bool, string) {
 			reasons = append(reasons, fmt.Sprintf("removed object field %q", k))
 			continue
 		}
-		if oldF.Type != newF.Type || oldF.Ref != newF.Ref {
-			reasons = append(reasons, fmt.Sprintf("changed object field %q type", k))
-		}
+		reasons = append(reasons, detectTypeSchemaBreaking(&oldF, &newF, k)...)
 	}
 	for _, k := range sortedMapKeys(oldObj.Relations) {
 		oldRel := oldObj.Relations[k]
@@ -289,6 +287,12 @@ func classifySharedModify(oldS, newS Shared) (bool, string) {
 	reasons = append(reasons, removedMapKeys("expr", oldS.Exprs, newS.Exprs)...)
 	reasons = append(reasons, removedMapKeys("context_param", oldS.ContextParams, newS.ContextParams)...)
 
+	for _, k := range sortedMapKeys(oldS.Types) {
+		if newT, ok := newS.Types[k]; ok {
+			oldT := oldS.Types[k]
+			reasons = append(reasons, detectTypeSchemaBreaking(&oldT, &newT, "types."+k)...)
+		}
+	}
 	for _, k := range sortedMapKeys(oldS.Codecs) {
 		if newC, ok := newS.Codecs[k]; ok && !canonicalEqual(oldS.Codecs[k], newC) {
 			reasons = append(reasons, fmt.Sprintf("modified codec %q", k))

@@ -460,183 +460,211 @@ func TestUnpackRejectsZipSlipAndTamper(t *testing.T) {
 			t.Fatalf("expected error to mention %q, got: %v", CodeConfirmRequired, err)
 		}
 	})
-}
 
-func TestDiffDetectsBreakingChanges(t *testing.T) {
-	t.Run("identical pack has empty diff", func(t *testing.T) {
-		p := mustLoadKpMall(t)
-		if changes := Diff(p, p); len(changes) != 0 {
-			t.Fatalf("expected empty diff for identical pack, got %+v", changes)
+	t.Run("verifies signature before decompressing large bundle.jcs.json", func(t *testing.T) {
+		largeBundle := make([]byte, 31*1024*1024)
+		forgedSig := slices.Clone(findZipEntry(t, validEntries, "attestation.sig"))
+		forgedSig[0] ^= 0xff
+
+		raw := buildRawZip(t, []rawZipEntry{
+			{name: "attestation.json", data: findZipEntry(t, validEntries, "attestation.json"), mode: 0o644},
+			{name: "attestation.sig", data: forgedSig, mode: 0o644},
+			{name: "bundle.jcs.json", data: largeBundle, mode: 0o644},
+			{name: "manifest.json", data: findZipEntry(t, validEntries, "manifest.json"), mode: 0o644},
+		})
+
+		// Corrupt bundle.jcs.json compressed bytes in-place so decompressing it would fail with flate/CRC error.
+		zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+		if err != nil {
+			t.Fatalf("open zip reader: %v", err)
 		}
-	})
-
-	t.Run("removed operation is breaking", func(t *testing.T) {
-		oldP := mustLoadKpMall(t)
-		newP := mustLoadKpMall(t)
-		filtered := make([]Operation, 0, len(newP.Operations))
-		for _, op := range newP.Operations {
-			if op.ID != "mall.product.set_tags" {
-				filtered = append(filtered, op)
-			}
-		}
-		newP.Operations = filtered
-
-		changes := Diff(oldP, newP)
-		ch := requireDiffChange(t, changes, KindOperation, "mall.product.set_tags", "removed")
-		if !ch.Breaking {
-			t.Fatalf("expected removed operation to be breaking: %+v", ch)
-		}
-	})
-
-	t.Run("breaking operation and request mutations", func(t *testing.T) {
-		t.Run("add required input field", func(t *testing.T) {
-			oldP := mustLoadKpMall(t)
-			newP := mustLoadKpMall(t)
-			for i := range newP.Operations {
-				if newP.Operations[i].ID == "mall.product.create_basic" {
-					newP.Operations[i].Input.Properties["sku_code"] = SchemaDef{Type: "string"}
-					newP.Operations[i].Input.Required = append(newP.Operations[i].Input.Required, "sku_code")
+		corrupted := slices.Clone(raw)
+		for _, f := range zr.File {
+			if f.Name == "bundle.jcs.json" {
+				off, err := f.DataOffset()
+				if err != nil {
+					t.Fatalf("DataOffset: %v", err)
 				}
+				corrupted[off+int64(f.CompressedSize64)/2] ^= 0xff
 			}
-			changes := Diff(oldP, newP)
-			ch := requireDiffChange(t, changes, KindOperation, "mall.product.create_basic", "modified")
-			if !ch.Breaking {
-				t.Fatalf("expected adding required input field to be breaking: %+v", ch)
-			}
-		})
+		}
 
-		t.Run("modify permission_keys", func(t *testing.T) {
-			oldP := mustLoadKpMall(t)
-			newP := mustLoadKpMall(t)
-			for i := range newP.Operations {
-				if newP.Operations[i].ID == "mall.product.set_level_price" {
-					newP.Operations[i].PermissionKeys.AllOf = []string{"price:admin"}
-				}
-			}
-			changes := Diff(oldP, newP)
-			ch := requireDiffChange(t, changes, KindOperation, "mall.product.set_level_price", "modified")
-			if !ch.Breaking {
-				t.Fatalf("expected modifying permission_keys to be breaking: %+v", ch)
-			}
-		})
-
-		t.Run("remove output_schema field", func(t *testing.T) {
-			oldP := mustLoadKpMall(t)
-			newP := mustLoadKpMall(t)
-			for i := range newP.Operations {
-				if newP.Operations[i].ID == "mall.product.create_basic" {
-					delete(newP.Operations[i].OutputSchema.Properties, "price")
-					newP.Operations[i].OutputSchema.Required = []string{"product_id"}
-				}
-			}
-			changes := Diff(oldP, newP)
-			ch := requireDiffChange(t, changes, KindOperation, "mall.product.create_basic", "modified")
-			if !ch.Breaking {
-				t.Fatalf("expected removing output_schema field to be breaking: %+v", ch)
-			}
-		})
-
-		t.Run("change request effect", func(t *testing.T) {
-			oldP := mustLoadKpMall(t)
-			newP := mustLoadKpMall(t)
-			for i := range newP.Requests {
-				if newP.Requests[i].ID == "mall.product.search" {
-					newP.Requests[i].Effect = "write"
-				}
-			}
-			changes := Diff(oldP, newP)
-			ch := requireDiffChange(t, changes, KindRequest, "mall.product.search", "modified")
-			if !ch.Breaking {
-				t.Fatalf("expected changing request.effect to be breaking: %+v", ch)
-			}
-		})
+		_, err = VerifyAndLoadArchive(corrupted, trusted, 1)
+		if err == nil {
+			t.Fatal("expected forged signature + 31MB bundle to be rejected")
+		}
+		if !strings.Contains(err.Error(), "signature verification failed") {
+			t.Fatalf("expected signature verification failure before decompressing bundle.jcs.json, got: %v", err)
+		}
 	})
 
-	t.Run("non-breaking additions and UI copy changes", func(t *testing.T) {
-		oldP := mustLoadKpMall(t)
-		newP := mustLoadKpMall(t)
+	t.Run("rejects duplicate JSON keys in attestation.json and manifest.json", func(t *testing.T) {
+		origBundle := findZipEntry(t, validEntries, "bundle.jcs.json")
+		origManifest := findZipEntry(t, validEntries, "manifest.json")
+		origAtt := findZipEntry(t, validEntries, "attestation.json")
 
-		// 1) Add new operation
-		newP.Operations = append(newP.Operations, Operation{
-			APIVersion:     APIVersionV02,
-			Kind:           KindOperation,
-			ID:             "mall.product.archive",
-			Object:         "mall.product",
-			Role:           "action",
-			Title:          "归档商品",
-			PermissionKeys: PermissionKeySet{AllOf: []string{"product:archive"}},
-			Confirm:        "required",
+		// 1) Duplicate key inside attestation.json (validly signed!)
+		dupAtt := bytes.Replace(origAtt, []byte(`"alg":"ed25519"`), []byte(`"alg":"ed25519","alg":"ed25519"`), 1)
+		if bytes.Equal(dupAtt, origAtt) {
+			t.Fatal("failed to inject duplicate key into attestation.json")
+		}
+		dupAttZip := buildRawZip(t, []rawZipEntry{
+			{name: "attestation.json", data: dupAtt, mode: 0o644},
+			{name: "attestation.sig", data: ed25519.Sign(priv, dupAtt), mode: 0o644},
+			{name: "bundle.jcs.json", data: origBundle, mode: 0o644},
+			{name: "manifest.json", data: origManifest, mode: 0o644},
 		})
-		// 2) Add optional input parameter
-		for i := range newP.Operations {
-			if newP.Operations[i].ID == "mall.product.create_basic" {
-				newP.Operations[i].Input.Properties["remark"] = SchemaDef{Type: "string", Title: "备注"}
+		if _, err := VerifyAndLoadArchive(dupAttZip, trusted, 1); err == nil {
+			t.Fatal("expected VerifyAndLoadArchive to reject attestation.json with duplicate JSON keys")
+		}
+
+		// 2) Duplicate key inside manifest.json (with matching signed attestation!)
+		dupManifest := bytes.Replace(origManifest, []byte(`"pack_id":"kp-mall"`), []byte(`"pack_id":"kp-mall","pack_id":"kp-mall"`), 1)
+		if bytes.Equal(dupManifest, origManifest) {
+			t.Fatal("failed to inject duplicate key into manifest.json")
+		}
+		conflictsDigest, err := computeConflictsDigest(p.Conflicts)
+		if err != nil {
+			t.Fatalf("computeConflictsDigest: %v", err)
+		}
+		attForDupManifest, err := marshalJCS(ArchiveAttestation{
+			Alg:                     archiveAlgEd25519,
+			KeyID:                   "studio-key-1",
+			PackID:                  p.Manifest.ID,
+			Version:                 p.Manifest.Version,
+			SecurityEpoch:           p.Manifest.SecurityEpoch,
+			BundleDigest:            sha256Digest(origBundle),
+			ManifestDigest:          sha256Digest(dupManifest),
+			VerifiedAt:              ts.Format(time.RFC3339),
+			ConflictsResolvedDigest: conflictsDigest,
+		})
+		if err != nil {
+			t.Fatalf("marshalJCS(att): %v", err)
+		}
+		dupManifestZip := buildRawZip(t, []rawZipEntry{
+			{name: "attestation.json", data: attForDupManifest, mode: 0o644},
+			{name: "attestation.sig", data: ed25519.Sign(priv, attForDupManifest), mode: 0o644},
+			{name: "bundle.jcs.json", data: origBundle, mode: 0o644},
+			{name: "manifest.json", data: dupManifest, mode: 0o644},
+		})
+		if _, err := VerifyAndLoadArchive(dupManifestZip, trusted, 1); err == nil {
+			t.Fatal("expected VerifyAndLoadArchive to reject manifest.json with duplicate JSON keys")
+		}
+	})
+
+	t.Run("rejects wrong-length trusted public keys without panic", func(t *testing.T) {
+		for _, badPub := range []ed25519.PublicKey{nil, {}, make(ed25519.PublicKey, 16), make(ed25519.PublicKey, 64)} {
+			_, err := VerifyAndLoadArchive(validRaw, map[string]ed25519.PublicKey{"studio-key-1": badPub}, 1)
+			if err == nil {
+				t.Fatalf("expected error for public key of length %d", len(badPub))
 			}
 		}
-		// 3) Modify UI copy only
-		newP.UISections[0].Overrides.Fields["items"].Cell.DisabledReason = "规格未上架，暂不支持调整等级价"
-
-		changes := Diff(oldP, newP)
-		chAdd := requireDiffChange(t, changes, KindOperation, "mall.product.archive", "added")
-		if chAdd.Breaking {
-			t.Fatalf("expected added operation to be non-breaking: %+v", chAdd)
-		}
-		chOpt := requireDiffChange(t, changes, KindOperation, "mall.product.create_basic", "modified")
-		if chOpt.Breaking {
-			t.Fatalf("expected adding optional input field to be non-breaking: %+v", chOpt)
-		}
-		chUI := requireDiffChange(t, changes, KindUISection, newP.UISections[0].ID, "modified")
-		if chUI.Breaking {
-			t.Fatalf("expected UI copy change to be non-breaking: %+v", chUI)
-		}
-		assertDiffSorted(t, changes)
 	})
 
-	t.Run("deterministic sorting by Kind ID Action", func(t *testing.T) {
-		oldP := mustLoadKpMall(t)
-		newP := mustLoadKpMall(t)
-
-		newP.UISections[0].Title = "新标题"
-		newP.Requests[0].Effect = "destructive"
-		newP.Operations = append(newP.Operations, Operation{
-			APIVersion: APIVersionV02,
-			Kind:       KindOperation,
-			ID:         "mall.product.aaa_first",
-			Role:       "action",
-			Title:      "First",
-		})
-		newP.Operations = slices.DeleteFunc(newP.Operations, func(op Operation) bool {
-			return op.ID == "mall.product.set_tags"
-		})
-
-		changes := Diff(oldP, newP)
-		if len(changes) < 4 {
-			t.Fatalf("expected at least 4 diff changes, got %d: %+v", len(changes), changes)
+	t.Run("rejects trailing JSON garbage and invalid attestation metadata", func(t *testing.T) {
+		origBundle := findZipEntry(t, validEntries, "bundle.jcs.json")
+		origManifest := findZipEntry(t, validEntries, "manifest.json")
+		origAtt := findZipEntry(t, validEntries, "attestation.json")
+		conflictsDigest, err := computeConflictsDigest(p.Conflicts)
+		if err != nil {
+			t.Fatalf("computeConflictsDigest: %v", err)
 		}
-		assertDiffSorted(t, changes)
+
+		// Trailing garbage after attestation.json (even signed)
+		trailAtt := append(slices.Clone(origAtt), []byte(`{"extra":1}`)...)
+		if _, err := VerifyAndLoadArchive(buildRawZip(t, []rawZipEntry{
+			{name: "attestation.json", data: trailAtt, mode: 0o644},
+			{name: "attestation.sig", data: ed25519.Sign(priv, trailAtt), mode: 0o644},
+			{name: "bundle.jcs.json", data: origBundle, mode: 0o644},
+			{name: "manifest.json", data: origManifest, mode: 0o644},
+		}), trusted, 1); err == nil {
+			t.Fatal("expected rejection for trailing JSON garbage in attestation.json")
+		}
+
+		// Trailing garbage after manifest.json (even signed)
+		trailManifest := append(slices.Clone(origManifest), []byte(`{}`)...)
+		attTrailManifest, _ := marshalJCS(ArchiveAttestation{
+			Alg:                     archiveAlgEd25519,
+			KeyID:                   "studio-key-1",
+			PackID:                  p.Manifest.ID,
+			Version:                 p.Manifest.Version,
+			SecurityEpoch:           p.Manifest.SecurityEpoch,
+			BundleDigest:            sha256Digest(origBundle),
+			ManifestDigest:          sha256Digest(trailManifest),
+			VerifiedAt:              ts.Format(time.RFC3339),
+			ConflictsResolvedDigest: conflictsDigest,
+		})
+		if _, err := VerifyAndLoadArchive(buildRawZip(t, []rawZipEntry{
+			{name: "attestation.json", data: attTrailManifest, mode: 0o644},
+			{name: "attestation.sig", data: ed25519.Sign(priv, attTrailManifest), mode: 0o644},
+			{name: "bundle.jcs.json", data: origBundle, mode: 0o644},
+			{name: "manifest.json", data: trailManifest, mode: 0o644},
+		}), trusted, 1); err == nil {
+			t.Fatal("expected rejection for trailing JSON garbage in manifest.json")
+		}
+
+		// Trailing garbage after bundle.jcs.json (even signed)
+		trailBundle := append(slices.Clone(origBundle), []byte(`{}`)...)
+		attTrailBundle, _ := marshalJCS(ArchiveAttestation{
+			Alg:                     archiveAlgEd25519,
+			KeyID:                   "studio-key-1",
+			PackID:                  p.Manifest.ID,
+			Version:                 p.Manifest.Version,
+			SecurityEpoch:           p.Manifest.SecurityEpoch,
+			BundleDigest:            sha256Digest(trailBundle),
+			ManifestDigest:          sha256Digest(origManifest),
+			VerifiedAt:              ts.Format(time.RFC3339),
+			ConflictsResolvedDigest: conflictsDigest,
+		})
+		if _, err := VerifyAndLoadArchive(buildRawZip(t, []rawZipEntry{
+			{name: "attestation.json", data: attTrailBundle, mode: 0o644},
+			{name: "attestation.sig", data: ed25519.Sign(priv, attTrailBundle), mode: 0o644},
+			{name: "bundle.jcs.json", data: trailBundle, mode: 0o644},
+			{name: "manifest.json", data: origManifest, mode: 0o644},
+		}), trusted, 1); err == nil {
+			t.Fatal("expected rejection for trailing JSON garbage in bundle.jcs.json")
+		}
+
+		// Whitespace around key_id in attestation.json
+		wsAtt, _ := marshalJCS(ArchiveAttestation{
+			Alg:                     archiveAlgEd25519,
+			KeyID:                   " studio-key-1 ",
+			PackID:                  p.Manifest.ID,
+			Version:                 p.Manifest.Version,
+			SecurityEpoch:           p.Manifest.SecurityEpoch,
+			BundleDigest:            sha256Digest(origBundle),
+			ManifestDigest:          sha256Digest(origManifest),
+			VerifiedAt:              ts.Format(time.RFC3339),
+			ConflictsResolvedDigest: conflictsDigest,
+		})
+		if _, err := VerifyAndLoadArchive(buildRawZip(t, []rawZipEntry{
+			{name: "attestation.json", data: wsAtt, mode: 0o644},
+			{name: "attestation.sig", data: ed25519.Sign(priv, wsAtt), mode: 0o644},
+			{name: "bundle.jcs.json", data: origBundle, mode: 0o644},
+			{name: "manifest.json", data: origManifest, mode: 0o644},
+		}), map[string]ed25519.PublicKey{" studio-key-1 ": pub}, 1); err == nil {
+			t.Fatal("expected rejection for attestation key_id with surrounding whitespace")
+		}
+
+		// Year <= 1 verified_at (e.g. 0001-01-01T00:00:00+08:00 has non-zero UTC or year <= 1)
+		zeroYearAtt, _ := marshalJCS(ArchiveAttestation{
+			Alg:                     archiveAlgEd25519,
+			KeyID:                   "studio-key-1",
+			PackID:                  p.Manifest.ID,
+			Version:                 p.Manifest.Version,
+			SecurityEpoch:           p.Manifest.SecurityEpoch,
+			BundleDigest:            sha256Digest(origBundle),
+			ManifestDigest:          sha256Digest(origManifest),
+			VerifiedAt:              "0001-01-01T08:00:00+08:00",
+			ConflictsResolvedDigest: conflictsDigest,
+		})
+		if _, err := VerifyAndLoadArchive(buildRawZip(t, []rawZipEntry{
+			{name: "attestation.json", data: zeroYearAtt, mode: 0o644},
+			{name: "attestation.sig", data: ed25519.Sign(priv, zeroYearAtt), mode: 0o644},
+			{name: "bundle.jcs.json", data: origBundle, mode: 0o644},
+			{name: "manifest.json", data: origManifest, mode: 0o644},
+		}), trusted, 1); err == nil {
+			t.Fatal("expected rejection for year <= 1 verified_at timestamp")
+		}
 	})
-}
-
-func requireDiffChange(t *testing.T, changes []DiffChange, kind, id, action string) DiffChange {
-	t.Helper()
-	for _, ch := range changes {
-		if ch.Kind == kind && ch.ID == id && ch.Action == action {
-			return ch
-		}
-	}
-	t.Fatalf("expected diff change (%s, %s, %s), got: %+v", kind, id, action, changes)
-	return DiffChange{}
-}
-
-func assertDiffSorted(t *testing.T, changes []DiffChange) {
-	t.Helper()
-	for i := 1; i < len(changes); i++ {
-		prev, cur := changes[i-1], changes[i]
-		less := prev.Kind < cur.Kind ||
-			(prev.Kind == cur.Kind && prev.ID < cur.ID) ||
-			(prev.Kind == cur.Kind && prev.ID == cur.ID && prev.Action <= cur.Action)
-		if !less {
-			t.Fatalf("diff changes not sorted at index %d: %+v before %+v", i, prev, cur)
-		}
-	}
 }

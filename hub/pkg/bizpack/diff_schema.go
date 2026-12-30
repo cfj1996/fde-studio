@@ -26,6 +26,60 @@ func detectRequestResponseBreaking(oldR, newR *RequestResponse) []string {
 	return reasons
 }
 
+// detectTypeSchemaBreaking recursively checks a reusable SchemaDef (e.g. Shared.Types or
+// Object.Fields) for breaking structural or constraint changes while ignoring display-only
+// fields (title, description, x-labels, x-aliases).
+func detectTypeSchemaBreaking(oldS, newS *SchemaDef, prefix string) []string {
+	if oldS == nil && newS == nil {
+		return nil
+	}
+	if oldS == nil || newS == nil {
+		return []string{fmt.Sprintf("changed schema %q presence", schemaLabel(prefix))}
+	}
+
+	var reasons []string
+	if oldS.Type != newS.Type || oldS.Ref != newS.Ref {
+		reasons = append(reasons, fmt.Sprintf("changed schema %q type/ref", schemaLabel(prefix)))
+	}
+	if !intPtrEqual(oldS.Scale, newS.Scale) {
+		reasons = append(reasons, fmt.Sprintf("changed schema %q scale", schemaLabel(prefix)))
+	}
+	if oldS.Nullable != newS.Nullable {
+		reasons = append(reasons, fmt.Sprintf("changed schema %q nullable", schemaLabel(prefix)))
+	}
+	if (oldS.AdditionalProperties == nil || *oldS.AdditionalProperties) &&
+		newS.AdditionalProperties != nil && !*newS.AdditionalProperties {
+		reasons = append(reasons, fmt.Sprintf("schema %q tightened additionalProperties to false", schemaLabel(prefix)))
+	}
+	oldReq := toStringSet(oldS.Required)
+	for _, r := range newS.Required {
+		if _, ok := oldReq[r]; !ok {
+			reasons = append(reasons, fmt.Sprintf("added required field %q", joinPath(prefix, r)))
+		}
+	}
+	newReq := toStringSet(newS.Required)
+	for _, r := range oldS.Required {
+		if _, ok := newReq[r]; !ok {
+			reasons = append(reasons, fmt.Sprintf("field %q no longer required", joinPath(prefix, r)))
+		}
+	}
+	reasons = append(reasons, detectEnumNarrowed(oldS.Enum, newS.Enum, prefix)...)
+	for _, k := range sortedMapKeys(oldS.Properties) {
+		p := joinPath(prefix, k)
+		newProp, ok := newS.Properties[k]
+		if !ok {
+			reasons = append(reasons, fmt.Sprintf("removed nested field %q", p))
+			continue
+		}
+		oldProp := oldS.Properties[k]
+		reasons = append(reasons, detectTypeSchemaBreaking(&oldProp, &newProp, p)...)
+	}
+	if oldS.Items != nil || newS.Items != nil {
+		reasons = append(reasons, detectTypeSchemaBreaking(oldS.Items, newS.Items, joinPath(prefix, "[]"))...)
+	}
+	return reasons
+}
+
 func detectInputSchemaBreaking(oldS, newS *SchemaDef, prefix string) []string {
 	if oldS == nil && newS == nil {
 		return nil
@@ -44,6 +98,9 @@ func detectInputSchemaBreaking(oldS, newS *SchemaDef, prefix string) []string {
 	var reasons []string
 	if oldS.Type != newS.Type || oldS.Ref != newS.Ref {
 		reasons = append(reasons, fmt.Sprintf("changed input schema %q type/ref", schemaLabel(prefix)))
+	}
+	if !intPtrEqual(oldS.Scale, newS.Scale) {
+		reasons = append(reasons, fmt.Sprintf("changed input schema %q scale", schemaLabel(prefix)))
 	}
 	if oldS.Nullable && !newS.Nullable {
 		reasons = append(reasons, fmt.Sprintf("input schema %q no longer nullable", schemaLabel(prefix)))
@@ -87,6 +144,9 @@ func detectOutputSchemaBreaking(oldS, newS *SchemaDef, prefix string) []string {
 	if oldS.Type != newS.Type || oldS.Ref != newS.Ref {
 		reasons = append(reasons, fmt.Sprintf("changed output_schema %q type/ref", schemaLabel(prefix)))
 	}
+	if !intPtrEqual(oldS.Scale, newS.Scale) {
+		reasons = append(reasons, fmt.Sprintf("changed output_schema %q scale", schemaLabel(prefix)))
+	}
 	if !oldS.Nullable && newS.Nullable {
 		reasons = append(reasons, fmt.Sprintf("output_schema %q became nullable", schemaLabel(prefix)))
 	}
@@ -117,7 +177,7 @@ func detectEnumNarrowed(oldEnum, newEnum []any, prefix string) []string {
 		return nil
 	}
 	if len(oldEnum) == 0 {
-		return []string{fmt.Sprintf("added enum constraint on input %q", schemaLabel(prefix))}
+		return []string{fmt.Sprintf("added enum constraint on %q", schemaLabel(prefix))}
 	}
 	newSet := make(map[string]struct{}, len(newEnum))
 	for _, v := range newEnum {
@@ -131,7 +191,7 @@ func detectEnumNarrowed(oldEnum, newEnum []any, prefix string) []string {
 			continue
 		}
 		if _, ok := newSet[string(b)]; !ok {
-			return []string{fmt.Sprintf("narrowed enum on input %q", schemaLabel(prefix))}
+			return []string{fmt.Sprintf("narrowed enum on %q", schemaLabel(prefix))}
 		}
 	}
 	return nil
@@ -181,6 +241,16 @@ func removedMapKeys[V any](label string, oldM, newM map[string]V) []string {
 		}
 	}
 	return reasons
+}
+
+func intPtrEqual(a, b *int) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
 }
 
 func toStringSet(items []string) map[string]struct{} {
