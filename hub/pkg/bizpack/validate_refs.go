@@ -21,6 +21,15 @@ func checkReqRef[V any](refID, path, label string, table map[string]V, c *issueC
 	}
 }
 
+func hasSliceID[T any](items []T, target string, idFn func(T) string) bool {
+	for _, it := range items {
+		if idFn(it) == target {
+			return true
+		}
+	}
+	return false
+}
+
 func validateReferences(p *Pack, idx *packIndex, c *issueCollector) {
 	validateManifestRefs(p.Manifest, idx, c)
 	validateSharedRefs(p.Shared, idx, c)
@@ -42,12 +51,12 @@ func validateSharedRefs(sharedList []Shared, idx *packIndex, c *issueCollector) 
 		base := fmt.Sprintf("shared[%s]", elemKey(s.ID, i))
 		for _, typeName := range sortedMapKeys(s.Types) {
 			def := s.Types[typeName]
-			validateSchemaRefs(&def, fmt.Sprintf("%s.types[%s]", base, typeName), false, idx, c)
+			validateSchemaRefs(&def, fmt.Sprintf("%s.types[%s]", base, typeName), false, nil, idx, c)
 		}
 	}
 }
 
-func validateSchemaRefs(schema *SchemaDef, path string, allowLayer2 bool, idx *packIndex, c *issueCollector) {
+func validateSchemaRefs(schema *SchemaDef, path string, allowLayer2 bool, opCtx *Operation, idx *packIndex, c *issueCollector) {
 	if schema == nil {
 		return
 	}
@@ -61,13 +70,102 @@ func validateSchemaRefs(schema *SchemaDef, path string, allowLayer2 bool, idx *p
 			checkOptRef(schema.XUploadChannel, path+".x-upload-channel", "upload_channel", idx.uploadChannels, c)
 		}
 	}
+	if schema.XFromContext != "" {
+		if !allowLayer2 {
+			c.addf(CodeRefUnknown, path+".x-from-context", "shared layer cannot declare x-from-context %q", schema.XFromContext)
+		} else {
+			validateXFromContext(schema.XFromContext, path+".x-from-context", idx, c)
+		}
+	}
+	if schema.XFromUpstream != nil {
+		if !allowLayer2 || opCtx == nil {
+			c.add(CodeRefUnknown, path+".x-from-upstream", "x-from-upstream is only allowed on operation.input")
+		} else {
+			validateXFromUpstream(schema.XFromUpstream, *opCtx, path+".x-from-upstream", idx, c)
+		}
+	}
 	for _, propName := range sortedMapKeys(schema.Properties) {
 		prop := schema.Properties[propName]
-		validateSchemaRefs(&prop, fmt.Sprintf("%s.properties[%s]", path, propName), allowLayer2, idx, c)
+		validateSchemaRefs(&prop, fmt.Sprintf("%s.properties[%s]", path, propName), allowLayer2, opCtx, idx, c)
 	}
 	if schema.Items != nil {
-		validateSchemaRefs(schema.Items, path+".items", allowLayer2, idx, c)
+		validateSchemaRefs(schema.Items, path+".items", allowLayer2, opCtx, idx, c)
 	}
+}
+
+func validateXFromContext(ctxRef, path string, idx *packIndex, c *issueCollector) {
+	if _, ok := idx.sharedContext[ctxRef]; ok {
+		return
+	}
+	if idx.rawContextKeys[ctxRef] {
+		return
+	}
+	if strings.HasPrefix(ctxRef, "context_param:") {
+		if _, ok := idx.sharedContext[strings.TrimPrefix(ctxRef, "context_param:")]; ok {
+			return
+		}
+	}
+	dot := strings.LastIndex(ctxRef, ".")
+	if dot <= 0 || dot == len(ctxRef)-1 {
+		c.addf(CodeRefUnknown, path, "unknown x-from-context reference %q", ctxRef)
+		return
+	}
+	objID, fieldName := ctxRef[:dot], ctxRef[dot+1:]
+	obj, hasObj := idx.objects[objID]
+	if !hasObj {
+		c.addf(CodeRefUnknown, path, "x-from-context %q references unknown object %q", ctxRef, objID)
+		return
+	}
+	if _, hasField := obj.Fields[fieldName]; !hasField {
+		c.addf(CodeRefUnknown, path, "x-from-context %q references unknown field %q on object %q", ctxRef, fieldName, objID)
+	}
+}
+
+func findSameObjectAspectOps(idx *packIndex, selfID, objID, aspect string) []Operation {
+	if objID == "" || aspect == "" {
+		return nil
+	}
+	var out []Operation
+	for _, opID := range sortedMapKeys(idx.operations) {
+		if opID == selfID {
+			continue
+		}
+		cand := idx.operations[opID]
+		if cand.Object == objID && cand.Aspect == aspect {
+			out = append(out, cand)
+			continue
+		}
+		for _, eff := range cand.Effects {
+			if eff.Object == objID && hasSliceID(eff.Aspects, aspect, func(a string) string { return a }) {
+				out = append(out, cand)
+				break
+			}
+		}
+	}
+	return out
+}
+
+func validateXFromUpstream(up *UpstreamBinding, op Operation, path string, idx *packIndex, c *issueCollector) {
+	providers := findSameObjectAspectOps(idx, op.ID, op.Object, up.Aspect)
+	if len(providers) == 0 {
+		c.addf(CodeRefUnknown, path+".aspect",
+			"no operation on object %q provides upstream aspect %q", op.Object, up.Aspect)
+		return
+	}
+	if up.OutputField == "" {
+		c.add(CodeRefUnknown, path+".output_field", "x-from-upstream output_field is required")
+		return
+	}
+	for _, prov := range providers {
+		if prov.OutputSchema != nil {
+			if _, ok := prov.OutputSchema.Properties[up.OutputField]; ok {
+				return
+			}
+		}
+	}
+	c.addf(CodeRefUnknown, path+".output_field",
+		"upstream aspect %q on object %q does not declare output_field %q in output_schema.properties",
+		up.Aspect, op.Object, up.OutputField)
 }
 
 func validateTypeOrValueSetRef(ref, path string, allowValueSet bool, idx *packIndex, c *issueCollector) {
@@ -98,11 +196,11 @@ func validateRequestLayerRefs(p *Pack, idx *packIndex, c *issueCollector) {
 		checkOptRef(req.Envelope, base+".envelope", "envelope", idx.sharedEnvelopes, c)
 		checkOptRef(req.HeadersProfile, base+".headers_profile", "headers_profile", idx.sharedHeaders, c)
 		checkOptRef(req.Pagination, base+".pagination", "pagination", idx.sharedPaginations, c)
-		validateSchemaRefs(req.Params, base+".params", true, idx, c)
+		validateSchemaRefs(req.Params, base+".params", true, nil, idx, c)
 		if req.Response != nil {
 			checkOptRef(req.Response.Mapping, base+".response.mapping", "mapping", idx.mappings, c)
 			checkOptRef(req.Response.ItemMapping, base+".response.item_mapping", "mapping", idx.mappings, c)
-			validateSchemaRefs(req.Response.DataSchema, base+".response.data_schema", true, idx, c)
+			validateSchemaRefs(req.Response.DataSchema, base+".response.data_schema", true, nil, idx, c)
 		}
 		validateEvidenceSlice(req.Evidence, base+".evidence", idx, c)
 	}
@@ -125,7 +223,7 @@ func validateObjectAndMappingRefs(p *Pack, idx *packIndex, c *issueCollector) {
 		checkOptRef(obj.ScopeRef, base+".scope_ref", "pack.scope", idx.scopes, c)
 		for _, fieldName := range sortedMapKeys(obj.Fields) {
 			f := obj.Fields[fieldName]
-			validateSchemaRefs(&f, fmt.Sprintf("%s.fields[%s]", base, fieldName), true, idx, c)
+			validateSchemaRefs(&f, fmt.Sprintf("%s.fields[%s]", base, fieldName), true, nil, idx, c)
 		}
 		for _, relName := range sortedMapKeys(obj.Relations) {
 			rel := obj.Relations[relName]
@@ -163,24 +261,30 @@ func validateOperationRefs(ops []Operation, idx *packIndex, c *issueCollector) {
 
 func validateSingleOperationRefs(op Operation, base string, idx *packIndex, c *issueCollector) {
 	checkOptRef(op.Object, base+".object", "object", idx.objects, c)
-	validateSchemaRefs(op.Input, base+".input", true, idx, c)
-	validateSchemaRefs(op.OutputSchema, base+".output_schema", true, idx, c)
+	validateSchemaRefs(op.Input, base+".input", true, &op, idx, c)
+	validateSchemaRefs(op.OutputSchema, base+".output_schema", true, nil, idx, c)
 	for j, eff := range op.Effects {
 		checkReqRef(eff.Object, fmt.Sprintf("%s.effects[%d].object", base, j), "object", idx.objects, c)
 	}
+	for j, req := range op.Requires {
+		if req.SatisfiableByAspect != "" {
+			rPath := fmt.Sprintf("%s.requires[%s].satisfiable_by_aspect", base, elemKey(req.ID, j))
+			if len(findSameObjectAspectOps(idx, op.ID, op.Object, req.SatisfiableByAspect)) == 0 {
+				c.addf(CodeRefUnknown, rPath, "no operation on object %q provides aspect %q", op.Object, req.SatisfiableByAspect)
+			}
+		}
+	}
 
-	prepareStepIDs := collectPrepareStepRefs(op.Prepare, base+".prepare", idx, c)
+	prepSteps := collectPrepareStepRefs(op.Prepare, base+".prepare", idx, c)
 	if op.Precheck != nil {
-		checkOptRef(op.Precheck.Step, base+".precheck.step", "prepare step", prepareStepIDs, c)
+		checkOptRef(op.Precheck.Step, base+".precheck.step", "prepare step", prepSteps, c)
 	}
 	for j, rule := range op.Rules {
 		rPath := fmt.Sprintf("%s.rules[%s]", base, elemKey(rule.ID, j))
 		validateEvidenceSlice(rule.Evidence, rPath+".evidence", idx, c)
 	}
 	if op.Commit != nil {
-		checkReqRef(op.Commit.Call, base+".commit.call", "request", idx.requests, c)
-		checkOptRef(op.Commit.LoadStep, base+".commit.load_step", "prepare step", prepareStepIDs, c)
-		checkOptRef(op.Commit.LoadCall, base+".commit.load_call", "request", idx.requests, c)
+		validateOperationCommitRefs(op.Commit, prepSteps, base+".commit", idx, c)
 	}
 	if op.Readback != nil {
 		checkReqRef(op.Readback.Call, base+".readback.call", "request", idx.requests, c)
@@ -189,18 +293,55 @@ func validateSingleOperationRefs(op Operation, base string, idx *packIndex, c *i
 	validateEvidenceSlice(op.Evidence, base+".evidence", idx, c)
 }
 
-func collectPrepareStepRefs(prep *PrepareSpec, base string, idx *packIndex, c *issueCollector) map[string]bool {
-	stepIDs := make(map[string]bool)
+func validateOperationCommitRefs(commit *CommitSpec, prepSteps map[string]PrepareStep, cBase string, idx *packIndex, c *issueCollector) {
+	if commit.Mode != "direct" && commit.Mode != "read_modify_write" {
+		c.addf(CodeRefUnknown, cBase+".mode",
+			"commit.mode %q must be \"direct\" or \"read_modify_write\"", commit.Mode)
+	}
+	checkReqRef(commit.Call, cBase+".call", "request", idx.requests, c)
+	checkOptRef(commit.LoadStep, cBase+".load_step", "prepare step", prepSteps, c)
+	checkOptRef(commit.LoadCall, cBase+".load_call", "request", idx.requests, c)
+
+	if commit.Mode != "read_modify_write" {
+		return
+	}
+	if commit.LoadStep == "" && commit.LoadCall == "" {
+		c.add(CodeRefUnknown, cBase+".load_step", "read_modify_write commit must declare load_step or load_call")
+		return
+	}
+	if commit.LoadStep != "" {
+		if step, ok := prepSteps[commit.LoadStep]; ok {
+			if step.Call == "" {
+				c.addf(CodeRefUnknown, cBase+".load_step", "read_modify_write load_step %q does not call a request", commit.LoadStep)
+			} else if req, hasReq := idx.requests[step.Call]; hasReq && (req.Response == nil || !req.Response.KeepRaw) {
+				c.addf(CodeRefUnknown, cBase+".load_step",
+					"read_modify_write load request %q (from step %q) must declare response.keep_raw: true",
+					step.Call, commit.LoadStep)
+			}
+		}
+	}
+	if commit.LoadCall != "" {
+		if req, hasReq := idx.requests[commit.LoadCall]; hasReq && (req.Response == nil || !req.Response.KeepRaw) {
+			c.addf(CodeRefUnknown, cBase+".load_call",
+				"read_modify_write load_call request %q must declare response.keep_raw: true", commit.LoadCall)
+		}
+	}
+}
+
+func collectPrepareStepRefs(prep *PrepareSpec, base string, idx *packIndex, c *issueCollector) map[string]PrepareStep {
+	steps := make(map[string]PrepareStep)
 	if prep == nil {
-		return stepIDs
+		return steps
 	}
 	for j, step := range prep.Steps {
 		if step.ID != "" {
-			stepIDs[step.ID] = true
+			if _, exists := steps[step.ID]; !exists {
+				steps[step.ID] = step
+			}
 		}
 		checkOptRef(step.Call, fmt.Sprintf("%s.steps[%s].call", base, elemKey(step.ID, j)), "request", idx.requests, c)
 	}
-	return stepIDs
+	return steps
 }
 
 func validateComposeAndRecommendRefs(compose []ComposeStep, recommend []RecommendItem, base string, idx *packIndex, c *issueCollector) {
@@ -221,160 +362,4 @@ func validateComposeAndRecommendRefs(compose []ComposeStep, recommend []Recommen
 		rPath := fmt.Sprintf("%s.recommend[%s]", base, elemKey(rec.ID, j))
 		checkReqRef(rec.Op, rPath+".op", "operation", idx.operations, c)
 	}
-}
-
-func validateUISectionRefs(sections []UISection, idx *packIndex, c *issueCollector) {
-	seenOp := make(map[string]string, len(sections))
-	for i, ui := range sections {
-		base := fmt.Sprintf("ui_sections[%s]", elemKey(ui.ID, i))
-		if ui.ForOperation == "" {
-			c.add(CodeRefUnknown, base+".for_operation", "ui_section for_operation is required")
-			continue
-		}
-		targetOp, hasOp := idx.operations[ui.ForOperation]
-		if !hasOp {
-			c.addf(CodeRefUnknown, base+".for_operation", "unknown operation %q", ui.ForOperation)
-		} else if prevUI, dup := seenOp[ui.ForOperation]; dup {
-			c.addf(CodeDuplicateUISection, base+".for_operation",
-				"operation %q already has ui_section %q", ui.ForOperation, prevUI)
-		} else {
-			seenOp[ui.ForOperation] = elemKey(ui.ID, i)
-		}
-		if ui.Overrides != nil {
-			validateUIOverrideRefs(ui.Overrides, targetOp, hasOp, base+".overrides", idx, c)
-		}
-	}
-}
-
-func validateUIOverrideRefs(ov *UIOverrides, targetOp Operation, hasOp bool, base string, idx *packIndex, c *issueCollector) {
-	checkProps := hasOp && targetOp.Input != nil && len(targetOp.Input.Properties) > 0
-	if checkProps {
-		for j, fieldName := range ov.Order {
-			checkReqRef(fieldName, fmt.Sprintf("%s.order[%d]", base, j), "operation input field", targetOp.Input.Properties, c)
-		}
-	}
-	for _, fieldName := range sortedMapKeys(ov.Fields) {
-		fo := ov.Fields[fieldName]
-		fPath := fmt.Sprintf("%s.fields[%s]", base, fieldName)
-		if checkProps {
-			checkReqRef(fieldName, fPath, "operation input field", targetOp.Input.Properties, c)
-		}
-		if fo.ColumnsType != "" {
-			validateTypeOrValueSetRef(fo.ColumnsType, fPath+".columns_type", true, idx, c)
-		}
-		if fo.Cell != nil && fo.Cell.ValueType != "" {
-			validateTypeOrValueSetRef(fo.Cell.ValueType, fPath+".cell.value_type", true, idx, c)
-		}
-	}
-}
-
-func validateConflictRefs(conflicts []Conflict, idx *packIndex, c *issueCollector) {
-	for i, cf := range conflicts {
-		base := fmt.Sprintf("conflicts[%s]", elemKey(cf.ID, i))
-		if !resolveConflictSubject(cf.Subject, idx) {
-			c.addf(CodeRefUnknown, base+".subject", "unresolvable conflict subject %q", cf.Subject)
-		}
-		checkReqRef(cf.CodeSays.Evidence, base+".code_says.evidence", "evidence", idx.evidence, c)
-		checkReqRef(cf.DocSays.Evidence, base+".doc_says.evidence", "evidence", idx.evidence, c)
-	}
-}
-
-func resolveConflictSubject(subject string, idx *packIndex) bool {
-	if subject == "" || strings.Count(subject, "#") > 1 {
-		return false
-	}
-	targetPart, fragment, hasFrag := strings.Cut(subject, "#")
-	kind, id, ok := strings.Cut(targetPart, ":")
-	if !ok || kind == "" || id == "" || (hasFrag && !strings.HasPrefix(fragment, "/")) {
-		return false
-	}
-	switch kind {
-	case KindOperation:
-		op, exists := idx.operations[id]
-		return exists && (!hasFrag || resolveOperationFragment(op, fragment))
-	case KindObject:
-		obj, exists := idx.objects[id]
-		return exists && (!hasFrag || resolveObjectFragment(obj, fragment))
-	case KindMapping:
-		m, exists := idx.mappings[id]
-		return exists && (!hasFrag || resolveMappingFragment(m, fragment))
-	case KindRequest:
-		_, ok := idx.requests[id]
-		return ok && !hasFrag
-	case KindUploadChannel:
-		_, ok := idx.uploadChannels[id]
-		return ok && !hasFrag
-	case KindValueSet:
-		_, ok := idx.valueSets[id]
-		return ok && !hasFrag
-	case KindUISection:
-		_, ok := idx.uiSections[id]
-		return ok && !hasFrag
-	case "type":
-		_, ok := idx.sharedTypes[id]
-		return ok && !hasFrag
-	case "codec":
-		_, ok := idx.sharedCodecs[id]
-		return ok && !hasFrag
-	case "envelope":
-		_, ok := idx.sharedEnvelopes[id]
-		return ok && !hasFrag
-	case "pagination":
-		_, ok := idx.sharedPaginations[id]
-		return ok && !hasFrag
-	default:
-		return false
-	}
-}
-
-func hasSliceID[T any](items []T, target string, idFn func(T) string) bool {
-	for _, it := range items {
-		if idFn(it) == target {
-			return true
-		}
-	}
-	return false
-}
-
-func resolveOperationFragment(op Operation, fragment string) bool {
-	parts := strings.Split(strings.TrimPrefix(fragment, "/"), "/")
-	if len(parts) == 2 && parts[1] != "" {
-		switch parts[0] {
-		case "rules":
-			return hasSliceID(op.Rules, parts[1], func(r RuleDef) string { return r.ID })
-		case "requires":
-			return hasSliceID(op.Requires, parts[1], func(r Requirement) string { return r.ID })
-		case "compose":
-			return hasSliceID(op.Compose, parts[1], func(s ComposeStep) string { return s.ID })
-		case "recommend":
-			return hasSliceID(op.Recommend, parts[1], func(r RecommendItem) string { return r.ID })
-		}
-		return false
-	}
-	if len(parts) == 3 && parts[0] == "prepare" && parts[1] == "steps" && parts[2] != "" && op.Prepare != nil {
-		return hasSliceID(op.Prepare.Steps, parts[2], func(s PrepareStep) string { return s.ID })
-	}
-	return false
-}
-
-func resolveObjectFragment(obj Object, fragment string) bool {
-	parts := strings.Split(strings.TrimPrefix(fragment, "/"), "/")
-	if len(parts) == 2 && parts[0] == "fields" && parts[1] != "" {
-		_, ok := obj.Fields[parts[1]]
-		return ok
-	}
-	if len(parts) == 2 && parts[0] == "relations" && parts[1] != "" {
-		_, ok := obj.Relations[parts[1]]
-		return ok
-	}
-	return false
-}
-
-func resolveMappingFragment(m Mapping, fragment string) bool {
-	parts := strings.Split(strings.TrimPrefix(fragment, "/"), "/")
-	if len(parts) == 2 && parts[0] == "fields" && parts[1] != "" {
-		_, ok := m.Fields[parts[1]]
-		return ok
-	}
-	return false
 }

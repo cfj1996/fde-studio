@@ -25,6 +25,7 @@ const (
 	CodeAmbiguousSelect      = "ambiguous_select"
 	CodeDuplicateUISection   = "duplicate_ui_section"
 	CodeComposeLimitExceeded = "compose_limit_exceeded"
+	CodeInvalidCodec         = "invalid_codec"
 	CodeExprInvalid          = "expr_invalid"              // Task 4
 	CodeExprASTLimit         = "expr_ast_limit"            // Task 4
 	CodeConflictOpen         = "conflict_open"             // Task 5

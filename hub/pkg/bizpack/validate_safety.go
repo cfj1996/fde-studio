@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 var slotIdentPattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
@@ -63,6 +65,20 @@ func checkReadOnlyRequestRef(reqID, path string, idx *packIndex, c *issueCollect
 	}
 }
 
+func checkWriteCommitRequestRef(reqID, path string, idx *packIndex, c *issueCollector) {
+	if reqID == "" {
+		return
+	}
+	req, exists := idx.requests[reqID]
+	if !exists {
+		return
+	}
+	if req.Effect == "read" {
+		c.addf(CodeReadOnlyViolation, path,
+			"commit.call must reference a write-effect request, got %q with effect %q", reqID, req.Effect)
+	}
+}
+
 func validateReadOnlySlots(p *Pack, idx *packIndex, c *issueCollector) {
 	checkReadOnlyRequestRef(p.Manifest.Auth.PermissionKeysRequest, "manifest.auth.permission_keys_request", idx, c)
 	for i, uc := range p.UploadChannels {
@@ -89,6 +105,7 @@ func validateReadOnlySlots(p *Pack, idx *packIndex, c *issueCollector) {
 			}
 		}
 		if op.Commit != nil {
+			checkWriteCommitRequestRef(op.Commit.Call, base+".commit.call", idx, c)
 			checkReadOnlyRequestRef(op.Commit.LoadCall, base+".commit.load_call", idx, c)
 		}
 		if op.Readback != nil {
@@ -98,9 +115,10 @@ func validateReadOnlySlots(p *Pack, idx *packIndex, c *issueCollector) {
 }
 
 func validateOperationsSafety(ops []Operation, idx *packIndex, c *issueCollector) {
+	writeOps := computeWriteOperations(idx)
 	for i, op := range ops {
 		base := fmt.Sprintf("operations[%s]", elemKey(op.ID, i))
-		if operationHasWrite(op, idx, make(map[string]bool)) && op.Confirm != "required" {
+		if opHasWriteFast(op, writeOps) && op.Confirm != "required" {
 			c.addf(CodeConfirmRequired, base+".confirm",
 				"write operation must declare confirm: required (got %q)", op.Confirm)
 		}
@@ -116,23 +134,42 @@ func validateOperationsSafety(ops []Operation, idx *packIndex, c *issueCollector
 	}
 }
 
-func operationHasWrite(op Operation, idx *packIndex, visiting map[string]bool) bool {
-	if directOpWrites(op, idx) > 0 {
+func computeWriteOperations(idx *packIndex) map[string]bool {
+	writeOps := make(map[string]bool, len(idx.operations))
+	rev := make(map[string][]string, len(idx.operations))
+	queue := make([]string, 0, len(idx.operations))
+
+	for _, opID := range sortedMapKeys(idx.operations) {
+		op := idx.operations[opID]
+		if directOpWrites(op) > 0 {
+			writeOps[opID] = true
+			queue = append(queue, opID)
+		}
+		for _, step := range op.Compose {
+			if step.Op != "" {
+				rev[step.Op] = append(rev[step.Op], opID)
+			}
+		}
+	}
+
+	for head := 0; head < len(queue); head++ {
+		curr := queue[head]
+		for _, parentID := range rev[curr] {
+			if !writeOps[parentID] {
+				writeOps[parentID] = true
+				queue = append(queue, parentID)
+			}
+		}
+	}
+	return writeOps
+}
+
+func opHasWriteFast(op Operation, writeOps map[string]bool) bool {
+	if directOpWrites(op) > 0 || writeOps[op.ID] {
 		return true
 	}
-	if op.ID != "" {
-		if visiting[op.ID] {
-			return false
-		}
-		visiting[op.ID] = true
-		defer delete(visiting, op.ID)
-	}
 	for _, step := range op.Compose {
-		child, exists := idx.operations[step.Op]
-		if !exists {
-			continue
-		}
-		if operationHasWrite(child, idx, visiting) {
+		if writeOps[step.Op] {
 			return true
 		}
 	}
@@ -232,6 +269,9 @@ func checkBaseRelativePath(raw string) (string, bool) {
 	if raw == "" {
 		return "path is empty", false
 	}
+	if !utf8.ValidString(raw) {
+		return "invalid UTF-8 sequence in path", false
+	}
 	if strings.Contains(raw, "://") {
 		return "full URL scheme is forbidden", false
 	}
@@ -245,7 +285,7 @@ func checkBaseRelativePath(raw string) (string, bool) {
 		return `forbidden characters (\, ;, #, ?, %) in path`, false
 	}
 	for _, r := range raw {
-		if r <= 0x20 || r == 0x7f {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
 			return "control characters and whitespace are forbidden in path", false
 		}
 	}
@@ -275,6 +315,9 @@ func extractPathSlots(raw string) (map[string]bool, string) {
 			slotName := seg[idx+openIdx+1 : idx+closeIdx]
 			if !slotIdentPattern.MatchString(slotName) {
 				return nil, fmt.Sprintf("invalid slot identifier %q", slotName)
+			}
+			if slots[slotName] {
+				return nil, fmt.Sprintf("duplicate path slot {%s} in path", slotName)
 			}
 			slots[slotName] = true
 			idx += closeIdx + 1

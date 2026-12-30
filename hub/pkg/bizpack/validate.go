@@ -10,6 +10,10 @@ const (
 	defaultComposeMaxDepth     = 2
 	defaultForeachMax          = 50
 	defaultMaxWritesPerConfirm = 50
+	hardMaxComposeDepth        = 2
+	hardMaxForeach             = 50
+	hardMaxWritesPerConfirm    = 50
+	composeWriteCap            = 1_000_000_000
 )
 
 var (
@@ -26,6 +30,7 @@ type packIndex struct {
 	sharedTypePaths   map[string]string
 	sharedCodecs      map[string]CodecDef
 	sharedContext     map[string]ContextParamDef
+	rawContextKeys    map[string]bool
 	sharedHeaders     map[string]map[string]string
 	sharedEnvelopes   map[string]EnvelopeDef
 	sharedPaginations map[string]PaginationDef
@@ -49,6 +54,7 @@ func newPackIndex() *packIndex {
 		sharedTypePaths:   make(map[string]string),
 		sharedCodecs:      make(map[string]CodecDef),
 		sharedContext:     make(map[string]ContextParamDef),
+		rawContextKeys:    make(map[string]bool),
 		sharedHeaders:     make(map[string]map[string]string),
 		sharedEnvelopes:   make(map[string]EnvelopeDef),
 		sharedPaginations: make(map[string]PaginationDef),
@@ -73,7 +79,8 @@ func elemKey(id string, idx int) string {
 }
 
 // Validate checks ID naming, uniqueness, 6-layer reference reachability, DAG acyclicity,
-// compose amplification limits, and safety redlines on p, returning issues sorted by (Path, Code, Message).
+// compose amplification limits, codec/mapping invariants, and safety redlines on p,
+// returning issues sorted by (Path, Code, Message).
 func Validate(p *Pack) []Issue {
 	var c issueCollector
 	if p == nil {
@@ -82,11 +89,28 @@ func Validate(p *Pack) []Issue {
 	}
 
 	idx := indexAndValidateIDs(p, &c)
+	validateManifestLimits(p.Manifest.Limits, &c)
+	validateCodecAndMappingDefs(p, &c)
 	validateReferences(p, idx, &c)
 	validateSafetyInvariants(p, idx, &c)
 	validateComposeDAG(p, idx, &c)
 	validateSharedTypeAliasCycles(idx, &c)
 	return c.sorted()
+}
+
+func validateManifestLimits(limits PackLimits, c *issueCollector) {
+	if limits.ComposeMaxDepth < 0 || limits.ComposeMaxDepth > hardMaxComposeDepth {
+		c.addf(CodeComposeLimitExceeded, "manifest.limits.compose_max_depth",
+			"compose_max_depth %d must be within [0, %d]", limits.ComposeMaxDepth, hardMaxComposeDepth)
+	}
+	if limits.ForeachMax < 0 || limits.ForeachMax > hardMaxForeach {
+		c.addf(CodeComposeLimitExceeded, "manifest.limits.foreach_max",
+			"foreach_max %d must be within [0, %d]", limits.ForeachMax, hardMaxForeach)
+	}
+	if limits.MaxWritesPerConfirm < 0 || limits.MaxWritesPerConfirm > hardMaxWritesPerConfirm {
+		c.addf(CodeComposeLimitExceeded, "manifest.limits.max_writes_per_confirm",
+			"max_writes_per_confirm %d must be within [0, %d]", limits.MaxWritesPerConfirm, hardMaxWritesPerConfirm)
+	}
 }
 
 func indexAndValidateIDs(p *Pack, c *issueCollector) *packIndex {
@@ -147,6 +171,11 @@ func indexSharedIDs(sharedList []Shared, idx *packIndex, c *issueCollector) {
 		registerSharedSubMap(s.ID, base+".types", s.Types, sharedTypeIDPattern, idx.sharedTypes, idx.sharedTypePaths, c)
 		registerSharedSubMap(s.ID, base+".codecs", s.Codecs, resourceIDPattern, idx.sharedCodecs, nil, c)
 		registerSharedSubMap(s.ID, base+".context_params", s.ContextParams, resourceIDPattern, idx.sharedContext, nil, c)
+		for k := range s.ContextParams {
+			if k != "" {
+				idx.rawContextKeys[k] = true
+			}
+		}
 		registerSharedSubMap(s.ID, base+".headers_profiles", s.HeadersProfiles, resourceIDPattern, idx.sharedHeaders, nil, c)
 		registerSharedSubMap(s.ID, base+".envelopes", s.Envelopes, resourceIDPattern, idx.sharedEnvelopes, nil, c)
 		registerSharedSubMap(s.ID, base+".paginations", s.Paginations, resourceIDPattern, idx.sharedPaginations, nil, c)
@@ -215,7 +244,26 @@ func validateComposeDAG(p *Pack, idx *packIndex, c *issueCollector) {
 			validateIntraComposeDependsOn(op, elemKey(op.ID, i), c)
 		}
 	}
-	validateComposeCallGraph(p, idx, c)
+	m := newComposeMetrics(p.Manifest.Limits, len(idx.operations))
+	validateComposeStepLimits(p.Operations, m.defaultForeachMax, c)
+	for _, opID := range sortedMapKeys(idx.operations) {
+		if m.state[opID] == 0 {
+			visitComposeOp(opID, idx, m, c)
+		}
+	}
+}
+
+func validateComposeStepLimits(ops []Operation, limitForeach int, c *issueCollector) {
+	for i, op := range ops {
+		opKey := elemKey(op.ID, i)
+		for j, step := range op.Compose {
+			if step.ForeachMax < 0 || step.ForeachMax > limitForeach {
+				stepPath := fmt.Sprintf("operations[%s].compose[%s].foreach_max", opKey, elemKey(step.ID, j))
+				c.addf(CodeComposeLimitExceeded, stepPath,
+					"step foreach_max %d must be within [0, %d]", step.ForeachMax, limitForeach)
+			}
+		}
+	}
 }
 
 func validateIntraComposeDependsOn(op Operation, opKey string, c *issueCollector) {
@@ -261,41 +309,26 @@ type composeMetrics struct {
 	writes            map[string]int64
 }
 
+func clampLimit(val, def, ceiling int) int {
+	if val <= 0 {
+		return def
+	}
+	if val > ceiling {
+		return ceiling
+	}
+	return val
+}
+
 func newComposeMetrics(limits PackLimits, n int) *composeMetrics {
-	maxDepth := limits.ComposeMaxDepth
-	if maxDepth <= 0 {
-		maxDepth = defaultComposeMaxDepth
-	}
-	foreachMax := limits.ForeachMax
-	if foreachMax <= 0 {
-		foreachMax = defaultForeachMax
-	}
-	maxWrites := int64(limits.MaxWritesPerConfirm)
-	if maxWrites <= 0 {
-		maxWrites = defaultMaxWritesPerConfirm
-	}
-	writeCap := maxWrites + 1
-	if writeCap < 1_000_000_000 {
-		writeCap = 1_000_000_000
-	}
 	return &composeMetrics{
-		maxDepth:          maxDepth,
-		defaultForeachMax: foreachMax,
-		maxWrites:         maxWrites,
-		writeCap:          writeCap,
+		maxDepth:          clampLimit(limits.ComposeMaxDepth, defaultComposeMaxDepth, hardMaxComposeDepth),
+		defaultForeachMax: clampLimit(limits.ForeachMax, defaultForeachMax, hardMaxForeach),
+		maxWrites:         int64(clampLimit(limits.MaxWritesPerConfirm, defaultMaxWritesPerConfirm, hardMaxWritesPerConfirm)),
+		writeCap:          composeWriteCap,
 		state:             make(map[string]uint8, n),
 		tainted:           make(map[string]bool, n),
 		depth:             make(map[string]int, n),
 		writes:            make(map[string]int64, n),
-	}
-}
-
-func validateComposeCallGraph(p *Pack, idx *packIndex, c *issueCollector) {
-	m := newComposeMetrics(p.Manifest.Limits, len(idx.operations))
-	for _, opID := range sortedMapKeys(idx.operations) {
-		if m.state[opID] == 0 {
-			visitComposeOp(opID, idx, m, c)
-		}
 	}
 }
 
@@ -305,7 +338,7 @@ func visitComposeOp(opID string, idx *packIndex, m *composeMetrics, c *issueColl
 	}
 	op := idx.operations[opID]
 	m.state[opID] = 1
-	baseWrites := directOpWrites(op, idx)
+	baseWrites := directOpWrites(op)
 	if len(op.Compose) == 0 {
 		m.state[opID], m.depth[opID], m.writes[opID] = 2, 0, baseWrites
 		return 0, baseWrites, false
@@ -314,7 +347,7 @@ func visitComposeOp(opID string, idx *packIndex, m *composeMetrics, c *issueColl
 	maxChildDepth, totalWrites, hasCycle := 0, baseWrites, false
 	for i, step := range op.Compose {
 		stepPath := fmt.Sprintf("operations[%s].compose[%s]", opID, elemKey(step.ID, i))
-		mult := stepForeachMultiplier(step, stepPath, m.defaultForeachMax, c)
+		mult := stepForeachMultiplier(step, m.defaultForeachMax)
 		if _, exists := idx.operations[step.Op]; !exists {
 			continue
 		}
@@ -348,27 +381,24 @@ func visitComposeOp(opID string, idx *packIndex, m *composeMetrics, c *issueColl
 	return myDepth, totalWrites, hasCycle
 }
 
-func directOpWrites(op Operation, idx *packIndex) int64 {
-	if op.Commit == nil {
-		return 0
+func directOpWrites(op Operation) int64 {
+	if op.Commit != nil {
+		return 1
 	}
-	if req, ok := idx.requests[op.Commit.Call]; ok && req.Effect == "read" {
-		return 0
-	}
-	return 1
+	return 0
 }
 
-func stepForeachMultiplier(step ComposeStep, stepPath string, limitForeach int, c *issueCollector) int64 {
+func stepForeachMultiplier(step ComposeStep, limitForeach int) int64 {
 	if step.Foreach == "" {
 		return 1
 	}
-	if step.ForeachMax > 0 {
-		if step.ForeachMax > limitForeach {
-			c.addf(CodeComposeLimitExceeded, stepPath+".foreach_max", "step foreach_max %d exceeds pack foreach_max %d", step.ForeachMax, limitForeach)
-		}
-		return int64(step.ForeachMax)
+	if step.ForeachMax <= 0 {
+		return int64(limitForeach)
 	}
-	return int64(limitForeach)
+	if step.ForeachMax > composeWriteCap {
+		return composeWriteCap
+	}
+	return int64(step.ForeachMax)
 }
 
 func saturatingMul(a, b, capVal int64) int64 {
