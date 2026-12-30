@@ -13,6 +13,9 @@ import (
 	"time"
 
 	"github.com/cfj1996/fde-studio/hub/pkg/bizpack"
+	"github.com/google/cel-go/common/types"
+	"github.com/google/cel-go/common/types/ref"
+	"github.com/google/cel-go/common/types/traits"
 )
 
 type staticKillSwitch struct {
@@ -549,3 +552,310 @@ func summaryIDs(items []OperationSummary) []string {
 	}
 	return ids
 }
+
+type badSizeLister struct{ traits.Lister }
+
+func (badSizeLister) Size() ref.Val  { return types.Int(-1) }
+func (badSizeLister) Type() ref.Type { return types.ListType }
+func (badSizeLister) Value() any     { return nil }
+
+type badSizeMapper struct{ traits.Mapper }
+
+func (badSizeMapper) Size() ref.Val  { return types.Int(-2) }
+func (badSizeMapper) Type() ref.Type { return types.MapType }
+func (badSizeMapper) Value() any     { return nil }
+
+var (
+	_ traits.Lister = badSizeLister{}
+	_ traits.Mapper = badSizeMapper{}
+)
+
+type spyKillSwitch struct {
+	mode    KillSwitchMode
+	byOpID  map[string]KillSwitchMode
+	checked []string
+}
+
+func (s *spyKillSwitch) Check(_ context.Context, _, _, opID string) KillSwitchMode {
+	s.checked = append(s.checked, opID)
+	if m, ok := s.byOpID[opID]; ok {
+		return m
+	}
+	return s.mode
+}
+
+func TestCELEvaluatorEdgeCasesAndRealTimeout(t *testing.T) {
+	pack, _ := mustLoadKpMallPack(t)
+	ctx := context.Background()
+
+	t.Run("empty_whitespace_oversized_and_reserved_idents", func(t *testing.T) {
+		ev, err := NewCELEvaluator(pack, 50*time.Millisecond, 100000)
+		if err != nil {
+			t.Fatalf("NewCELEvaluator failed: %v", err)
+		}
+		for _, expr := range []string{"", "   \t\n  "} {
+			if _, err := ev.Eval(ctx, expr, nil); err == nil {
+				t.Fatalf("Eval(%q) expected error, got nil", expr)
+			}
+		}
+		oversized := strings.Repeat("1+", bizpack.MaxExprBytes) + "1"
+		if _, err := ev.Eval(ctx, oversized, nil); err == nil {
+			t.Fatalf("Eval(oversized) expected error, got nil")
+		}
+
+		// CEL reserved words in vars map must not break compilation.
+		got, err := ev.Eval(ctx, `x + 1`, map[string]any{
+			"x":     int64(41),
+			"true":  "ignored",
+			"false": "ignored",
+			"null":  "ignored",
+			"in":    "ignored",
+		})
+		if err != nil || got != int64(42) {
+			t.Fatalf("Eval with reserved var keys = (%v, %v), want (42, nil)", got, err)
+		}
+	})
+
+	t.Run("cache_key_uses_raw_expr_on_hot_path", func(t *testing.T) {
+		ev, err := NewCELEvaluator(pack, 50*time.Millisecond, 100000)
+		if err != nil {
+			t.Fatalf("NewCELEvaluator failed: %v", err)
+		}
+		raw := `mall.match_sku_by_name(skus, '红色L')`
+		vars := map[string]any{
+			"skus": []any{map[string]any{"id": "1", "name": "红色L"}},
+		}
+		if _, err := ev.Eval(ctx, raw, vars); err != nil {
+			t.Fatalf("Eval(%q) failed: %v", raw, err)
+		}
+		wantKey := "skus\x00" + raw
+		ev.mu.Lock()
+		_, hasRawKey := ev.lruMap[wantKey]
+		ev.mu.Unlock()
+		if !hasRawKey {
+			t.Fatalf("expected LRU cache to key by rawExpr %q to skip macro expansion on cache hit", wantKey)
+		}
+	})
+
+	t.Run("cel_val_to_go_types_and_guards", func(t *testing.T) {
+		ev, err := NewCELEvaluator(pack, 50*time.Millisecond, 100000)
+		if err != nil {
+			t.Fatalf("NewCELEvaluator failed: %v", err)
+		}
+
+		if v, err := ev.Eval(ctx, `null`, nil); err != nil || v != nil {
+			t.Fatalf("Eval(null) = (%v, %v), want (nil, nil)", v, err)
+		}
+		if v, err := ev.Eval(ctx, `b'abc'`, nil); err != nil || !reflect.DeepEqual(v, []byte("abc")) {
+			t.Fatalf("Eval(b'abc') = (%#v, %v), want ([]byte(\"abc\"), nil)", v, err)
+		}
+		if v, err := ev.Eval(ctx, `uint(42)`, nil); err != nil || v != uint64(42) {
+			t.Fatalf("Eval(uint(42)) = (%T %v, %v), want (uint64 42, nil)", v, v, err)
+		}
+		if v, err := ev.Eval(ctx, `3.5`, nil); err != nil || v != float64(3.5) {
+			t.Fatalf("Eval(3.5) = (%T %v, %v), want (float64 3.5, nil)", v, v, err)
+		}
+		nested, err := ev.Eval(ctx, `{'items': [decimal('12.34')]}`, nil)
+		if err != nil {
+			t.Fatalf("Eval(nested decimal) failed: %v", err)
+		}
+		m, ok := nested.(map[string]any)
+		if !ok {
+			t.Fatalf("nested = %T, want map[string]any", nested)
+		}
+		items, ok := m["items"].([]any)
+		if !ok || len(items) != 1 {
+			t.Fatalf("nested items = %#v", m["items"])
+		}
+		dec, ok := items[0].(bizpack.Decimal)
+		if !ok || dec.String() != "12.34" {
+			t.Fatalf("nested decimal = (%T %v), want bizpack.Decimal(12.34)", items[0], items[0])
+		}
+
+		if _, err := celValToGo(types.NewErr("boom_cel")); err == nil || !strings.Contains(err.Error(), "boom_cel") {
+			t.Fatalf("celValToGo(Err) = %v, want error containing boom_cel", err)
+		}
+		if _, err := celValToGo(types.NewUnknown(1, nil)); err == nil {
+			t.Fatalf("celValToGo(Unknown) expected error, got nil")
+		}
+		if _, err := celValToGo(badSizeLister{}); err == nil {
+			t.Fatalf("celValToGo(negative size lister) expected error, got nil")
+		}
+		if _, err := celValToGo(badSizeMapper{}); err == nil {
+			t.Fatalf("celValToGo(negative size mapper) expected error, got nil")
+		}
+	})
+
+	t.Run("real_context_eval_timeout_and_parent_deadline", func(t *testing.T) {
+		nums := make([]int64, 5000)
+		for i := range nums {
+			nums[i] = int64(i)
+		}
+		// High cost limit + ultra-short timeout forces real ContextEval wall-clock preemption.
+		shortEval, err := NewCELEvaluator(pack, 10*time.Microsecond, 100_000_000)
+		if err != nil {
+			t.Fatalf("NewCELEvaluator failed: %v", err)
+		}
+		_, err = shortEval.Eval(ctx, `xs.filter(x, x >= 0).map(x, x * 2)`, map[string]any{"xs": nums})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("real ContextEval timeout err = %v, want context.DeadlineExceeded", err)
+		}
+
+		parentCtx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancel()
+		_, err = shortEval.Eval(parentCtx, `1 + 1`, nil)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("parent expired ctx err = %v, want context.DeadlineExceeded", err)
+		}
+	})
+}
+
+func TestCatalogFailClosedAndCanExecuteInternal(t *testing.T) {
+	pack, digests := mustLoadKpMallPack(t)
+	extPack := *pack
+	extPack.Operations = append([]bizpack.Operation(nil), pack.Operations...)
+	extPack.Operations = append(extPack.Operations,
+		bizpack.Operation{
+			ID:             "mall.product.any_of_op",
+			Domain:         "product",
+			Exposure:       "primary",
+			Title:          "多选权限操作",
+			PermissionKeys: bizpack.PermissionKeySet{AllOf: []string{"base:read"}, AnyOf: []string{"role:a", "role:b"}},
+		},
+		bizpack.Operation{
+			ID:             "mall.product.blank_all_of",
+			Domain:         "product",
+			Exposure:       "primary",
+			Title:          "空白all_of",
+			PermissionKeys: bizpack.PermissionKeySet{AllOf: []string{"base:read", "   "}},
+		},
+		bizpack.Operation{
+			ID:             "mall.product.blank_any_of",
+			Domain:         "product",
+			Exposure:       "primary",
+			Title:          "空白any_of",
+			PermissionKeys: bizpack.PermissionKeySet{AllOf: []string{"base:read"}, AnyOf: []string{"role:a", ""}},
+		},
+		bizpack.Operation{
+			ID:             "mall.product.compose_unknown_child",
+			Domain:         "product",
+			Exposure:       "primary",
+			Title:          "引用未知子操作",
+			PermissionKeys: bizpack.PermissionKeySet{AllOf: []string{"product:create"}},
+			Compose:        []bizpack.ComposeStep{{ID: "bad", Op: "mall.product.does_not_exist"}},
+		},
+		bizpack.Operation{
+			ID:       "mall.product.child_no_perm",
+			Domain:   "product",
+			Exposure: "internal_only",
+			Title:    "无权限子操作",
+		},
+		bizpack.Operation{
+			ID:             "mall.product.compose_no_perm_child",
+			Domain:         "product",
+			Exposure:       "primary",
+			Title:          "引用无权限子操作",
+			PermissionKeys: bizpack.PermissionKeySet{AllOf: []string{"product:create"}},
+			Compose:        []bizpack.ComposeStep{{ID: "noperm", Op: "mall.product.child_no_perm"}},
+		},
+		bizpack.Operation{
+			ID:             "mall.product.internal_step",
+			Domain:         "product",
+			Exposure:       "internal_only",
+			Title:          "内部写步骤",
+			PermissionKeys: bizpack.PermissionKeySet{AllOf: []string{"internal:run"}},
+			Commit:         &bizpack.CommitSpec{Mode: "direct", Call: "mall.product.save_full"},
+		},
+		bizpack.Operation{
+			ID:             "mall.product.compose_child_ks",
+			Domain:         "product",
+			Exposure:       "primary",
+			Title:          "组合子操作熔断测试",
+			PermissionKeys: bizpack.PermissionKeySet{AllOf: []string{"product:create"}},
+			Compose:        []bizpack.ComposeStep{{ID: "c1", Op: "mall.product.set_level_price"}},
+		},
+		bizpack.Operation{
+			ID:             "mall.order.detail",
+			Domain:         "order",
+			Exposure:       "primary",
+			Title:          "订单详情",
+			PermissionKeys: bizpack.PermissionKeySet{AllOf: []string{"order:read"}},
+		},
+	)
+
+	ctx := context.Background()
+	principal := Principal{TenantID: "t1", FDEUserID: "u1", SessionID: "s1"}
+	allPerms := []string{"base:read", "role:a", "role:b", "product:create", "price:set", "product:edit", "internal:run", "order:read"}
+
+	spy := &spyKillSwitch{byOpID: map[string]KillSwitchMode{}}
+	cat := NewCatalog(&extPack, digests, spy)
+
+	// 1. permission_keys.any_of checks.
+	if cat.CanExecute(ctx, principal, []string{"base:read"}, "mall.product.any_of_op") {
+		t.Fatalf("any_of_op should fail when no any_of key is held")
+	}
+	if !cat.CanExecute(ctx, principal, []string{"base:read", "role:a"}, "mall.product.any_of_op") {
+		t.Fatalf("any_of_op should pass with role:a")
+	}
+	if !cat.CanExecute(ctx, principal, []string{"base:read", "role:b"}, "mall.product.any_of_op") {
+		t.Fatalf("any_of_op should pass with role:b")
+	}
+
+	// 2. Blank permission keys and invalid compose children fail closed.
+	for _, opID := range []string{
+		"mall.product.blank_all_of",
+		"mall.product.blank_any_of",
+		"mall.product.compose_unknown_child",
+		"mall.product.compose_no_perm_child",
+	} {
+		if cat.CanExecute(ctx, principal, allPerms, opID) {
+			t.Fatalf("expected fail-closed false for %q", opID)
+		}
+	}
+
+	// 3. CanExecuteInternal allows internal_only when authorized; CanExecute denies it.
+	if cat.CanExecute(ctx, principal, allPerms, "mall.product.internal_step") {
+		t.Fatalf("CanExecute must reject internal_only op")
+	}
+	if !cat.CanExecuteInternal(ctx, principal, []string{"internal:run"}, "mall.product.internal_step") {
+		t.Fatalf("CanExecuteInternal must allow authorized internal_only op")
+	}
+	if cat.CanExecuteInternal(ctx, principal, []string{"product:create"}, "mall.product.internal_step") {
+		t.Fatalf("CanExecuteInternal must reject internal_only op when permission is missing")
+	}
+	spy.byOpID["mall.product.internal_step"] = KillSwitchReadOnly
+	if cat.CanExecuteInternal(ctx, principal, allPerms, "mall.product.internal_step") {
+		t.Fatalf("CanExecuteInternal must respect KillSwitchReadOnly on write internal_only op")
+	}
+	delete(spy.byOpID, "mall.product.internal_step")
+
+	// 4. Individual kill switch on compose child blocks parent compose op.
+	if !cat.CanExecute(ctx, principal, allPerms, "mall.product.compose_child_ks") {
+		t.Fatalf("compose_child_ks should be allowed before child kill switch")
+	}
+	spy.byOpID["mall.product.set_level_price"] = KillSwitchDisabled
+	if cat.CanExecute(ctx, principal, allPerms, "mall.product.compose_child_ks") {
+		t.Fatalf("compose_child_ks must be blocked when child op is individually disabled")
+	}
+	delete(spy.byOpID, "mall.product.set_level_price")
+
+	// 5. Unknown non-empty KillSwitchMode fails closed.
+	spy.mode = KillSwitchMode("maintenance")
+	if cat.CanExecute(ctx, principal, allPerms, "mall.order.detail") {
+		t.Fatalf("unknown non-empty KillSwitchMode must fail closed")
+	}
+	spy.mode = KillSwitchNone
+
+	// 6. Search pre-filters domain before calling KillSwitch.Check.
+	spy.checked = nil
+	orderRes := cat.Search(ctx, principal, allPerms, "order", "", 10)
+	if !reflect.DeepEqual(summaryIDs(orderRes), []string{"mall.order.detail"}) {
+		t.Fatalf("Search(domain=order) = %v, want [mall.order.detail]", summaryIDs(orderRes))
+	}
+	for _, opID := range spy.checked {
+		if opID != "mall.order.detail" {
+			t.Fatalf("Search(domain=order) queried KillSwitch for non-order op %q", opID)
+		}
+	}
+}
+

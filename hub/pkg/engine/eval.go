@@ -86,8 +86,9 @@ func (e *CELEvaluator) CacheLen() int {
 	return e.lruList.Len()
 }
 
-// Eval expands BizPack macros, compiles (with LRU caching), evaluates rawExpr with timeout and cost
-// limits, and converts the result into standard Go values while preserving bizpack.Decimal.
+// Eval validates rawExpr, looks up or compiles (with macro expansion on miss) the bounded CEL
+// program, evaluates with wall-clock timeout and cost limits, and converts to Go values while
+// preserving bizpack.Decimal.
 func (e *CELEvaluator) Eval(ctx context.Context, rawExpr string, vars map[string]any) (any, error) {
 	if e == nil {
 		return nil, errors.New("engine: CEL evaluator is nil")
@@ -98,13 +99,15 @@ func (e *CELEvaluator) Eval(ctx context.Context, rawExpr string, vars map[string
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-
-	expanded, err := bizpack.ExpandMacros(e.pack, rawExpr)
-	if err != nil {
-		return nil, fmt.Errorf("engine: expand macros: %w", err)
+	if strings.TrimSpace(rawExpr) == "" {
+		return nil, errors.New("engine: CEL expression must not be empty")
 	}
+	if len(rawExpr) > bizpack.MaxExprBytes {
+		return nil, fmt.Errorf("engine: CEL expression length %d exceeds max %d", len(rawExpr), bizpack.MaxExprBytes)
+	}
+
 	varKeys := sortedValidVarKeys(vars)
-	prg, err := e.getOrCompile(varKeys, expanded)
+	prg, err := e.getOrCompile(varKeys, rawExpr)
 	if err != nil {
 		return nil, err
 	}
@@ -118,11 +121,14 @@ func (e *CELEvaluator) Eval(ctx context.Context, rawExpr string, vars map[string
 	}
 	out, _, err := prg.ContextEval(evalCtx, evalVars)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, fmt.Errorf("engine: cel eval canceled: %w", ctx.Err())
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			if errors.Is(ctxErr, context.DeadlineExceeded) {
+				return nil, fmt.Errorf("engine: cel eval parent deadline exceeded: %w", ctxErr)
+			}
+			return nil, fmt.Errorf("engine: cel eval canceled: %w", ctxErr)
 		}
-		if evalCtx.Err() != nil {
-			return nil, fmt.Errorf("engine: cel eval timed out after %s: %w", e.timeout, evalCtx.Err())
+		if evalErr := evalCtx.Err(); evalErr != nil {
+			return nil, fmt.Errorf("engine: cel eval timed out after %s: %w", e.timeout, evalErr)
 		}
 		return nil, fmt.Errorf("engine: cel eval: %w", err)
 	}
@@ -142,8 +148,8 @@ func (e *CELEvaluator) EvalBool(ctx context.Context, rawExpr string, vars map[st
 	return b, nil
 }
 
-func (e *CELEvaluator) getOrCompile(varKeys []string, expanded string) (cel.Program, error) {
-	cacheKey := strings.Join(varKeys, ",") + "\x00" + expanded
+func (e *CELEvaluator) getOrCompile(varKeys []string, rawExpr string) (cel.Program, error) {
+	cacheKey := strings.Join(varKeys, ",") + "\x00" + rawExpr
 
 	e.mu.Lock()
 	if elem, ok := e.lruMap[cacheKey]; ok {
@@ -154,6 +160,10 @@ func (e *CELEvaluator) getOrCompile(varKeys []string, expanded string) (cel.Prog
 	}
 	e.mu.Unlock()
 
+	expanded, err := bizpack.ExpandMacros(e.pack, rawExpr)
+	if err != nil {
+		return nil, fmt.Errorf("engine: expand macros: %w", err)
+	}
 	prg, err := e.compileProgram(varKeys, expanded)
 	if err != nil {
 		return nil, err
@@ -221,7 +231,8 @@ func sortedValidVarKeys(vars map[string]any) []string {
 }
 
 func isValidCELIdent(s string) bool {
-	if s == "" {
+	switch s {
+	case "", "true", "false", "null", "in":
 		return false
 	}
 	for i := 0; i < len(s); i++ {
@@ -253,6 +264,15 @@ func celValToGoBounded(v ref.Val, depth int, elems *int) (any, error) {
 	}
 	if v == nil || v == types.NullValue || v.Type() == types.NullType {
 		return nil, nil
+	}
+	if types.IsError(v) {
+		if err, ok := v.Value().(error); ok && err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("engine: CEL error value: %v", v)
+	}
+	if types.IsUnknown(v) {
+		return nil, fmt.Errorf("engine: CEL value is unknown: %v", v)
 	}
 	switch tv := v.(type) {
 	case types.Bool:
@@ -287,11 +307,11 @@ func celListerToGoBounded(l traits.Lister, depth int, elems *int) ([]any, error)
 		return nil, fmt.Errorf("engine: CEL value nesting depth exceeds limit %d", maxCELConvertDepth)
 	}
 	sz, ok := l.Size().(types.Int)
-	if !ok {
+	if !ok || sz < 0 {
 		return nil, errors.New("engine: invalid CEL list size")
 	}
 	n := int(sz)
-	if *elems+n > maxCELConvertElems {
+	if n < 0 || *elems+n > maxCELConvertElems {
 		return nil, fmt.Errorf("engine: CEL value element count exceeds limit %d", maxCELConvertElems)
 	}
 	out := make([]any, n)
@@ -310,11 +330,11 @@ func celMapperToGoBounded(m traits.Mapper, depth int, elems *int) (map[string]an
 		return nil, fmt.Errorf("engine: CEL value nesting depth exceeds limit %d", maxCELConvertDepth)
 	}
 	sz, ok := m.Size().(types.Int)
-	if !ok {
+	if !ok || sz < 0 {
 		return nil, errors.New("engine: invalid CEL map size")
 	}
 	n := int(sz)
-	if *elems+n > maxCELConvertElems {
+	if n < 0 || *elems+n > maxCELConvertElems {
 		return nil, fmt.Errorf("engine: CEL value element count exceeds limit %d", maxCELConvertElems)
 	}
 	out := make(map[string]any, n)
