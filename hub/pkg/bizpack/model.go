@@ -194,7 +194,7 @@ type EnvelopeErrorRule struct {
 type PaginationDef struct {
 	Style          string `yaml:"style" json:"style"`
 	In             string `yaml:"in" json:"in"`
-	Base           int    `yaml:"base,omitempty" json:"base,omitempty"`
+	Base           *int   `yaml:"base,omitempty" json:"base,omitempty"`
 	PageParam      string `yaml:"page_param,omitempty" json:"page_param,omitempty"`
 	OffsetParam    string `yaml:"offset_param,omitempty" json:"offset_param,omitempty"`
 	CursorParam    string `yaml:"cursor_param,omitempty" json:"cursor_param,omitempty"`

@@ -342,3 +342,246 @@ flag: on
 		}
 	})
 }
+
+func TestLoadYAML12MergeKeyTaggedBoolAndFieldNames(t *testing.T) {
+	packHdr := `apiVersion: bizpack.fde.dev/v0.2
+kind: pack
+id: strict-pack
+version: 1.0.0
+security_epoch: 1
+auth:
+  type: oauth2
+`
+	t.Run("inline merge key << rejected", func(t *testing.T) {
+		doc := packHdr + `---
+apiVersion: bizpack.fde.dev/v0.2
+kind: object
+id: mall.order
+identity:
+  <<: { key: id }
+`
+		if _, err := LoadSingleFile(strings.NewReader(doc), "merge_key.yaml"); err == nil {
+			t.Fatalf("expected inline <<: merge key to be rejected, got nil")
+		}
+	})
+
+	t.Run("explicit !!bool yes and !!bool True rejected at AST level", func(t *testing.T) {
+		for _, badVal := range []string{"!!bool yes", `!!bool "yes"`, "!!bool True"} {
+			doc := packHdr + `---
+apiVersion: bizpack.fde.dev/v0.2
+kind: object
+id: mall.order
+identity:
+  key: id
+fields:
+  memo:
+    type: boolean
+    default: ` + badVal + `
+`
+			if _, err := LoadSingleFile(strings.NewReader(doc), "tagged_bool.yaml"); err == nil {
+				t.Fatalf("expected %s to be rejected, got nil", badVal)
+			}
+		}
+	})
+
+	t.Run("field name no and on allowed while bare value no rejected", func(t *testing.T) {
+		validFieldNames := packHdr + `---
+apiVersion: bizpack.fde.dev/v0.2
+kind: request
+id: mall.order.get
+effect: read
+method: GET
+path: /admin/order
+params:
+  type: object
+  properties:
+    no: { type: string }
+    on: { type: string }
+`
+		p, err := LoadSingleFile(strings.NewReader(validFieldNames), "field_no.yaml")
+		if err != nil {
+			t.Fatalf("expected field names 'no'/'on' to load cleanly, got error: %v", err)
+		}
+		if _, ok := p.Requests[0].Params.Properties["no"]; !ok {
+			t.Fatalf("missing property 'no' after load")
+		}
+
+		bareValueNo := packHdr + `---
+apiVersion: bizpack.fde.dev/v0.2
+kind: object
+id: mall.order
+title: no
+identity:
+  key: id
+`
+		if _, err := LoadSingleFile(strings.NewReader(bareValueNo), "value_no.yaml"); err == nil {
+			t.Fatalf("expected bare field value 'no' to be rejected, got nil")
+		}
+	})
+}
+
+func TestLoadIncludesSecurityAndSymlink(t *testing.T) {
+	validReqYAML := `apiVersion: bizpack.fde.dev/v0.2
+kind: request
+id: mall.req.ok
+effect: read
+method: GET
+path: /ok
+`
+	badIncludes := []string{
+		"../secret.yaml",
+		"./shared/a.yaml",
+		"shared/./a.yaml",
+		"tests/*.yaml",
+		"tests/fixtures.yaml",
+		"shared/**/*.yaml",
+		".hidden/a.yaml",
+		"shared//a.yaml",
+	}
+	for _, inc := range badIncludes {
+		t.Run("rejects_include_"+inc, func(t *testing.T) {
+			memFS := fstest.MapFS{
+				"pack.yaml": &fstest.MapFile{Data: []byte(`apiVersion: bizpack.fde.dev/v0.2
+kind: pack
+id: inc-pack
+version: 1.0.0
+security_epoch: 1
+includes: ["` + inc + `"]
+auth:
+  type: oauth2
+`)},
+				"shared/a.yaml":       &fstest.MapFile{Data: []byte(validReqYAML)},
+				"tests/fixtures.yaml": &fstest.MapFile{Data: []byte(validReqYAML)},
+				".hidden/a.yaml":      &fstest.MapFile{Data: []byte(validReqYAML)},
+			}
+			if _, err := LoadDir(memFS); err == nil {
+				t.Fatalf("expected include %q to be rejected, got nil", inc)
+			}
+		})
+	}
+
+	t.Run("valid glob sorted deterministically and excludes tests and non-yaml", func(t *testing.T) {
+		memFS := fstest.MapFS{
+			"pack.yaml": &fstest.MapFile{Data: []byte(`apiVersion: bizpack.fde.dev/v0.2
+kind: pack
+id: glob-pack
+version: 1.0.0
+security_epoch: 1
+includes: ["*/*"]
+auth:
+  type: oauth2
+`)},
+			"requests/z.yaml": &fstest.MapFile{Data: []byte(`apiVersion: bizpack.fde.dev/v0.2
+kind: request
+id: mall.req.z
+effect: read
+method: GET
+path: /z
+`)},
+			"requests/a.yml": &fstest.MapFile{Data: []byte(`apiVersion: bizpack.fde.dev/v0.2
+kind: request
+id: mall.req.a
+effect: read
+method: GET
+path: /a
+`)},
+			"requests/notes.txt":  &fstest.MapFile{Data: []byte("not yaml at all: [")},
+			"tests/fixtures.yaml": &fstest.MapFile{Data: []byte(validReqYAML)},
+		}
+		p, err := LoadDir(memFS)
+		if err != nil {
+			t.Fatalf("LoadDir valid glob failed: %v", err)
+		}
+		if len(p.Requests) != 2 || p.Requests[0].ID != "mall.req.a" || p.Requests[1].ID != "mall.req.z" {
+			t.Fatalf("expected [mall.req.a, mall.req.z], got %+v", p.Requests)
+		}
+	})
+
+	t.Run("rejects symlinked yaml file", func(t *testing.T) {
+		tmp := t.TempDir()
+		outside := filepath.Join(t.TempDir(), "outside.yaml")
+		if err := os.WriteFile(outside, []byte(validReqYAML), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tmp, "pack.yaml"), []byte(`apiVersion: bizpack.fde.dev/v0.2
+kind: pack
+id: sym-pack
+version: 1.0.0
+security_epoch: 1
+auth:
+  type: oauth2
+`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		reqDir := filepath.Join(tmp, "requests")
+		if err := os.MkdirAll(reqDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(reqDir, "leak.yaml")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadDir(os.DirFS(tmp)); err == nil {
+			t.Fatalf("expected symlinked yaml in pack directory to be rejected, got nil")
+		}
+	})
+}
+
+func TestLoadZeroValuePaginationBaseAndOpOutputExpr(t *testing.T) {
+	doc := `apiVersion: bizpack.fde.dev/v0.2
+kind: pack
+id: zero-pack
+version: 1.0.0
+security_epoch: 1
+auth:
+  type: oauth2
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: shared
+id: mall.common
+paginations:
+  zero_page:
+    style: page
+    in: query
+    base: 0
+    page_param: page
+    size_param: size
+    items_expr: "data.items"
+  omitted_base:
+    style: cursor
+    in: query
+    cursor_param: cursor
+    size_param: limit
+    items_expr: "data.items"
+---
+apiVersion: bizpack.fde.dev/v0.2
+kind: operation
+id: mall.product.get_summary
+object: mall.product
+role: get
+title: 查询商品摘要
+permission_keys:
+  all_of: ["product:view"]
+output_expr: "prepare.product"
+`
+	p, err := LoadSingleFile(strings.NewReader(doc), "zero_base.yaml")
+	if err != nil {
+		t.Fatalf("LoadSingleFile failed: %v", err)
+	}
+	zp := p.Shared[0].Paginations["zero_page"]
+	if zp.Base == nil || *zp.Base != 0 {
+		t.Fatalf("zero_page.Base = %v, want non-nil 0", zp.Base)
+	}
+	if ob := p.Shared[0].Paginations["omitted_base"]; ob.Base != nil {
+		t.Fatalf("omitted_base.Base = %v, want nil", *ob.Base)
+	}
+	rawJSON, err := json.Marshal(zp)
+	if err != nil {
+		t.Fatalf("json.Marshal(PaginationDef) failed: %v", err)
+	}
+	if !strings.Contains(string(rawJSON), `"base":0`) {
+		t.Fatalf("expected marshaled JSON %s to preserve \"base\":0", string(rawJSON))
+	}
+	if p.Operations[0].OutputExpr != "prepare.product" {
+		t.Fatalf("Operation.OutputExpr = %q, want prepare.product", p.Operations[0].OutputExpr)
+	}
+}

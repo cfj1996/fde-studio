@@ -60,6 +60,9 @@ func LoadSingleFile(r io.Reader, sourceName string) (*Pack, error) {
 
 // LoadDir strictly loads `pack.yaml` and all included (or default layer) YAML files from fsys.
 func LoadDir(fsys fs.FS) (*Pack, error) {
+	if _, err := ensureNoSymlinkChain(fsys, "pack.yaml"); err != nil {
+		return nil, err
+	}
 	packBytes, err := fs.ReadFile(fsys, "pack.yaml")
 	if err != nil {
 		return nil, fmt.Errorf("pack.yaml: %w", err)
@@ -101,7 +104,7 @@ func resolveIncludeFiles(fsys fs.FS, includes []string) ([]string, error) {
 
 	if len(includes) == 0 {
 		for _, dir := range defaultLayerDirs {
-			files, err := collectYAMLFilesInDir(fsys, dir)
+			files, err := collectYAMLFilesInDir(fsys, dir, true)
 			if err != nil {
 				return nil, err
 			}
@@ -128,12 +131,22 @@ func resolveIncludeFiles(fsys fs.FS, includes []string) ([]string, error) {
 }
 
 func validateIncludePattern(inc string) error {
-	if inc == "" || strings.HasPrefix(inc, "/") || strings.Contains(inc, "\\") {
+	if inc == "" || strings.HasPrefix(inc, "/") || strings.HasSuffix(inc, "/") || strings.Contains(inc, "\\") {
 		return fmt.Errorf("pack.yaml: unsafe include path %q", inc)
 	}
-	for _, seg := range strings.Split(inc, "/") {
-		if seg == ".." {
-			return fmt.Errorf("pack.yaml: parent directory traversal in include %q", inc)
+	if strings.Contains(inc, "**") {
+		return fmt.Errorf("pack.yaml: recursive '**' glob is forbidden in include %q", inc)
+	}
+	segs := strings.Split(inc, "/")
+	for i, seg := range segs {
+		if seg == "" || seg == "." || seg == ".." {
+			return fmt.Errorf("pack.yaml: non-canonical segment %q in include %q", seg, inc)
+		}
+		if i == 0 && strings.HasPrefix(seg, ".") {
+			return fmt.Errorf("pack.yaml: hidden path is forbidden in include %q", inc)
+		}
+		if i == 0 && seg == "tests" {
+			return fmt.Errorf("pack.yaml: tests/ directory is excluded from pack includes (%q)", inc)
 		}
 	}
 	return nil
@@ -148,40 +161,59 @@ func expandIncludeEntry(fsys fs.FS, inc string) ([]string, error) {
 		sort.Strings(matches)
 		var files []string
 		for _, m := range matches {
-			if info, statErr := fs.Stat(fsys, m); statErr == nil && !info.IsDir() {
+			if isExcludedRelPath(m) {
+				continue
+			}
+			info, err := ensureNoSymlinkChain(fsys, m)
+			if err != nil {
+				return nil, err
+			}
+			if !info.IsDir() && isYAMLPath(m) {
 				files = append(files, m)
 			}
 		}
 		return files, nil
 	}
-	clean := path.Clean(inc)
-	info, err := fs.Stat(fsys, clean)
+
+	info, err := ensureNoSymlinkChain(fsys, inc)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", clean, err)
+		return nil, err
 	}
 	if info.IsDir() {
-		return collectYAMLFilesInDir(fsys, clean)
+		return collectYAMLFilesInDir(fsys, inc, false)
 	}
-	return []string{clean}, nil
+	if !isYAMLPath(inc) {
+		return nil, fmt.Errorf("pack.yaml: included file %q must end with .yaml or .yml", inc)
+	}
+	return []string{inc}, nil
 }
 
-func collectYAMLFilesInDir(fsys fs.FS, dir string) ([]string, error) {
-	if _, err := fs.Stat(fsys, dir); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
+func collectYAMLFilesInDir(fsys fs.FS, dir string, ignoreMissing bool) ([]string, error) {
+	info, err := ensureNoSymlinkChain(fsys, dir)
+	if err != nil {
+		if ignoreMissing && errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("%s: %w", dir, err)
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%s: expected directory", dir)
 	}
 	var files []string
-	err := fs.WalkDir(fsys, dir, func(p string, d fs.DirEntry, walkErr error) error {
+	err = fs.WalkDir(fsys, dir, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if d.IsDir() {
+		if d.Type()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%s: symbolic links are forbidden in BizPack", p)
+		}
+		if p != dir && isExcludedRelPath(p) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
 			return nil
 		}
-		ext := strings.ToLower(path.Ext(p))
-		if ext == ".yaml" || ext == ".yml" {
+		if !d.IsDir() && isYAMLPath(p) {
 			files = append(files, p)
 		}
 		return nil
@@ -193,9 +225,43 @@ func collectYAMLFilesInDir(fsys fs.FS, dir string) ([]string, error) {
 	return files, nil
 }
 
-type docHeader struct {
-	empty bool
-	kind  string
+func ensureNoSymlinkChain(fsys fs.FS, rel string) (fs.FileInfo, error) {
+	segs := strings.Split(rel, "/")
+	var cur string
+	var lastInfo fs.FileInfo
+	for i, seg := range segs {
+		if i == 0 {
+			cur = seg
+		} else {
+			cur = cur + "/" + seg
+		}
+		info, err := fs.Lstat(fsys, cur)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", cur, err)
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return nil, fmt.Errorf("%s: symbolic links are forbidden in BizPack", cur)
+		}
+		lastInfo = info
+	}
+	return lastInfo, nil
+}
+
+func isExcludedRelPath(rel string) bool {
+	if rel == "tests" || strings.HasPrefix(rel, "tests/") {
+		return true
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if strings.HasPrefix(seg, ".") {
+			return true
+		}
+	}
+	return false
+}
+
+func isYAMLPath(rel string) bool {
+	ext := strings.ToLower(path.Ext(rel))
+	return ext == ".yaml" || ext == ".yml"
 }
 
 func decodeStreamIntoPack(p *Pack, data []byte, sourceName string, hasManifest *bool) error {
@@ -211,128 +277,6 @@ func decodeStreamIntoPack(p *Pack, data []byte, sourceName string, hasManifest *
 		}
 	}
 	return nil
-}
-
-func inspectDocuments(data []byte, sourceName string) ([]docHeader, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	var headers []docHeader
-	for {
-		var doc yaml.Node
-		err := dec.Decode(&doc)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", sourceName, err)
-		}
-		if isEmptyDocument(&doc) {
-			headers = append(headers, docHeader{empty: true})
-			continue
-		}
-		if err := validateYAML12Node(&doc, sourceName); err != nil {
-			return nil, err
-		}
-		hdr, err := extractHeader(&doc, sourceName)
-		if err != nil {
-			return nil, err
-		}
-		headers = append(headers, hdr)
-	}
-	return headers, nil
-}
-
-func isEmptyDocument(doc *yaml.Node) bool {
-	if doc == nil || doc.Kind == 0 {
-		return true
-	}
-	if doc.Kind == yaml.DocumentNode {
-		if len(doc.Content) == 0 {
-			return true
-		}
-		c := doc.Content[0]
-		return c.Kind == yaml.ScalarNode && c.Tag == "!!null" && c.Value == ""
-	}
-	return false
-}
-
-func validateYAML12Node(n *yaml.Node, sourceName string) error {
-	if n == nil {
-		return nil
-	}
-	if n.Kind == yaml.AliasNode {
-		return fmt.Errorf("%s:%d:%d: YAML aliases (*%s) are forbidden", sourceName, n.Line, n.Column, n.Value)
-	}
-	if n.Anchor != "" {
-		return fmt.Errorf("%s:%d:%d: YAML anchors (&%s) are forbidden", sourceName, n.Line, n.Column, n.Anchor)
-	}
-	if n.Kind == yaml.ScalarNode && n.Style == 0 {
-		lower := strings.ToLower(strings.TrimSpace(n.Value))
-		switch lower {
-		case "on", "off", "yes", "no":
-			return fmt.Errorf("%s:%d:%d: unquoted YAML 1.1 implicit boolean %q is forbidden", sourceName, n.Line, n.Column, n.Value)
-		}
-		if n.Tag == "!!bool" && lower != "true" && lower != "false" {
-			return fmt.Errorf("%s:%d:%d: non-YAML-1.2 boolean literal %q is forbidden", sourceName, n.Line, n.Column, n.Value)
-		}
-	}
-	if n.Kind == yaml.MappingNode {
-		seenKeys := make(map[string]struct{}, len(n.Content)/2)
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			k := n.Content[i]
-			if k.Kind == yaml.ScalarNode {
-				if _, dup := seenKeys[k.Value]; dup {
-					return fmt.Errorf("%s:%d:%d: duplicate YAML key %q", sourceName, k.Line, k.Column, k.Value)
-				}
-				seenKeys[k.Value] = struct{}{}
-			}
-		}
-	}
-	for _, child := range n.Content {
-		if err := validateYAML12Node(child, sourceName); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func extractHeader(doc *yaml.Node, sourceName string) (docHeader, error) {
-	root := doc
-	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
-		root = root.Content[0]
-	}
-	if root.Kind != yaml.MappingNode {
-		return docHeader{}, fmt.Errorf("%s:%d:%d: expected YAML mapping document", sourceName, root.Line, root.Column)
-	}
-	var apiVersion, kind string
-	for i := 0; i+1 < len(root.Content); i += 2 {
-		k, v := root.Content[i], root.Content[i+1]
-		if k.Kind != yaml.ScalarNode || v.Kind != yaml.ScalarNode {
-			continue
-		}
-		switch k.Value {
-		case "apiVersion":
-			apiVersion = v.Value
-		case "kind":
-			kind = v.Value
-		}
-	}
-	if apiVersion != APIVersionV02 {
-		return docHeader{}, fmt.Errorf("%s:%d:%d: unsupported apiVersion %q (want %q)", sourceName, root.Line, root.Column, apiVersion, APIVersionV02)
-	}
-	if !isValidKind(kind) {
-		return docHeader{}, fmt.Errorf("%s:%d:%d: unknown kind %q", sourceName, root.Line, root.Column, kind)
-	}
-	return docHeader{kind: kind}, nil
-}
-
-func isValidKind(kind string) bool {
-	switch kind {
-	case KindPack, KindShared, KindRequest, KindUploadChannel, KindValueSet,
-		KindObject, KindMapping, KindOperation, KindUISection, KindEvidence, KindConflict:
-		return true
-	default:
-		return false
-	}
 }
 
 func decodeOneDocument(p *Pack, dec *yaml.Decoder, h docHeader, sourceName string, hasManifest *bool) error {

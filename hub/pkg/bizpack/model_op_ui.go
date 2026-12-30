@@ -25,6 +25,7 @@ type Operation struct {
 	Precheck       *PrecheckSpec     `yaml:"precheck,omitempty" json:"precheck,omitempty"`
 	Commit         *CommitSpec       `yaml:"commit,omitempty" json:"commit,omitempty"`
 	Compose        []ComposeStep     `yaml:"compose,omitempty" json:"compose,omitempty"`
+	OutputExpr     string            `yaml:"output_expr,omitempty" json:"output_expr,omitempty"`
 	OnFailure      string            `yaml:"on_failure,omitempty" json:"on_failure,omitempty"`
 	Readback       *ReadbackSpec     `yaml:"readback,omitempty" json:"readback,omitempty"`
 	Recommend      []RecommendItem   `yaml:"recommend,omitempty" json:"recommend,omitempty"`
