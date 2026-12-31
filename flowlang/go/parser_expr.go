@@ -147,7 +147,7 @@ func (p *parser) parseAtom() Expr {
 	case TokLBrace:
 		return p.parseObjectLit()
 	default:
-		if tok.Kind == TokIdent || tok.Kind == TokFetch || tok.Kind == TokFrom || tok.Kind == TokType || tok.Kind == TokOutput {
+		if tok.Kind == TokIdent || tok.Kind == TokFetch || tok.Kind == TokFrom || tok.Kind == TokType || tok.Kind == TokOutput || tok.Kind == TokCommit {
 			p.advance()
 			if p.cur().Kind == TokLParen {
 				return p.parseCallArgs(tok)
@@ -170,6 +170,10 @@ func (p *parser) parsePostfix(base Expr) Expr {
 			if !ok {
 				return base
 			}
+			if !opt && p.cur().Kind == TokLParen && isListCompOp(field.Text) {
+				base = p.parseListComp(base, field)
+				continue
+			}
 			base = &MemberExpr{
 				Object:   base,
 				Field:    field.Text,
@@ -191,6 +195,28 @@ func (p *parser) parsePostfix(base Expr) Expr {
 	}
 }
 
+func isListCompOp(name string) bool {
+	return name == "all" || name == "exists" || name == "filter" || name == "map"
+}
+
+func (p *parser) parseListComp(list Expr, opTok Token) Expr {
+	p.advance() // '('
+	p.skipSep()
+	varTok, _ := p.expectIdentLike()
+	p.expect(TokComma)
+	p.skipSep()
+	body := p.parseExpr(1)
+	p.skipSep()
+	endTok, _ := p.expect(TokRParen)
+	return &ListCompExpr{
+		List: list,
+		Op:   opTok.Text,
+		Var:  varTok.Text,
+		Body: body,
+		Span: MergeSpan(list.GetSpan(), endTok.Span),
+	}
+}
+
 func (p *parser) parseCallArgs(nameTok Token) Expr {
 	p.advance() // '('
 	var args []Expr
@@ -206,7 +232,15 @@ func (p *parser) parseCallArgs(nameTok Token) Expr {
 		break
 	}
 	endTok, _ := p.expect(TokRParen)
-	return &CallExpr{Name: nameTok.Text, Args: args, Span: MergeSpan(nameTok.Span, endTok.Span)}
+	span := MergeSpan(nameTok.Span, endTok.Span)
+	if nameTok.Text == "has" {
+		if len(args) != 1 {
+			p.addErr(CodeSyntaxUnexpected, span, "has() expects exactly 1 field selection argument", "example: has(obj.field)")
+			return &HasExpr{Span: span}
+		}
+		return &HasExpr{Target: args[0], Span: span}
+	}
+	return &CallExpr{Name: nameTok.Text, Args: args, Span: span}
 }
 
 func (p *parser) parseListLit() Expr {

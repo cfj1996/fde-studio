@@ -5,21 +5,70 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/google/cel-go/cel"
-	celast "github.com/google/cel-go/common/ast"
-	"github.com/google/cel-go/common/types"
+	"github.com/cfj1996/flowlang"
 )
 
-// NewCELEnv builds a BizPack v0.2 CEL environment equipped with built-in exact decimal,
-// codec/mapping conversion, JSON envelope predicate, tree flattening, and spec matrix functions,
-// plus dynamic variable bindings for scopeVars.
-func NewCELEnv(p *Pack, scopeVars ...string) (*cel.Env, error) {
-	reg := buildCELRegistry(p)
-	opts := bizpackCELFuncOptions(reg)
-	for _, v := range uniqueValidVars(scopeVars) {
-		opts = append(opts, cel.Variable(v, cel.DynType))
+// CompileFlowExpr expands shared macros in rawExpr and compiles it with FlowLang using p's
+// domain built-ins and the declared scopeVars (typed as dynamic any).
+func CompileFlowExpr(p *Pack, rawExpr string, requireBool bool, scopeVars ...string) (*flowlang.CompiledExpr, error) {
+	expanded, err := ExpandMacros(p, rawExpr)
+	if err != nil {
+		return nil, err
 	}
-	return cel.NewEnv(opts...)
+	return compileExpandedFlowExpr(expanded, NewFlowLangBuiltins(p), requireBool, scopeVars)
+}
+
+// CompilePackFlowLang compiles a FlowLang .flow file with optional in-memory .api imports
+// and pack domain built-ins.
+func CompilePackFlowLang(filename, src string, files map[string]string, p *Pack) (*flowlang.CompiledFlow, []flowlang.Diagnostic) {
+	var loader flowlang.SourceLoader
+	if len(files) > 0 {
+		loader = flowlang.MapSourceLoader{Files: files}
+	}
+	return flowlang.CompileFlow(filename, src, flowlang.CheckOptions{
+		SourceLoader: loader,
+		Builtins:     NewFlowLangBuiltins(p),
+	})
+}
+
+func compileExpandedFlowExpr(
+	expanded string,
+	builtins flowlang.BuiltinRegistry,
+	requireBool bool,
+	scopeVars []string,
+) (*flowlang.CompiledExpr, error) {
+	env := buildFlowStaticEnv(scopeVars)
+	var expected *flowlang.Type
+	if requireBool {
+		expected = flowlang.BoolType()
+	}
+	policy := flowlang.DefaultCheckPolicy()
+	policy.MaxASTNodes = MaxExpandedAST
+	compiled, diags := flowlang.CompileExpr("<expr>", expanded, env, expected, flowlang.ExprCheckOptions{
+		Policy:   &policy,
+		Builtins: builtins,
+	})
+	if flowlang.HasErrors(diags) {
+		for _, d := range diags {
+			if d.Severity == flowlang.SeverityError && d.Code == flowlang.CodeBudgetExceeded {
+				return nil, newExprLimitErrorf("%s", d.Message)
+			}
+		}
+		return nil, fmt.Errorf("bizpack: FlowLang compile error: %s", formatFlowDiags(diags))
+	}
+	if compiled.NodeCount() > MaxExpandedAST {
+		return nil, newExprLimitErrorf("compiled FlowLang AST node count %d exceeds MaxExpandedAST (%d)", compiled.NodeCount(), MaxExpandedAST)
+	}
+	return compiled, nil
+}
+
+func buildFlowStaticEnv(scopeVars []string) flowlang.StaticEnv {
+	clean := uniqueValidVars(scopeVars)
+	env := make(flowlang.StaticEnv, len(clean))
+	for _, v := range clean {
+		env[v] = flowlang.AnyType()
+	}
+	return env
 }
 
 func uniqueValidVars(vars []string) []string {
@@ -41,27 +90,20 @@ func uniqueValidVars(vars []string) []string {
 }
 
 type exprChecker struct {
-	pack       *Pack
-	idx        *packIndex
-	cat        *macroCatalog
-	baseEnv    *cel.Env
-	scopedEnvs map[string]*cel.Env
-	issues     *issueCollector
+	pack     *Pack
+	idx      *packIndex
+	cat      *macroCatalog
+	builtins flowlang.BuiltinRegistry
+	issues   *issueCollector
 }
 
 func checkAllExprs(p *Pack, idx *packIndex, c *issueCollector) {
-	baseEnv, err := NewCELEnv(p)
-	if err != nil {
-		c.addf(CodeExprInvalid, "manifest", "failed to initialize CEL environment: %v", err)
-		return
-	}
 	ec := &exprChecker{
-		pack:       p,
-		idx:        idx,
-		cat:        buildMacroCatalog(p),
-		baseEnv:    baseEnv,
-		scopedEnvs: make(map[string]*cel.Env, 16),
-		issues:     c,
+		pack:     p,
+		idx:      idx,
+		cat:      buildMacroCatalog(p),
+		builtins: NewFlowLangBuiltins(p),
+		issues:   c,
 	}
 	ec.checkManifestExprs(p.Manifest)
 	ec.checkSharedExprs(p.Shared)
@@ -69,27 +111,6 @@ func checkAllExprs(p *Pack, idx *packIndex, c *issueCollector) {
 	ec.checkObjectExprs(p.Objects)
 	ec.checkOperationExprs(p.Operations)
 	ec.checkUISectionExprs(p.UISections)
-}
-
-func (e *exprChecker) envForScope(scopeVars []string) (*cel.Env, error) {
-	clean := uniqueValidVars(scopeVars)
-	if len(clean) == 0 {
-		return e.baseEnv, nil
-	}
-	key := strings.Join(clean, "\x00")
-	if cached, ok := e.scopedEnvs[key]; ok {
-		return cached, nil
-	}
-	opts := make([]cel.EnvOption, len(clean))
-	for i, v := range clean {
-		opts[i] = cel.Variable(v, cel.DynType)
-	}
-	ext, err := e.baseEnv.Extend(opts...)
-	if err != nil {
-		return nil, err
-	}
-	e.scopedEnvs[key] = ext
-	return ext, nil
 }
 
 func (e *exprChecker) checkOptExpr(rawExpr, path, callerNS string, requireBool bool, scopeVars ...string) {
@@ -101,7 +122,7 @@ func (e *exprChecker) checkOptExpr(rawExpr, path, callerNS string, requireBool b
 
 func (e *exprChecker) checkReqExpr(rawExpr, path, callerNS string, requireBool bool, scopeVars ...string) {
 	if strings.TrimSpace(rawExpr) == "" {
-		e.issues.add(CodeExprInvalid, path, "CEL expression is required and must not be empty")
+		e.issues.add(CodeExprInvalid, path, "expression is required and must not be empty")
 		return
 	}
 	e.compileSlot(rawExpr, path, callerNS, nil, requireBool, scopeVars)
@@ -117,58 +138,83 @@ func (e *exprChecker) compileSlot(rawExpr, path, callerNS string, seedActive []s
 		}
 		return
 	}
-	env, err := e.envForScope(scopeVars)
+	compiled, err := compileExpandedFlowExpr(expanded, e.builtins, requireBool, scopeVars)
 	if err != nil {
-		e.issues.add(CodeExprInvalid, path, err.Error())
-		return
-	}
-	ast, iss := env.Compile(expanded)
-	if iss.Err() != nil {
-		e.issues.add(CodeExprInvalid, path, iss.Err().Error())
-		return
-	}
-	if nodes := countCELASTNodes(ast); nodes > MaxExpandedAST {
-		e.issues.addf(CodeExprASTLimit, path, "compiled CEL AST node count %d exceeds MaxExpandedAST (%d)", nodes, MaxExpandedAST)
-		return
-	}
-	if requireBool {
-		outType := ast.OutputType()
-		if !outType.IsExactType(cel.BoolType) && !outType.IsExactType(cel.DynType) {
-			e.issues.addf(CodeExprInvalid, path, "boolean expression must output bool or dyn, got %s", outType.String())
-			return
+		if isExprLimitError(err) {
+			e.issues.add(CodeExprASTLimit, path, err.Error())
+		} else {
+			e.issues.add(CodeExprInvalid, path, err.Error())
 		}
+		return
 	}
-	e.validateLiteralCodecMappingCalls(ast, path)
+	e.validateLiteralCodecMappingCalls(compiled.Expr(), path)
 }
 
-func (e *exprChecker) validateLiteralCodecMappingCalls(ast *cel.Ast, path string) {
-	if e.idx == nil || ast == nil || ast.NativeRep() == nil {
+func (e *exprChecker) validateLiteralCodecMappingCalls(root flowlang.Expr, path string) {
+	if e.idx == nil || root == nil {
 		return
 	}
-	celast.PreOrderVisit(ast.NativeRep().Expr(), celast.NewExprVisitor(func(node celast.Expr) {
-		if node.Kind() != celast.CallKind {
+	walkFlowExpr(root, func(node flowlang.Expr) {
+		call, ok := node.(*flowlang.CallExpr)
+		if !ok || len(call.Args) < 1 {
 			return
 		}
-		call := node.AsCall()
-		if call.IsMemberFunction() || len(call.Args()) < 1 || call.Args()[0].Kind() != celast.LiteralKind {
+		lit, ok := call.Args[0].(*flowlang.LiteralExpr)
+		if !ok || lit.Val.Kind != flowlang.ValString {
 			return
 		}
-		lit, ok := call.Args()[0].AsLiteral().(types.String)
-		if !ok {
-			return
-		}
-		targetID := string(lit)
-		switch call.FunctionName() {
+		targetID := lit.Val.Str
+		switch call.Name {
 		case "codec_encode", "codec_decode":
 			if _, exists := e.idx.sharedCodecs[targetID]; !exists {
-				e.issues.addf(CodeExprInvalid, path, "%s references unknown codec %q", call.FunctionName(), targetID)
+				e.issues.addf(CodeExprInvalid, path, "%s references unknown codec %q", call.Name, targetID)
 			}
 		case "mapping_encode", "mapping_decode":
 			if _, exists := e.idx.mappings[targetID]; !exists {
-				e.issues.addf(CodeExprInvalid, path, "%s references unknown mapping %q", call.FunctionName(), targetID)
+				e.issues.addf(CodeExprInvalid, path, "%s references unknown mapping %q", call.Name, targetID)
 			}
 		}
-	}))
+	})
+}
+
+func walkFlowExpr(node flowlang.Expr, visit func(flowlang.Expr)) {
+	if node == nil {
+		return
+	}
+	visit(node)
+	switch x := node.(type) {
+	case *flowlang.MemberExpr:
+		walkFlowExpr(x.Object, visit)
+	case *flowlang.IndexExpr:
+		walkFlowExpr(x.Object, visit)
+		walkFlowExpr(x.Index, visit)
+	case *flowlang.UnaryExpr:
+		walkFlowExpr(x.Arg, visit)
+	case *flowlang.BinaryExpr:
+		walkFlowExpr(x.Left, visit)
+		walkFlowExpr(x.Right, visit)
+	case *flowlang.TernaryExpr:
+		walkFlowExpr(x.Cond, visit)
+		walkFlowExpr(x.Then, visit)
+		walkFlowExpr(x.Else, visit)
+	case *flowlang.CallExpr:
+		for _, a := range x.Args {
+			walkFlowExpr(a, visit)
+		}
+	case *flowlang.ListLitExpr:
+		for _, el := range x.Elems {
+			walkFlowExpr(el, visit)
+		}
+	case *flowlang.ObjectLitExpr:
+		for _, f := range x.Fields {
+			walkFlowExpr(f.Val, visit)
+		}
+	case *flowlang.HasExpr:
+		walkFlowExpr(x.Target, visit)
+	case *flowlang.ListCompExpr:
+		walkFlowExpr(x.List, visit)
+		walkFlowExpr(x.Body, visit)
+	}
 }
 
 func (e *exprChecker) checkManifestExprs(m Manifest) {

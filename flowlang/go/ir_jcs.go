@@ -367,6 +367,16 @@ func exprToIR(e Expr) any {
 			fields[i] = map[string]any{"k": f.Key, "v": exprToIR(f.Val)}
 		}
 		return map[string]any{"kind": "object", "fields": fields}
+	case *HasExpr:
+		if n == nil {
+			return nil
+		}
+		return map[string]any{"kind": "has", "target": exprToIR(n.Target)}
+	case *ListCompExpr:
+		if n == nil {
+			return nil
+		}
+		return map[string]any{"kind": "comp", "op": n.Op, "var": n.Var, "list": exprToIR(n.List), "body": exprToIR(n.Body)}
 	default:
 		return nil
 	}

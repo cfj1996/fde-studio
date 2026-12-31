@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 )
@@ -146,8 +147,26 @@ func (v Value) EstimateBytes() int64 {
 	}
 }
 
-// FromGo converts native Go values (including json.Number and Decimal) to Value losslessly.
+const (
+	maxFromGoDepth = 64
+	maxFromGoElems = 100000
+)
+
+// FromGo converts native Go values (including json.Number and Decimal) to Value losslessly,
+// enforcing nesting depth, element count, and reference cycle bounds.
 func FromGo(raw any) (Value, error) {
+	elems := 0
+	return fromGoBounded(raw, 0, &elems, make(map[uintptr]bool))
+}
+
+func fromGoBounded(raw any, depth int, elems *int, active map[uintptr]bool) (Value, error) {
+	if depth > maxFromGoDepth {
+		return NullValue(), fmt.Errorf("flowlang: value nesting depth exceeds limit %d", maxFromGoDepth)
+	}
+	*elems++
+	if *elems > maxFromGoElems {
+		return NullValue(), fmt.Errorf("flowlang: value element count exceeds limit %d", maxFromGoElems)
+	}
 	if raw == nil {
 		return NullValue(), nil
 	}
@@ -162,12 +181,18 @@ func FromGo(raw any) (Value, error) {
 		return IntValue(int64(v)), nil
 	case int64:
 		return IntValue(v), nil
+	case uint64:
+		return IntValue(int64(v)), nil
 	case Decimal:
 		return DecimalValue(v), nil
+	case *Decimal:
+		if v == nil {
+			return NullValue(), nil
+		}
+		return DecimalValue(*v), nil
 	case json.Number:
 		return fromJSONNumber(v.String())
 	case float64:
-		// Convert via exact decimal formatting if caller passes float64 directly in Go code.
 		d, err := ParseDecimal(strconv.FormatFloat(v, 'f', -1, 64))
 		if err != nil {
 			return NullValue(), err
@@ -175,10 +200,24 @@ func FromGo(raw any) (Value, error) {
 		return DecimalValue(d), nil
 	case string:
 		return StringValue(v), nil
+	case []byte:
+		return StringValue(string(v)), nil
 	case []string:
 		items := make([]Value, len(v))
 		for i, s := range v {
 			items[i] = StringValue(s)
+		}
+		return ListValue(items), nil
+	case []int64:
+		items := make([]Value, len(v))
+		for i, n := range v {
+			items[i] = IntValue(n)
+		}
+		return ListValue(items), nil
+	case []int:
+		items := make([]Value, len(v))
+		for i, n := range v {
+			items[i] = IntValue(int64(n))
 		}
 		return ListValue(items), nil
 	case []Value:
@@ -186,9 +225,11 @@ func FromGo(raw any) (Value, error) {
 		copy(cp, v)
 		return ListValue(cp), nil
 	case []any:
+		return fromGoAnySlice(v, depth, elems, active)
+	case []map[string]any:
 		items := make([]Value, len(v))
 		for i, elem := range v {
-			cv, err := FromGo(elem)
+			cv, err := fromGoAnyMap(elem, depth+1, elems, active)
 			if err != nil {
 				return NullValue(), err
 			}
@@ -202,27 +243,62 @@ func FromGo(raw any) (Value, error) {
 		}
 		return MapValue(m), nil
 	case map[string]any:
-		if len(v) == 1 {
-			if decStr, ok := v["$dec"].(string); ok {
-				d, err := ParseDecimal(decStr)
-				if err != nil {
-					return NullValue(), err
-				}
-				return DecimalValue(d), nil
-			}
-		}
-		m := make(map[string]Value, len(v))
-		for k, elem := range v {
-			cv, err := FromGo(elem)
-			if err != nil {
-				return NullValue(), err
-			}
-			m[k] = cv
-		}
-		return MapValue(m), nil
+		return fromGoAnyMap(v, depth, elems, active)
 	default:
 		return NullValue(), fmt.Errorf("flowlang: unsupported Go value type %T", raw)
 	}
+}
+
+func fromGoAnySlice(v []any, depth int, elems *int, active map[uintptr]bool) (Value, error) {
+	if len(v) > 0 {
+		ptr := reflect.ValueOf(v).Pointer()
+		if active[ptr] {
+			return NullValue(), fmt.Errorf("flowlang: reference cycle detected in slice")
+		}
+		active[ptr] = true
+		defer delete(active, ptr)
+	}
+	items := make([]Value, len(v))
+	for i, elem := range v {
+		cv, err := fromGoBounded(elem, depth+1, elems, active)
+		if err != nil {
+			return NullValue(), err
+		}
+		items[i] = cv
+	}
+	return ListValue(items), nil
+}
+
+func fromGoAnyMap(v map[string]any, depth int, elems *int, active map[uintptr]bool) (Value, error) {
+	if v == nil {
+		return NullValue(), nil
+	}
+	ptr := reflect.ValueOf(v).Pointer()
+	if ptr != 0 {
+		if active[ptr] {
+			return NullValue(), fmt.Errorf("flowlang: reference cycle detected in map")
+		}
+		active[ptr] = true
+		defer delete(active, ptr)
+	}
+	if len(v) == 1 {
+		if decStr, ok := v["$dec"].(string); ok {
+			d, err := ParseDecimal(decStr)
+			if err != nil {
+				return NullValue(), err
+			}
+			return DecimalValue(d), nil
+		}
+	}
+	m := make(map[string]Value, len(v))
+	for k, elem := range v {
+		cv, err := fromGoBounded(elem, depth+1, elems, active)
+		if err != nil {
+			return NullValue(), err
+		}
+		m[k] = cv
+	}
+	return MapValue(m), nil
 }
 
 func fromJSONNumber(s string) (Value, error) {

@@ -134,7 +134,7 @@ type BuiltinFunc struct {
 	MaxArgs      int // -1 for variadic
 	ClearsTaint  bool
 	CheckTypes   func(argTypes []*Type) (*Type, error)
-	Eval         func(ctx *evalContext, args []Value) (Value, error)
+	Eval         func(ctx *EvalContext, args []Value) (Value, error)
 	CostPerCall  int64
 }
 

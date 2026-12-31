@@ -1,5 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ConfigProvider } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -11,7 +10,6 @@ describe('RegisterPage', () => {
   });
 
   it('completes the full self-service flow: company+email -> link -> inspect -> set password -> pending review', async () => {
-    const user = userEvent.setup();
     const onBackToLogin = vi.fn();
 
     vi.spyOn(globalThis, 'fetch')
@@ -62,24 +60,24 @@ describe('RegisterPage', () => {
       </ConfigProvider>,
     );
 
-    await user.type(screen.getByLabelText('企业名称'), '星云科技');
-    await user.type(screen.getByLabelText('管理员邮箱'), 'ceo@nebula.com');
-    await user.click(screen.getByRole('button', { name: /登记并获取注册链接/ }));
+    fireEvent.change(screen.getByLabelText('企业名称'), { target: { value: '星云科技' } });
+    fireEvent.change(screen.getByLabelText('管理员邮箱'), { target: { value: 'ceo@nebula.com' } });
+    fireEvent.click(screen.getByRole('button', { name: /登记并获取注册链接/ }));
 
     expect(await screen.findByText('登记成功，已生成一次性注册链接')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /立即打开注册链接/ }));
+    fireEvent.click(screen.getByRole('button', { name: /立即打开注册链接/ }));
 
     expect(await screen.findByText('ceo@nebula.com')).toBeInTheDocument();
-    await user.type(screen.getByLabelText('负责人姓名 / 显示名称'), '张星云');
-    await user.type(screen.getByLabelText('设置登录密码'), 'NebulaPass123!');
-    await user.type(screen.getByLabelText('确认密码'), 'NebulaPass123!');
-    await user.click(screen.getByRole('button', { name: /提交注册并等待审核/ }));
+    fireEvent.change(screen.getByLabelText('负责人姓名 / 显示名称'), { target: { value: '张星云' } });
+    fireEvent.change(screen.getByLabelText('设置登录密码'), { target: { value: 'NebulaPass123!' } });
+    fireEvent.change(screen.getByLabelText('确认密码'), { target: { value: 'NebulaPass123!' } });
+    fireEvent.click(screen.getByRole('button', { name: /提交注册并等待审核/ }));
 
     await waitFor(() => {
       expect(screen.getByText('注册已提交，等待审核')).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole('button', { name: '返回登录页' }));
+    fireEvent.click(screen.getByRole('button', { name: '返回登录页' }));
     expect(onBackToLogin).toHaveBeenCalledTimes(1);
   });
 });

@@ -152,8 +152,7 @@ pub fn enforce_live_verify_guard_with_confirmation(
         .map(|u| u.path().to_string())
         .unwrap_or_else(|_| target_url.to_string());
     let upper_method = http_method.trim().to_ascii_uppercase();
-    let is_dangerous_get =
-        upper_method == "GET" && crate::map_db::is_dangerous_get_path(&path_part);
+    let is_dangerous_get = upper_method == "GET" && is_dangerous_get_path(&path_part);
     if is_dangerous_get && declared_kind.trim().eq_ignore_ascii_case("query") {
         return Err(format!(
             "{ERR_DISGUISED_MUTATION_BLOCKED}: dangerous GET path '{path_part}' is flagged as mutation"
@@ -162,9 +161,9 @@ pub fn enforce_live_verify_guard_with_confirmation(
     let mut is_mutation = is_http_method_mutation(&upper_method) || is_dangerous_get;
     if upper_method == "POST" && declared_kind.trim().eq_ignore_ascii_case("query") {
         if post_read_only_confirmed {
-            crate::map_db::confirm_post_read_only(&upper_method, &path_part, true).map_err(
-                |e| format!("{ERR_DISGUISED_MUTATION_BLOCKED}: {e}"),
-            )?;
+            confirm_post_read_only_path(&path_part).map_err(|e| {
+                format!("{ERR_DISGUISED_MUTATION_BLOCKED}: {e}")
+            })?;
             is_mutation = false;
         } else {
             return Err(format!(
@@ -180,6 +179,34 @@ pub fn enforce_live_verify_guard_with_confirmation(
         normalized_host: host,
         is_mutation,
     })
+}
+
+fn is_dangerous_get_path(norm_path: &str) -> bool {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)(?:^|[/_\-.])(delete|remove|destroy|drop|purge|cancel|refund|pay)(?:$|[/_\-.0-9])|(?:Delete|Remove|Destroy|Cancel|Refund)\b",
+        )
+        .unwrap()
+    });
+    re.is_match(norm_path.trim())
+}
+
+fn confirm_post_read_only_path(norm_path: &str) -> Result<(), String> {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)(?:^|[/_\-.])(delete|remove|cancel|save|create|update|edit|pay|refund|submit|audit|approve|batch|destroy|drop|purge|upload|import)(?:$|[/_\-.0-9]|[A-Z])|(?:delete|remove|cancel|save|create|update|edit|pay|refund|submit|audit|approve|batch|destroy|upload|import)(?:$|[/_\-.0-9])",
+        )
+        .unwrap()
+    });
+    if let Some(m) = re.find(norm_path.trim()) {
+        let verb = m.as_str().trim_matches(|c| c == '/' || c == '_' || c == '-');
+        return Err(format!(
+            "DESTRUCTIVE_VERB_BLOCKED: POST '{norm_path}' matches destructive verb '{verb}' and cannot be confirmed as read_only"
+        ));
+    }
+    Ok(())
 }
 
 /// Validates redirect responses (301/302/303/307/308), hard-blocking cross-origin write redirects

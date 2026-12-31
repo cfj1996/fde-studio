@@ -8,6 +8,7 @@ import type {
 } from './bizPackStudioTypes';
 import { BizPackProjectsView } from './components/BizPackProjectsView';
 import { DevAssistantAndEvidencePane } from './components/DevAssistantAndEvidencePane';
+import { FlowLangEditorPane } from './components/FlowLangEditorPane';
 import { ImportSpecModal } from './components/ImportSpecModal';
 import { LocalEnvModal } from './components/LocalEnvModal';
 import { ObjectWorkbenchPane } from './components/ObjectWorkbenchPane';
@@ -18,7 +19,9 @@ import './bizPackWorkbench.css';
 
 export interface BizPackWorkbenchPageProps {
   client?: BizPackStudioClient;
-  onBackToLegacy?: () => void;
+  authLabel?: string;
+  onOpenAuth?: () => void;
+  onOpenKnowledge?: () => void;
 }
 
 function applyAcceptedProposal(ws: BizPackWorkspaceSnapshot, proposalId: string): BizPackWorkspaceSnapshot {
@@ -76,23 +79,36 @@ function createWorkspaceHandlers(
 
 interface WorkbenchTopBarProps {
   ws: BizPackWorkspaceSnapshot | null;
+  wsMode: 'objects' | 'flowlang';
   unresolvedConflicts: number;
+  authLabel?: string;
+  onWsModeChange: (mode: 'objects' | 'flowlang') => void;
   onBackHome: () => void;
   onOpenLocalEnv: () => void;
   onOpenPublish: () => void;
-  onBackToLegacy?: () => void;
+  onOpenKnowledge?: () => void;
+  onOpenAuth?: () => void;
 }
 
-function WorkbenchTopBar({ ws, unresolvedConflicts, onBackHome, onOpenLocalEnv, onOpenPublish, onBackToLegacy }: WorkbenchTopBarProps) {
+function WorkbenchTopBar({
+  ws, wsMode, unresolvedConflicts, authLabel,
+  onWsModeChange, onBackHome, onOpenLocalEnv, onOpenPublish, onOpenKnowledge, onOpenAuth,
+}: WorkbenchTopBarProps) {
   return (
     <header className="bp-topbar">
       <div className="button-strip">
         <img src={`${import.meta.env.BASE_URL}icon.svg`} alt="FDE Studio" width={28} height={28} style={{ borderRadius: 6 }} />
-        <strong>FDE Studio · BizPack v0.2</strong>
+        <strong>FDE Studio</strong>
         {ws && (
           <>
             <span className="pill pill-info">{ws.manifest.title} (v{ws.manifest.version})</span>
-            <button type="button" className="btn-secondary btn-sm" onClick={onBackHome}>返回项目首页</button>
+            <button type="button" className={wsMode === 'objects' ? 'btn-sm' : 'btn-secondary btn-sm'} onClick={() => onWsModeChange('objects')}>
+              对象与操作
+            </button>
+            <button type="button" className={wsMode === 'flowlang' ? 'btn-sm' : 'btn-secondary btn-sm'} onClick={() => onWsModeChange('flowlang')}>
+              FlowLang 编排
+            </button>
+            <button type="button" className="btn-secondary btn-sm" onClick={onBackHome}>项目列表</button>
           </>
         )}
       </div>
@@ -103,7 +119,8 @@ function WorkbenchTopBar({ ws, unresolvedConflicts, onBackHome, onOpenLocalEnv, 
             <button type="button" className="btn-sm" onClick={onOpenPublish}>校验与发布 {unresolvedConflicts > 0 ? `(阻断 ${unresolvedConflicts})` : '✓'}</button>
           </>
         )}
-        {onBackToLegacy && <button type="button" className="btn-secondary btn-sm" onClick={onBackToLegacy}>返回传统控制台</button>}
+        {onOpenKnowledge && <button type="button" className="btn-secondary btn-sm" onClick={onOpenKnowledge}>公司知识库</button>}
+        {onOpenAuth && <button type="button" className="btn-secondary btn-sm" onClick={onOpenAuth}>{authLabel || '登录 Hub'}</button>}
       </div>
     </header>
   );
@@ -186,10 +203,16 @@ function WorkspaceOverlays(p: WorkspaceOverlaysProps) {
   );
 }
 
-export function BizPackWorkbenchPage({ client: injectedClient, onBackToLegacy }: BizPackWorkbenchPageProps) {
+export function BizPackWorkbenchPage({
+  client: injectedClient,
+  authLabel,
+  onOpenAuth,
+  onOpenKnowledge,
+}: BizPackWorkbenchPageProps) {
   const client = useMemo(() => injectedClient ?? createBizPackStudioClient(), [injectedClient]);
   const [projects, setProjects] = useState<BizPackProjectSummary[]>([]);
   const [ws, setWs] = useState<BizPackWorkspaceSnapshot | null>(null);
+  const [wsMode, setWsMode] = useState<'objects' | 'flowlang'>('objects');
   const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
   const [rightTab, setRightTab] = useState<'assistant' | 'evidence'>('assistant');
   const [simOpen, setSimOpen] = useState(false);
@@ -204,6 +227,7 @@ export function BizPackWorkbenchPage({ client: injectedClient, onBackToLegacy }:
   async function openProject(packDir: string) {
     const loaded = await client.loadWorkspace(packDir);
     setWs(loaded);
+    setWsMode('objects');
     setSelectedObjectId(loaded.objects[0]?.id ?? null);
   }
 
@@ -228,10 +252,20 @@ export function BizPackWorkbenchPage({ client: injectedClient, onBackToLegacy }:
 
   return (
     <div className="bp-shell" data-testid="bizpack-workbench-page">
-      <WorkbenchTopBar ws={ws} unresolvedConflicts={unresolvedConflicts} onBackHome={() => { setWs(null); void refreshProjects(); }} onOpenLocalEnv={() => setLocalEnvOpen(true)} onOpenPublish={() => setPublishOpen(true)} onBackToLegacy={onBackToLegacy} />
+      <WorkbenchTopBar
+        ws={ws} wsMode={wsMode} unresolvedConflicts={unresolvedConflicts} authLabel={authLabel}
+        onWsModeChange={setWsMode}
+        onBackHome={() => { setWs(null); void refreshProjects(); }}
+        onOpenLocalEnv={() => setLocalEnvOpen(true)}
+        onOpenPublish={() => setPublishOpen(true)}
+        onOpenKnowledge={onOpenKnowledge}
+        onOpenAuth={onOpenAuth}
+      />
       <main className="bp-main">
         {!ws ? (
           <BizPackProjectsView projects={projects} onOpenProject={(dir) => void openProject(dir)} onCreateProject={createProject} />
+        ) : wsMode === 'flowlang' ? (
+          <FlowLangEditorPane packTitle={ws.manifest.title} />
         ) : (
           <WorkspaceThreePane ws={ws} client={client} selectedObjectId={selectedObjectId} rightTab={rightTab} onSelectObject={setSelectedObjectId} onRightTabChange={setRightTab} onUpdateWorkspace={(fn) => setWs((prev) => (prev ? fn(prev) : prev))} onRefreshProjects={refreshProjects} onOpenImport={() => setImportOpen(true)} />
         )}
@@ -242,7 +276,8 @@ export function BizPackWorkbenchPage({ client: injectedClient, onBackToLegacy }:
           simOpen={simOpen} simFull={simFull} importOpen={importOpen} localEnvOpen={localEnvOpen} publishOpen={publishOpen}
           onToggleSim={() => setSimOpen((v) => !v)} onToggleFull={() => setSimFull((v) => !v)} onCloseImport={() => setImportOpen(false)}
           onOpenLocalEnv={() => setLocalEnvOpen(true)} onCloseLocalEnv={() => setLocalEnvOpen(false)} onClosePublish={() => setPublishOpen(false)}
-          onJumpToConflicts={() => setRightTab('evidence')} onCommitImport={handleCommitImport}
+          onJumpToConflicts={() => { setWsMode('objects'); setRightTab('evidence'); }}
+          onCommitImport={handleCommitImport}
           onLocalEnvSaved={(next) => setWs((p) => (p ? { ...p, localEnv: next } : p))}
         />
       )}

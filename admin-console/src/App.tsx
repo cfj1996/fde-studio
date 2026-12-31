@@ -73,7 +73,7 @@ export interface AppProps {
 export function App({
   client: injectedClient,
   bizClient: injectedBizClient,
-  initialTab = 'connectors',
+  initialTab = 'biz-packs',
   requireLogin = !injectedClient,
 }: AppProps) {
   // Access Token lives strictly in React memory; HttpOnly SameSite=Lax cookie restores session via /refresh.

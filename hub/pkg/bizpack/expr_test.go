@@ -1,66 +1,52 @@
 package bizpack
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
 
-	"github.com/google/cel-go/cel"
+	"github.com/cfj1996/flowlang"
 )
+
+func evalFlowExprHelper(p *Pack, rawExpr string, vars map[string]any, scopeVars ...string) (any, error) {
+	compiled, err := CompileFlowExpr(p, rawExpr, false, scopeVars...)
+	if err != nil {
+		return nil, err
+	}
+	rt, err := flowlang.NewRuntime(flowlang.RuntimeConfig{
+		Builtins: NewFlowLangBuiltins(p),
+	})
+	if err != nil {
+		return nil, err
+	}
+	normVars := make(map[string]any, len(vars))
+	for k, v := range vars {
+		fv, err := ToFlowLangValue(v)
+		if err != nil {
+			return nil, err
+		}
+		normVars[k] = fv
+	}
+	out, err := rt.EvalExpr(context.Background(), compiled, normVars)
+	if err != nil {
+		return nil, err
+	}
+	return FromFlowLangValue(out), nil
+}
 
 func mustEvalCEL(t *testing.T, p *Pack, rawExpr string, vars map[string]any, scopeVars ...string) any {
 	t.Helper()
-	expanded, err := ExpandMacros(p, rawExpr)
+	val, err := evalFlowExprHelper(p, rawExpr, vars, scopeVars...)
 	if err != nil {
-		t.Fatalf("ExpandMacros(%q) unexpected error: %v", rawExpr, err)
+		t.Fatalf("Eval(%q) unexpected error: %v", rawExpr, err)
 	}
-	env, err := NewCELEnv(p, scopeVars...)
-	if err != nil {
-		t.Fatalf("NewCELEnv(%v) unexpected error: %v", scopeVars, err)
-	}
-	ast, iss := env.Compile(expanded)
-	if iss.Err() != nil {
-		t.Fatalf("Compile(%q -> %q) unexpected error: %v", rawExpr, expanded, iss.Err())
-	}
-	prg, err := env.Program(ast)
-	if err != nil {
-		t.Fatalf("Program(%q) unexpected error: %v", expanded, err)
-	}
-	if vars == nil {
-		vars = map[string]any{}
-	}
-	out, _, err := prg.Eval(vars)
-	if err != nil {
-		t.Fatalf("Eval(%q) unexpected error: %v", expanded, err)
-	}
-	if out == nil {
-		return nil
-	}
-	return out.Value()
+	return val
 }
 
 func evalCELErr(t *testing.T, p *Pack, rawExpr string, vars map[string]any, scopeVars ...string) error {
 	t.Helper()
-	expanded, err := ExpandMacros(p, rawExpr)
-	if err != nil {
-		return err
-	}
-	env, err := NewCELEnv(p, scopeVars...)
-	if err != nil {
-		t.Fatalf("NewCELEnv unexpected error: %v", err)
-	}
-	ast, iss := env.Compile(expanded)
-	if iss.Err() != nil {
-		return iss.Err()
-	}
-	prg, err := env.Program(ast)
-	if err != nil {
-		return err
-	}
-	if vars == nil {
-		vars = map[string]any{}
-	}
-	_, _, err = prg.Eval(vars)
+	_, err := evalFlowExprHelper(p, rawExpr, vars, scopeVars...)
 	return err
 }
 
@@ -373,8 +359,8 @@ func TestUndeclaredVarAndNonBoolRejected(t *testing.T) {
 }
 
 func TestMacroExpansionLimit(t *testing.T) {
-	// Ensure cel.Env signature matches plan contract
-	var _ func(*Pack, ...string) (*cel.Env, error) = NewCELEnv
+	// Ensure CompileFlowExpr signature matches unified FlowLang contract
+	var _ func(*Pack, string, bool, ...string) (*flowlang.CompiledExpr, error) = CompileFlowExpr
 
 	t.Run("hygienic_macro_expansion_and_literal_preservation", func(t *testing.T) {
 		p := mustLoadKpMall(t)

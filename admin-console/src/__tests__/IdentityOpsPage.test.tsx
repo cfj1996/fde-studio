@@ -1,8 +1,13 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createControlClient } from '../api/controlClient';
+import { setActiveLocale } from '../i18n';
 import { IdentityOpsPage } from '../pages/IdentityOpsPage';
+
+beforeEach(() => {
+  setActiveLocale('en-US');
+});
 
 describe('IdentityOpsPage — Zero business role table, Mode 2 mappings & 3s pe revocation', () => {
   it('enforces zero business roles and exposes only platform_admin / operator / auditor', async () => {

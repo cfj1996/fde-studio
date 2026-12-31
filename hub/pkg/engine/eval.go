@@ -11,28 +11,19 @@ import (
 	"time"
 
 	"github.com/cfj1996/fde-studio/hub/pkg/bizpack"
-	"github.com/google/cel-go/cel"
-	"github.com/google/cel-go/common/types"
-	"github.com/google/cel-go/common/types/ref"
-	"github.com/google/cel-go/common/types/traits"
+	"github.com/cfj1996/flowlang"
 )
 
-const (
-	celInterruptCheckFrequency = 100
-	maxCELConvertDepth         = 64
-	maxCELConvertElems         = 100000
-)
-
-type celCacheEntry struct {
-	key string
-	prg cel.Program
+type exprCacheEntry struct {
+	key  string
+	expr *flowlang.CompiledExpr
 }
 
-// CELEvaluator evaluates BizPack CEL expressions with macro expansion, bounded LRU compilation
-// caching, runtime cost limits, and wall-clock context preemption.
+// CELEvaluator evaluates BizPack pure expressions via FlowLang with hygienic macro expansion,
+// bounded LRU compilation caching, step/cost budgets, and wall-clock context preemption.
 type CELEvaluator struct {
 	pack      *bizpack.Pack
-	baseEnv   *cel.Env
+	runtime   *flowlang.Runtime
 	timeout   time.Duration
 	costLimit uint64
 	cacheCap  int
@@ -42,12 +33,15 @@ type CELEvaluator struct {
 	lruMap  map[string]*list.Element
 }
 
-// NewCELEvaluator constructs a bounded CELEvaluator using DefaultCELEvalCacheSize.
+// ExprEvaluator is the unified FlowLang alias for CELEvaluator.
+type ExprEvaluator = CELEvaluator
+
+// NewCELEvaluator constructs a bounded FlowLang expression evaluator using DefaultCELEvalCacheSize.
 func NewCELEvaluator(p *bizpack.Pack, timeout time.Duration, costLimit uint64) (*CELEvaluator, error) {
 	return NewCELEvaluatorWithCacheSize(p, timeout, costLimit, DefaultCELEvalCacheSize)
 }
 
-// NewCELEvaluatorWithCacheSize constructs a concurrency-safe CELEvaluator with an explicit LRU cap.
+// NewCELEvaluatorWithCacheSize constructs a concurrency-safe FlowLang evaluator with an explicit LRU cap.
 func NewCELEvaluatorWithCacheSize(p *bizpack.Pack, timeout time.Duration, costLimit uint64, cacheSize int) (*CELEvaluator, error) {
 	if p == nil {
 		return nil, errors.New("engine: pack must not be nil")
@@ -61,13 +55,19 @@ func NewCELEvaluatorWithCacheSize(p *bizpack.Pack, timeout time.Duration, costLi
 	if cacheSize <= 0 {
 		cacheSize = DefaultCELEvalCacheSize
 	}
-	baseEnv, err := bizpack.NewCELEnv(p)
+	limits := flowlang.DefaultRuntimeLimits()
+	limits.MaxExprWallTime = timeout
+	limits.MaxEvalSteps = int64(costLimit)
+	rt, err := flowlang.NewRuntime(flowlang.RuntimeConfig{
+		Builtins: bizpack.NewFlowLangBuiltins(p),
+		Limits:   &limits,
+	})
 	if err != nil {
-		return nil, fmt.Errorf("engine: init CEL env: %w", err)
+		return nil, fmt.Errorf("engine: init FlowLang runtime: %w", err)
 	}
 	return &CELEvaluator{
 		pack:      p,
-		baseEnv:   baseEnv,
+		runtime:   rt,
 		timeout:   timeout,
 		costLimit: costLimit,
 		cacheCap:  cacheSize,
@@ -76,7 +76,7 @@ func NewCELEvaluatorWithCacheSize(p *bizpack.Pack, timeout time.Duration, costLi
 	}, nil
 }
 
-// CacheLen returns the current number of compiled CEL programs retained in the LRU cache.
+// CacheLen returns the current number of compiled expressions retained in the LRU cache.
 func (e *CELEvaluator) CacheLen() int {
 	if e == nil {
 		return 0
@@ -86,12 +86,12 @@ func (e *CELEvaluator) CacheLen() int {
 	return e.lruList.Len()
 }
 
-// Eval validates rawExpr, looks up or compiles (with macro expansion on miss) the bounded CEL
-// program, evaluates with wall-clock timeout and cost limits, and converts to Go values while
+// Eval validates rawExpr, looks up or compiles (with macro expansion on miss) the bounded FlowLang
+// expression, evaluates with wall-clock timeout and step/cost budget, and converts to Go values
 // preserving bizpack.Decimal.
 func (e *CELEvaluator) Eval(ctx context.Context, rawExpr string, vars map[string]any) (any, error) {
 	if e == nil {
-		return nil, errors.New("engine: CEL evaluator is nil")
+		return nil, errors.New("engine: expression evaluator is nil")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -100,39 +100,44 @@ func (e *CELEvaluator) Eval(ctx context.Context, rawExpr string, vars map[string
 		return nil, err
 	}
 	if strings.TrimSpace(rawExpr) == "" {
-		return nil, errors.New("engine: CEL expression must not be empty")
+		return nil, errors.New("engine: expression must not be empty")
 	}
 	if len(rawExpr) > bizpack.MaxExprBytes {
-		return nil, fmt.Errorf("engine: CEL expression length %d exceeds max %d", len(rawExpr), bizpack.MaxExprBytes)
+		return nil, fmt.Errorf("engine: expression length %d exceeds max %d", len(rawExpr), bizpack.MaxExprBytes)
 	}
 
 	varKeys := sortedValidVarKeys(vars)
-	prg, err := e.getOrCompile(varKeys, rawExpr)
+	compiled, err := e.getOrCompile(varKeys, rawExpr)
 	if err != nil {
 		return nil, err
+	}
+
+	normVars, err := normalizeEvalVars(vars)
+	if err != nil {
+		return nil, fmt.Errorf("engine: normalize vars: %w", err)
 	}
 
 	evalCtx, cancel := context.WithTimeout(ctx, e.timeout)
 	defer cancel()
 
-	evalVars := vars
-	if evalVars == nil {
-		evalVars = map[string]any{}
-	}
-	out, _, err := prg.ContextEval(evalCtx, evalVars)
+	out, err := e.runtime.EvalExpr(evalCtx, compiled, normVars)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			if errors.Is(ctxErr, context.DeadlineExceeded) {
-				return nil, fmt.Errorf("engine: cel eval parent deadline exceeded: %w", ctxErr)
+				return nil, fmt.Errorf("engine: eval parent deadline exceeded: %w", ctxErr)
 			}
-			return nil, fmt.Errorf("engine: cel eval canceled: %w", ctxErr)
+			return nil, fmt.Errorf("engine: eval canceled: %w", ctxErr)
 		}
 		if evalErr := evalCtx.Err(); evalErr != nil {
-			return nil, fmt.Errorf("engine: cel eval timed out after %s: %w", e.timeout, evalErr)
+			return nil, fmt.Errorf("engine: eval timed out after %s: %w", e.timeout, evalErr)
 		}
-		return nil, fmt.Errorf("engine: cel eval: %w", err)
+		lowerErr := strings.ToLower(err.Error())
+		if strings.Contains(lowerErr, "step budget") || strings.Contains(lowerErr, "eval_steps") {
+			return nil, fmt.Errorf("engine: eval cost/step limit exceeded: %w", err)
+		}
+		return nil, fmt.Errorf("engine: eval: %w", err)
 	}
-	return celValToGo(out)
+	return bizpack.FromFlowLangValue(out), nil
 }
 
 // EvalBool evaluates rawExpr and requires a boolean result.
@@ -143,39 +148,35 @@ func (e *CELEvaluator) EvalBool(ctx context.Context, rawExpr string, vars map[st
 	}
 	b, ok := val.(bool)
 	if !ok {
-		return false, fmt.Errorf("engine: CEL expression %q evaluated to %T, want bool", rawExpr, val)
+		return false, fmt.Errorf("engine: expression %q evaluated to %T, want bool", rawExpr, val)
 	}
 	return b, nil
 }
 
-func (e *CELEvaluator) getOrCompile(varKeys []string, rawExpr string) (cel.Program, error) {
+func (e *CELEvaluator) getOrCompile(varKeys []string, rawExpr string) (*flowlang.CompiledExpr, error) {
 	cacheKey := strings.Join(varKeys, ",") + "\x00" + rawExpr
 
 	e.mu.Lock()
 	if elem, ok := e.lruMap[cacheKey]; ok {
 		e.lruList.MoveToFront(elem)
-		prg := elem.Value.(*celCacheEntry).prg
+		compiled := elem.Value.(*exprCacheEntry).expr
 		e.mu.Unlock()
-		return prg, nil
+		return compiled, nil
 	}
 	e.mu.Unlock()
 
-	expanded, err := bizpack.ExpandMacros(e.pack, rawExpr)
+	compiled, err := bizpack.CompileFlowExpr(e.pack, rawExpr, false, varKeys...)
 	if err != nil {
-		return nil, fmt.Errorf("engine: expand macros: %w", err)
-	}
-	prg, err := e.compileProgram(varKeys, expanded)
-	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("engine: compile expression: %w", err)
 	}
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if elem, ok := e.lruMap[cacheKey]; ok {
 		e.lruList.MoveToFront(elem)
-		return elem.Value.(*celCacheEntry).prg, nil
+		return elem.Value.(*exprCacheEntry).expr, nil
 	}
-	elem := e.lruList.PushFront(&celCacheEntry{key: cacheKey, prg: prg})
+	elem := e.lruList.PushFront(&exprCacheEntry{key: cacheKey, expr: compiled})
 	e.lruMap[cacheKey] = elem
 	for e.lruList.Len() > e.cacheCap {
 		oldest := e.lruList.Back()
@@ -183,37 +184,24 @@ func (e *CELEvaluator) getOrCompile(varKeys []string, rawExpr string) (cel.Progr
 			break
 		}
 		e.lruList.Remove(oldest)
-		delete(e.lruMap, oldest.Value.(*celCacheEntry).key)
+		delete(e.lruMap, oldest.Value.(*exprCacheEntry).key)
 	}
-	return prg, nil
+	return compiled, nil
 }
 
-func (e *CELEvaluator) compileProgram(varKeys []string, expanded string) (cel.Program, error) {
-	env := e.baseEnv
-	if len(varKeys) > 0 {
-		opts := make([]cel.EnvOption, len(varKeys))
-		for i, k := range varKeys {
-			opts[i] = cel.Variable(k, cel.DynType)
-		}
-		var err error
-		env, err = e.baseEnv.Extend(opts...)
+func normalizeEvalVars(vars map[string]any) (map[string]any, error) {
+	if len(vars) == 0 {
+		return map[string]any{}, nil
+	}
+	out := make(map[string]any, len(vars))
+	for k, v := range vars {
+		fv, err := bizpack.ToFlowLangValue(v)
 		if err != nil {
-			return nil, fmt.Errorf("engine: extend CEL env: %w", err)
+			return nil, err
 		}
+		out[k] = fv
 	}
-	ast, iss := env.Compile(expanded)
-	if iss.Err() != nil {
-		return nil, fmt.Errorf("engine: compile CEL %q: %w", expanded, iss.Err())
-	}
-	prg, err := env.Program(
-		ast,
-		cel.CostLimit(e.costLimit),
-		cel.InterruptCheckFrequency(celInterruptCheckFrequency),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("engine: build CEL program: %w", err)
-	}
-	return prg, nil
+	return out, nil
 }
 
 func sortedValidVarKeys(vars map[string]any) []string {
@@ -222,7 +210,7 @@ func sortedValidVarKeys(vars map[string]any) []string {
 	}
 	keys := make([]string, 0, len(vars))
 	for k := range vars {
-		if isValidCELIdent(k) {
+		if isValidExprIdent(k) {
 			keys = append(keys, k)
 		}
 	}
@@ -231,6 +219,10 @@ func sortedValidVarKeys(vars map[string]any) []string {
 }
 
 func isValidCELIdent(s string) bool {
+	return isValidExprIdent(s)
+}
+
+func isValidExprIdent(s string) bool {
 	switch s {
 	case "", "true", "false", "null", "in":
 		return false
@@ -247,120 +239,4 @@ func isValidCELIdent(s string) bool {
 		}
 	}
 	return true
-}
-
-func celValToGo(v ref.Val) (any, error) {
-	elems := 0
-	return celValToGoBounded(v, 0, &elems)
-}
-
-func celValToGoBounded(v ref.Val, depth int, elems *int) (any, error) {
-	if depth > maxCELConvertDepth {
-		return nil, fmt.Errorf("engine: CEL value nesting depth exceeds limit %d", maxCELConvertDepth)
-	}
-	*elems++
-	if *elems > maxCELConvertElems {
-		return nil, fmt.Errorf("engine: CEL value element count exceeds limit %d", maxCELConvertElems)
-	}
-	if v == nil || v == types.NullValue || v.Type() == types.NullType {
-		return nil, nil
-	}
-	if types.IsError(v) {
-		if err, ok := v.Value().(error); ok && err != nil {
-			return nil, err
-		}
-		return nil, fmt.Errorf("engine: CEL error value: %v", v)
-	}
-	if types.IsUnknown(v) {
-		return nil, fmt.Errorf("engine: CEL value is unknown: %v", v)
-	}
-	switch tv := v.(type) {
-	case types.Bool:
-		return bool(tv), nil
-	case types.Int:
-		return int64(tv), nil
-	case types.Uint:
-		return uint64(tv), nil
-	case types.Double:
-		return float64(tv), nil
-	case types.String:
-		return string(tv), nil
-	case types.Bytes:
-		cp := make([]byte, len(tv))
-		copy(cp, tv)
-		return cp, nil
-	case traits.Mapper:
-		return celMapperToGoBounded(tv, depth+1, elems)
-	case traits.Lister:
-		return celListerToGoBounded(tv, depth+1, elems)
-	default:
-		val := v.Value()
-		if dec, ok := val.(bizpack.Decimal); ok {
-			return dec, nil
-		}
-		return val, nil
-	}
-}
-
-func celListerToGoBounded(l traits.Lister, depth int, elems *int) ([]any, error) {
-	if depth > maxCELConvertDepth {
-		return nil, fmt.Errorf("engine: CEL value nesting depth exceeds limit %d", maxCELConvertDepth)
-	}
-	sz, ok := l.Size().(types.Int)
-	if !ok || sz < 0 {
-		return nil, errors.New("engine: invalid CEL list size")
-	}
-	n := int(sz)
-	if n < 0 || *elems+n > maxCELConvertElems {
-		return nil, fmt.Errorf("engine: CEL value element count exceeds limit %d", maxCELConvertElems)
-	}
-	out := make([]any, n)
-	for i := 0; i < n; i++ {
-		elem, err := celValToGoBounded(l.Get(types.Int(i)), depth, elems)
-		if err != nil {
-			return nil, err
-		}
-		out[i] = elem
-	}
-	return out, nil
-}
-
-func celMapperToGoBounded(m traits.Mapper, depth int, elems *int) (map[string]any, error) {
-	if depth > maxCELConvertDepth {
-		return nil, fmt.Errorf("engine: CEL value nesting depth exceeds limit %d", maxCELConvertDepth)
-	}
-	sz, ok := m.Size().(types.Int)
-	if !ok || sz < 0 {
-		return nil, errors.New("engine: invalid CEL map size")
-	}
-	n := int(sz)
-	if n < 0 || *elems+n > maxCELConvertElems {
-		return nil, fmt.Errorf("engine: CEL value element count exceeds limit %d", maxCELConvertElems)
-	}
-	out := make(map[string]any, n)
-	it := m.Iterator()
-	for it.HasNext() == types.True {
-		kVal := it.Next()
-		keyStr, err := celMapKeyToString(kVal, depth, elems)
-		if err != nil {
-			return nil, err
-		}
-		val, err := celValToGoBounded(m.Get(kVal), depth, elems)
-		if err != nil {
-			return nil, err
-		}
-		out[keyStr] = val
-	}
-	return out, nil
-}
-
-func celMapKeyToString(kVal ref.Val, depth int, elems *int) (string, error) {
-	if ks, ok := kVal.(types.String); ok {
-		return string(ks), nil
-	}
-	raw, err := celValToGoBounded(kVal, depth, elems)
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprint(raw), nil
 }

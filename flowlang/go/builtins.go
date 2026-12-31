@@ -2,7 +2,7 @@ package flowlang
 
 import "fmt"
 
-type evalContext struct {
+type EvalContext struct {
 	budget   *ExecutionBudget
 	divScale int32
 	rounding RoundingMode
@@ -138,12 +138,12 @@ var builtinFuncs = map[string]BuiltinFunc{
 	"min": {
 		Name: "min", MinArgs: 2, MaxArgs: 2, CostPerCall: 2,
 		CheckTypes: checkBinaryNumeric,
-		Eval:       func(_ *evalContext, args []Value) (Value, error) { return evalMinMax(args, true) },
+		Eval:       func(_ *EvalContext, args []Value) (Value, error) { return evalMinMax(args, true) },
 	},
 	"max": {
 		Name: "max", MinArgs: 2, MaxArgs: 2, CostPerCall: 2,
 		CheckTypes: checkBinaryNumeric,
-		Eval:       func(_ *evalContext, args []Value) (Value, error) { return evalMinMax(args, false) },
+		Eval:       func(_ *EvalContext, args []Value) (Value, error) { return evalMinMax(args, false) },
 	},
 	"mask": {
 		Name: "mask", MinArgs: 1, MaxArgs: 1, ClearsTaint: true, CostPerCall: 2,

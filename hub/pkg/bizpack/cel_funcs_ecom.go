@@ -4,42 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-
-	"github.com/google/cel-go/cel"
-	"github.com/google/cel-go/common/types"
-	"github.com/google/cel-go/common/types/ref"
 )
-
-func celTreeFlattenFuncOpt() cel.EnvOption {
-	return cel.Function("tree_flatten",
-		cel.Overload("tree_flatten_list_string", []*cel.Type{celDynListType, cel.StringType}, celMapListType,
-			cel.BinaryBinding(func(nodesVal, childFieldVal ref.Val) ref.Val {
-				if types.IsUnknownOrError(nodesVal) {
-					return nodesVal
-				}
-				if types.IsUnknownOrError(childFieldVal) {
-					return childFieldVal
-				}
-				childField, ok := childFieldVal.(types.String)
-				if !ok || strings.TrimSpace(string(childField)) == "" {
-					return types.NewErr("tree_flatten: childrenField must be a non-empty string")
-				}
-				rawNodes, err := celValToNative(nodesVal)
-				if err != nil {
-					return types.NewErr("tree_flatten: %v", err)
-				}
-				nodesSlice, ok := rawNodes.([]any)
-				if !ok {
-					return types.NewErr("tree_flatten: expected list of node maps, got %T", rawNodes)
-				}
-				out, err := flattenTreeNodes(nodesSlice, string(childField))
-				if err != nil {
-					return types.NewErr("tree_flatten: %v", err)
-				}
-				return nativeToCELVal(out)
-			})),
-	)
-}
 
 func flattenTreeNodes(roots []any, childrenField string) ([]any, error) {
 	out := make([]any, 0, len(roots))
@@ -123,30 +88,6 @@ func pickMapString(m map[string]any, keys ...string) string {
 type parsedSpecGroup struct {
 	name   string
 	values []string
-}
-
-func celMatrixCartesianFuncOpt() cel.EnvOption {
-	return cel.Function("matrix_cartesian",
-		cel.Overload("matrix_cartesian_list", []*cel.Type{celDynListType}, celMapListType,
-			cel.UnaryBinding(func(groupsVal ref.Val) ref.Val {
-				if types.IsUnknownOrError(groupsVal) {
-					return groupsVal
-				}
-				raw, err := celValToNative(groupsVal)
-				if err != nil {
-					return types.NewErr("matrix_cartesian: %v", err)
-				}
-				slice, ok := raw.([]any)
-				if !ok {
-					return types.NewErr("matrix_cartesian: expected list of spec groups, got %T", raw)
-				}
-				out, err := buildCartesianSpecs(slice)
-				if err != nil {
-					return types.NewErr("matrix_cartesian: %v", err)
-				}
-				return nativeToCELVal(out)
-			})),
-	)
 }
 
 func buildCartesianSpecs(rawGroups []any) ([]any, error) {
@@ -251,41 +192,6 @@ func extractSpecGroupValues(gm map[string]any, groupIdx int) ([]string, error) {
 		}
 	}
 	return vals, nil
-}
-
-func celListMergeByKeyFuncOpt() cel.EnvOption {
-	return cel.Function("list_merge_by_key",
-		cel.Overload("list_merge_by_key_lists_string", []*cel.Type{celDynListType, celDynListType, cel.StringType}, celMapListType,
-			cel.FunctionBinding(func(args ...ref.Val) ref.Val {
-				for _, a := range args {
-					if types.IsUnknownOrError(a) {
-						return a
-					}
-				}
-				keyField, ok := args[2].(types.String)
-				if !ok || strings.TrimSpace(string(keyField)) == "" {
-					return types.NewErr("list_merge_by_key: keyField must be a non-empty string")
-				}
-				oldRaw, err := celValToNative(args[0])
-				if err != nil {
-					return types.NewErr("list_merge_by_key: %v", err)
-				}
-				newRaw, err := celValToNative(args[1])
-				if err != nil {
-					return types.NewErr("list_merge_by_key: %v", err)
-				}
-				oldSlice, ok1 := oldRaw.([]any)
-				newSlice, ok2 := newRaw.([]any)
-				if !ok1 || !ok2 {
-					return types.NewErr("list_merge_by_key: expected two lists")
-				}
-				out, err := mergeListsByKey(oldSlice, newSlice, string(keyField))
-				if err != nil {
-					return types.NewErr("list_merge_by_key: %v", err)
-				}
-				return nativeToCELVal(out)
-			})),
-	)
 }
 
 func mergeListsByKey(oldList, newList []any, keyField string) ([]any, error) {

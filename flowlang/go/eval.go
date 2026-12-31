@@ -83,6 +83,10 @@ func (e *evalEnv) eval(expr Expr) (Value, error) {
 		return e.evalListLit(node)
 	case *ObjectLitExpr:
 		return e.evalObjectLit(node)
+	case *HasExpr:
+		return e.evalHasExpr(node)
+	case *ListCompExpr:
+		return e.evalListCompExpr(node)
 	default:
 		return NullValue(), fmt.Errorf("flowlang: unsupported expression node %T", expr)
 	}
@@ -438,7 +442,7 @@ func (e *evalEnv) evalCall(c *CallExpr) (Value, error) {
 			return NullValue(), err
 		}
 	}
-	return bf.Eval(&evalContext{budget: e.budget, divScale: e.divScale, rounding: e.rounding}, args)
+	return bf.Eval(&EvalContext{budget: e.budget, divScale: e.divScale, rounding: e.rounding}, args)
 }
 
 func (e *evalEnv) evalListLit(l *ListLitExpr) (Value, error) {

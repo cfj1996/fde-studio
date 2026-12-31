@@ -76,6 +76,23 @@ func (c *CompiledExpr) OutputType() *Type {
 	return c.outTyp
 }
 
+// Expr returns the root AST expression for static host inspection (e.g. codec/mapping literal validation).
+func (c *CompiledExpr) Expr() Expr {
+	if c == nil {
+		return nil
+	}
+	return c.expr
+}
+
+// NodeCount returns the total AST node count of the compiled expression.
+func (c *CompiledExpr) NodeCount() int {
+	if c == nil {
+		return 0
+	}
+	n, _ := measureExpr(c.expr)
+	return n
+}
+
 // CompileFlow parses, resolves imports, runs static checks, builds ExecutionPlan, and computes JCS IR.
 func CompileFlow(filename, src string, opts CheckOptions) (*CompiledFlow, []Diagnostic) {
 	ff, diags := ParseFlow(filename, src)

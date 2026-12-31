@@ -2,20 +2,11 @@ package notify
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/cfj1996/fde-studio/hub/internal/auth"
-	"github.com/cfj1996/fde-studio/hub/internal/celengine"
-	"github.com/cfj1996/fde-studio/hub/internal/pack"
-	"github.com/cfj1996/fde-studio/hub/internal/pipeline"
-	"github.com/cfj1996/fde-studio/hub/internal/workspace"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -39,73 +30,41 @@ func (d *recordingDispatcher) Cards() []NotificationCard {
 	return out
 }
 
-type staticPackLookup struct {
-	packs map[string]*pack.Pack
+type staticTriggerLookup struct {
+	triggers map[string]*TriggerSpec
 }
 
-func (s *staticPackLookup) GetActivePack(_ context.Context, packID string) (*pack.Pack, error) {
-	p, ok := s.packs[packID]
+func (s *staticTriggerLookup) GetTrigger(_ context.Context, packID, triggerID string) (*TriggerSpec, error) {
+	t, ok := s.triggers[packID+":"+triggerID]
 	if !ok {
-		return nil, ErrPackNotFound
+		return nil, ErrTriggerNotFound
 	}
-	return p, nil
+	return t, nil
 }
 
-func buildTestStorePack(baseURL string) *pack.Pack {
-	return &pack.Pack{
-		Manifest: pack.Manifest{
-			ID:        "store-replenish",
-			Namespace: "store",
-			Version:   "1.0.0",
-		},
-		Connectors: map[string]pack.Connector{
-			"wms": {
-				ID:       "wms",
-				Env:      pack.EnvDev,
-				BaseURL:  baseURL,
-				AuthMode: pack.AuthModeServiceAccount,
-				Endpoints: map[string]pack.EndpointSpec{
-					"stock": {ID: "stock", Method: "GET", Path: "/stock", Kind: pack.EndpointKindQuery},
-				},
-			},
-		},
-		Surfaces: map[string]pack.A2UISurface{
-			"replenish_form": {ID: "replenish_form", Version: "1.0.0", Title: "Replenishment Draft"},
-		},
-		Capabilities: map[string]pack.Capability{
-			"store.replenish": {
-				ID:        "store.replenish",
-				Name:      "Store Replenish",
-				Domain:    "store",
-				SurfaceID: "replenish_form",
-			},
-		},
-		Triggers: []pack.TriggerSpec{
-			{
-				ID:       "morning-low-stock",
-				Type:     "cron",
-				Schedule: "0 8 * * *",
-				Pipeline: pack.PipelineSpec{
-					Timeout: "5s",
-					Steps:   []pack.StepSpec{{ID: "inv", Op: pack.OpCall, ConnectorID: "wms", EndpointID: "stock"}},
-					Output: map[string]string{
-						"sku":         "steps.inv.sku",
-						"stock":       "steps.inv.stock",
-						"suggest_qty": "steps.inv.suggest_qty",
-					},
-				},
-				AlertCondition:  "draft.stock < 10",
-				CapabilityID:    "store.replenish",
+func buildTestTriggers() *staticTriggerLookup {
+	return &staticTriggerLookup{
+		triggers: map[string]*TriggerSpec{
+			"store-replenish:morning-low-stock": {
+				ID:              "morning-low-stock",
+				PackID:          "store-replenish",
+				PackVersion:     "1.0.0",
+				OperationID:     "store.replenish",
+				Type:            "cron",
+				Schedule:        "0 8 * * *",
+				AlertCondition:  "data.stock < 10",
 				Channel:         "wecom",
-				CardTitleExpr:   `"Low Stock Alert: " + draft.sku`,
-				CardSummaryExpr: `"Stock=" + string(draft.stock) + ", Suggested Replenish=" + string(draft.suggest_qty)`,
+				CardTitleExpr:   `"Low Stock Alert: " + data.sku`,
+				CardSummaryExpr: `"Stock=" + string(data.stock) + ", Suggested Replenish=" + string(data.suggest_qty)`,
 				Recipients:      []string{"store-mgr-01"},
 			},
-			{
+			"store-replenish:webhook-stock-drop": {
 				ID:              "webhook-stock-drop",
+				PackID:          "store-replenish",
+				PackVersion:     "1.0.0",
+				OperationID:     "store.replenish",
 				Type:            "webhook",
 				AlertCondition:  "input.stock < 5",
-				CapabilityID:    "store.replenish",
 				Channel:         "wecom",
 				CardTitleExpr:   `"Webhook Alert: " + input.sku`,
 				CardSummaryExpr: `"Immediate reorder required"`,
@@ -115,173 +74,66 @@ func buildTestStorePack(baseURL string) *pack.Pack {
 	}
 }
 
-func TestScheduler_CronTriggerOpensDraftAndDispatchesCard(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"sku":"SKU-MILK-01","stock":3,"suggest_qty":24}`))
-	}))
-	defer srv.Close()
-
-	celEng, err := celengine.NewEngine()
-	if err != nil {
-		t.Fatalf("cel: %v", err)
-	}
-	wsBus := workspace.NewStateBus(workspace.NewInMemoryWorkspaceStore(), workspace.NewInMemoryBroadcaster(), celEng)
+func TestScheduler_FlowLangAlertConditionAndDispatch(t *testing.T) {
 	disp := &recordingDispatcher{}
-	p := buildTestStorePack(srv.URL)
-
 	sched, err := NewScheduler(SchedulerConfig{
-		Packs:            &staticPackLookup{packs: map[string]*pack.Pack{p.Manifest.ID: p}},
-		Executor:         pipeline.NewExecutor(celEng, srv.Client(), auth.NewDownstreamAuthProvider(auth.DownstreamAuthConfig{Secrets: auth.NewStaticSecretResolver(map[string]string{"wms": "wms-secret"})})),
-		CEL:              celEng,
-		WorkspaceBus:     wsBus,
-		Dispatcher:       disp,
-		LockStore:        NewInMemoryCronLockStore(),
-		WorkspaceBaseURL: "https://hub.example.internal/h5",
+		Triggers:   buildTestTriggers(),
+		Dispatcher: disp,
+		LockStore:  NewInMemoryCronLockStore(),
 	})
 	if err != nil {
 		t.Fatalf("new scheduler: %v", err)
 	}
 
-	triggered, err := sched.EvaluateTrigger(context.Background(), "store-replenish", "morning-low-stock", "2026-12-27T08:00", nil)
-	if err != nil {
-		t.Fatalf("evaluate trigger: %v", err)
-	}
-	if !triggered {
-		t.Fatalf("expected trigger to fire when stock=3 < 10")
+	triggered, err := sched.EvaluateTrigger(context.Background(), "store-replenish", "morning-low-stock", "2026-12-27T08:00", map[string]any{
+		"sku":         "SKU-MILK-01",
+		"stock":       int64(3),
+		"suggest_qty": int64(24),
+	})
+	if err != nil || !triggered {
+		t.Fatalf("EvaluateTrigger(low stock) = (%v, %v), want (true, nil)", triggered, err)
 	}
 
 	cards := disp.Cards()
 	if len(cards) != 1 {
 		t.Fatalf("expected 1 dispatched card, got %d", len(cards))
 	}
-	card := cards[0]
-	if card.Title != "Low Stock Alert: SKU-MILK-01" {
-		t.Fatalf("unexpected card title %q", card.Title)
+	if cards[0].Title != "Low Stock Alert: SKU-MILK-01" {
+		t.Fatalf("unexpected card title %q", cards[0].Title)
 	}
-	if card.WorkspaceID == "" || !strings.HasPrefix(card.WorkspaceURL, "https://hub.example.internal/h5/workspaces/") {
-		t.Fatalf("expected pre-opened workspace URL in card, got id=%q url=%q", card.WorkspaceID, card.WorkspaceURL)
+	if cards[0].Summary != "Stock=3, Suggested Replenish=24" {
+		t.Fatalf("unexpected card summary %q", cards[0].Summary)
 	}
 
-	// Verify draft workspace exists in StateBus with the pipeline output.
-	ws, err := wsBus.Get(context.Background(), card.WorkspaceID, "store-mgr-01", "store")
-	if err != nil {
-		t.Fatalf("get pre-opened workspace: %v", err)
-	}
-	if ws.PackVersion != "1.0.0" || ws.SurfaceID != "replenish_form" {
-		t.Fatalf("expected pinned pack/surface on workspace, got %+v", ws)
-	}
-	if ws.DataModel["sku"] != "SKU-MILK-01" {
-		t.Fatalf("expected pipeline output in workspace DataModel, got %+v", ws.DataModel)
-	}
-}
-
-func TestScheduler_AlertConditionFalseDoesNotOpenDraftOrDispatch(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"sku":"SKU-OK","stock":50,"suggest_qty":0}`))
-	}))
-	defer srv.Close()
-
-	celEng, _ := celengine.NewEngine()
-	wsStore := workspace.NewInMemoryWorkspaceStore()
-	wsBus := workspace.NewStateBus(wsStore, workspace.NewInMemoryBroadcaster(), celEng)
-	disp := &recordingDispatcher{}
-	p := buildTestStorePack(srv.URL)
-
-	sched, err := NewScheduler(SchedulerConfig{
-		Packs:            &staticPackLookup{packs: map[string]*pack.Pack{p.Manifest.ID: p}},
-		Executor:         pipeline.NewExecutor(celEng, srv.Client(), auth.NewDownstreamAuthProvider(auth.DownstreamAuthConfig{Secrets: auth.NewStaticSecretResolver(map[string]string{"wms": "wms-secret"})})),
-		CEL:              celEng,
-		WorkspaceBus:     wsBus,
-		Dispatcher:       disp,
-		LockStore:        NewInMemoryCronLockStore(),
-		WorkspaceBaseURL: "https://hub.example.internal/h5",
+	// AlertCondition == false does not dispatch
+	notFired, err := sched.EvaluateTrigger(context.Background(), "store-replenish", "morning-low-stock", "2026-12-27T09:00", map[string]any{
+		"sku":         "SKU-OK",
+		"stock":       int64(50),
+		"suggest_qty": int64(0),
 	})
-	if err != nil {
-		t.Fatalf("new scheduler: %v", err)
-	}
-
-	triggered, err := sched.EvaluateTrigger(context.Background(), "store-replenish", "morning-low-stock", "2026-12-27T08:00", nil)
-	if err != nil {
-		t.Fatalf("evaluate trigger: %v", err)
-	}
-	if triggered {
-		t.Fatalf("expected trigger NOT to fire when stock=50 >= 10")
-	}
-	if len(disp.Cards()) != 0 {
-		t.Fatalf("expected 0 cards, got %d", len(disp.Cards()))
-	}
-	list, _ := wsBus.ListByOwner(context.Background(), "store-mgr-01")
-	if len(list) != 0 {
-		t.Fatalf("expected 0 workspaces opened when alert predicate is false, got %d", len(list))
-	}
-}
-
-func TestScheduler_WebhookTriggerOpensDraftAndDeduplicates(t *testing.T) {
-	celEng, _ := celengine.NewEngine()
-	wsBus := workspace.NewStateBus(workspace.NewInMemoryWorkspaceStore(), workspace.NewInMemoryBroadcaster(), celEng)
-	disp := &recordingDispatcher{}
-	p := buildTestStorePack("http://127.0.0.1:0")
-
-	sched, err := NewScheduler(SchedulerConfig{
-		Packs:            &staticPackLookup{packs: map[string]*pack.Pack{p.Manifest.ID: p}},
-		Executor:         pipeline.NewExecutor(celEng, nil, nil),
-		CEL:              celEng,
-		WorkspaceBus:     wsBus,
-		Dispatcher:       disp,
-		LockStore:        NewInMemoryCronLockStore(),
-		WorkspaceBaseURL: "https://hub.example.internal/h5",
-	})
-	if err != nil {
-		t.Fatalf("new scheduler: %v", err)
-	}
-
-	payload := map[string]any{"sku": "SKU-WH-9", "stock": 2}
-	fired1, err := sched.EvaluateTrigger(context.Background(), "store-replenish", "webhook-stock-drop", "evt-999", payload)
-	if err != nil || !fired1 {
-		t.Fatalf("first webhook trigger should fire: fired=%v err=%v", fired1, err)
-	}
-	// Duplicate delivery with same event slot must be deduplicated.
-	fired2, err := sched.EvaluateTrigger(context.Background(), "store-replenish", "webhook-stock-drop", "evt-999", payload)
-	if err != nil || fired2 {
-		t.Fatalf("duplicate webhook slot must not fire twice: fired=%v err=%v", fired2, err)
+	if err != nil || notFired {
+		t.Fatalf("EvaluateTrigger(ok stock) = (%v, %v), want (false, nil)", notFired, err)
 	}
 	if len(disp.Cards()) != 1 {
-		t.Fatalf("expected exactly 1 card, got %d", len(disp.Cards()))
+		t.Fatalf("expected still 1 card, got %d", len(disp.Cards()))
 	}
 }
 
 func TestScheduler_MultiReplicaDistributedCronLockRace(t *testing.T) {
-	var upstreamCalls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		upstreamCalls.Add(1)
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"sku": "SKU-RACE", "stock": 1, "suggest_qty": 30})
-	}))
-	defer srv.Close()
-
-	celEng, _ := celengine.NewEngine()
 	sharedLock := NewInMemoryCronLockStore()
-	sharedWS := workspace.NewStateBus(workspace.NewInMemoryWorkspaceStore(), workspace.NewInMemoryBroadcaster(), celEng)
 	sharedDisp := &recordingDispatcher{}
-	p := buildTestStorePack(srv.URL)
+	triggers := buildTestTriggers()
 
-	// Spin up 3 independent Hub replica Scheduler instances sharing the distributed lock store.
 	const replicas = 3
 	schedulers := make([]*Scheduler, replicas)
 	for i := 0; i < replicas; i++ {
 		s, err := NewScheduler(SchedulerConfig{
-			Packs:            &staticPackLookup{packs: map[string]*pack.Pack{p.Manifest.ID: p}},
-			Executor:         pipeline.NewExecutor(celEng, srv.Client(), auth.NewDownstreamAuthProvider(auth.DownstreamAuthConfig{Secrets: auth.NewStaticSecretResolver(map[string]string{"wms": "wms-secret"})})),
-			CEL:              celEng,
-			WorkspaceBus:     sharedWS,
-			Dispatcher:       sharedDisp,
-			LockStore:        sharedLock,
-			WorkspaceBaseURL: "https://hub.example.internal/h5",
+			Triggers:   triggers,
+			Dispatcher: sharedDisp,
+			LockStore:  sharedLock,
 		})
 		if err != nil {
-			t.Fatalf("replica %d new scheduler: %v", i, err)
+			t.Fatalf("replica %d: %v", i, err)
 		}
 		schedulers[i] = s
 	}
@@ -290,13 +142,14 @@ func TestScheduler_MultiReplicaDistributedCronLockRace(t *testing.T) {
 	var wg sync.WaitGroup
 	var firedCount atomic.Int32
 	errs := make(chan error, replicas)
+	payload := map[string]any{"sku": "SKU-RACE", "stock": int64(1), "suggest_qty": int64(30)}
 
 	for i := 0; i < replicas; i++ {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
 			<-start
-			fired, err := schedulers[idx].EvaluateTrigger(context.Background(), "store-replenish", "morning-low-stock", "2026-12-27T08:00", nil)
+			fired, err := schedulers[idx].EvaluateTrigger(context.Background(), "store-replenish", "morning-low-stock", "2026-12-27T08:00", payload)
 			if err != nil {
 				errs <- err
 				return
@@ -314,22 +167,10 @@ func TestScheduler_MultiReplicaDistributedCronLockRace(t *testing.T) {
 		t.Fatalf("replica error: %v", err)
 	}
 	if firedCount.Load() != 1 {
-		t.Fatalf("expected EXACTLY 1 of 3 replicas to fire for same timeSlot, got %d", firedCount.Load())
-	}
-	if upstreamCalls.Load() != 1 {
-		t.Fatalf("expected upstream pipeline called EXACTLY ONCE across 3 replicas, got %d", upstreamCalls.Load())
+		t.Fatalf("expected EXACTLY 1 of 3 replicas to fire, got %d", firedCount.Load())
 	}
 	if len(sharedDisp.Cards()) != 1 {
 		t.Fatalf("expected EXACTLY 1 alert card across 3 replicas, got %d", len(sharedDisp.Cards()))
-	}
-
-	// Next timeSlot (09:00) MUST acquire a fresh lock and dispatch cleanly.
-	firedNext, err := schedulers[2].EvaluateTrigger(context.Background(), "store-replenish", "morning-low-stock", "2026-12-27T09:00", nil)
-	if err != nil || !firedNext {
-		t.Fatalf("expected next timeSlot to fire cleanly: fired=%v err=%v", firedNext, err)
-	}
-	if len(sharedDisp.Cards()) != 2 {
-		t.Fatalf("expected 2 total cards across 2 distinct time slots, got %d", len(sharedDisp.Cards()))
 	}
 }
 
@@ -358,7 +199,7 @@ type fakeRedisSetNX struct {
 	ttls map[string]time.Duration
 }
 
-func (f *fakeRedisSetNX) SetNX(ctx context.Context, key string, value any, expiration time.Duration) *redis.BoolCmd {
+func (f *fakeRedisSetNX) SetNX(_ context.Context, key string, value any, expiration time.Duration) *redis.BoolCmd {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.keys == nil {

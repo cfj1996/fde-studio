@@ -68,7 +68,7 @@ function CreateProjectModal({ onClose, onSubmit, busy }: CreateProjectModalProps
           </label>
           {error && <div className="inline-error">{error}</div>}
           <div className="button-strip">
-            <button type="submit" disabled={busy}>{busy ? '创建中...' : '创建空白 BizPack v0.2 项目'}</button>
+            <button type="submit" disabled={busy}>{busy ? '创建中...' : '创建空白 FDE Pack 项目'}</button>
             <button type="button" className="btn-secondary" onClick={onClose}>取消</button>
           </div>
         </form>
@@ -123,10 +123,10 @@ export function BizPackProjectsView({ projects, onOpenProject, onCreateProject, 
   const [showCreate, setShowCreate] = useState(false);
 
   return (
-    <section className="step-panel bp-projects-view" aria-label="BizPack 项目首页">
+    <section className="step-panel bp-projects-view" aria-label="FDE Pack 项目首页">
       <div className="panel-header">
         <div>
-          <h2>BizPack v0.2 项目工作台</h2>
+          <h2>FDE Pack 项目工作台</h2>
           <p className="muted small">管理客户业务包的菜单迁移覆盖率、代码-文档待决冲突与源码证据漂移状态</p>
         </div>
         <button type="button" onClick={() => setShowCreate(true)}>+ 新建项目</button>

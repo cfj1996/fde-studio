@@ -4,18 +4,16 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 
-	"github.com/google/cel-go/cel"
-	celast "github.com/google/cel-go/common/ast"
+	"github.com/cfj1996/flowlang"
 )
 
 const (
-	// MaxExprBytes caps the maximum byte length of a raw CEL expression before macro expansion.
+	// MaxExprBytes caps the maximum byte length of a raw expression before macro expansion.
 	MaxExprBytes = 4096
 	// MaxMacroDepth caps nested hygienic macro expansion depth.
 	MaxMacroDepth = 4
-	// MaxExpandedAST caps total CEL AST nodes after macro expansion.
+	// MaxExpandedAST caps total FlowLang AST nodes after macro expansion.
 	MaxExpandedAST = 2000
 
 	maxExpandedExprBytes = 64 * 1024
@@ -37,28 +35,53 @@ func isExprLimitError(err error) bool {
 	return errors.As(err, &target)
 }
 
-var (
-	syntaxEnvOnce sync.Once
-	syntaxCELEnv  *cel.Env
-	syntaxEnvErr  error
-)
-
-func getSyntaxCELEnv() (*cel.Env, error) {
-	syntaxEnvOnce.Do(func() {
-		syntaxCELEnv, syntaxEnvErr = cel.NewEnv(cel.Macros(safeChainedHasMacro()))
-	})
-	return syntaxCELEnv, syntaxEnvErr
-}
-
-func countCELASTNodes(a *cel.Ast) int {
-	if a == nil || a.NativeRep() == nil {
+func countFlowExprNodes(e flowlang.Expr) int {
+	if e == nil {
 		return 0
 	}
-	count := 0
-	celast.PreOrderVisit(a.NativeRep().Expr(), celast.NewExprVisitor(func(_ celast.Expr) {
-		count++
-	}))
-	return count
+	n := 1
+	switch x := e.(type) {
+	case *flowlang.MemberExpr:
+		n += countFlowExprNodes(x.Object)
+	case *flowlang.IndexExpr:
+		n += countFlowExprNodes(x.Object) + countFlowExprNodes(x.Index)
+	case *flowlang.UnaryExpr:
+		n += countFlowExprNodes(x.Arg)
+	case *flowlang.BinaryExpr:
+		n += countFlowExprNodes(x.Left) + countFlowExprNodes(x.Right)
+	case *flowlang.TernaryExpr:
+		n += countFlowExprNodes(x.Cond) + countFlowExprNodes(x.Then) + countFlowExprNodes(x.Else)
+	case *flowlang.CallExpr:
+		for _, a := range x.Args {
+			n += countFlowExprNodes(a)
+		}
+	case *flowlang.ListLitExpr:
+		for _, el := range x.Elems {
+			n += countFlowExprNodes(el)
+		}
+	case *flowlang.ObjectLitExpr:
+		for _, f := range x.Fields {
+			n += countFlowExprNodes(f.Val)
+		}
+	case *flowlang.HasExpr:
+		n += countFlowExprNodes(x.Target)
+	case *flowlang.ListCompExpr:
+		n += countFlowExprNodes(x.List) + countFlowExprNodes(x.Body)
+	}
+	return n
+}
+
+func formatFlowDiags(diags []flowlang.Diagnostic) string {
+	parts := make([]string, 0, len(diags))
+	for _, d := range diags {
+		if d.Severity == flowlang.SeverityError {
+			parts = append(parts, d.String())
+		}
+	}
+	if len(parts) == 0 && len(diags) > 0 {
+		parts = append(parts, diags[0].String())
+	}
+	return strings.Join(parts, "; ")
 }
 
 type celTokKind uint8
@@ -207,16 +230,12 @@ func expandMacrosWithContext(cat *macroCatalog, rawExpr, callerNS string, seedAc
 }
 
 func verifyExpandedASTLimit(expanded string) error {
-	env, err := getSyntaxCELEnv()
-	if err != nil {
-		return err
+	parsed, diags := flowlang.ParseExpr("<expr>", expanded)
+	if flowlang.HasErrors(diags) {
+		return fmt.Errorf("bizpack: FlowLang parse error: %s", formatFlowDiags(diags))
 	}
-	parsed, iss := env.Parse(expanded)
-	if iss.Err() != nil {
-		return fmt.Errorf("bizpack: CEL parse error: %w", iss.Err())
-	}
-	if nodes := countCELASTNodes(parsed); nodes > MaxExpandedAST {
-		return newExprLimitErrorf("expanded CEL AST node count %d exceeds MaxExpandedAST (%d)", nodes, MaxExpandedAST)
+	if nodes := countFlowExprNodes(parsed); nodes > MaxExpandedAST {
+		return newExprLimitErrorf("expanded FlowLang AST node count %d exceeds MaxExpandedAST (%d)", nodes, MaxExpandedAST)
 	}
 	return nil
 }

@@ -40,7 +40,7 @@ export function resolveInitialView(explicit?: WorkbenchViewId): WorkbenchViewId 
       return param;
     }
   }
-  return 'home';
+  return 'biz-agent';
 }
 
 export function AgentNavRail({
@@ -70,14 +70,13 @@ export function AgentNavRail({
       </div>
 
       <nav className="wb-nav">
+        <button type="button" className="wb-nav-btn" aria-current={activeView === 'biz-agent' ? 'page' : undefined} onClick={() => onSelectView('biz-agent')} data-testid="nav-biz-agent">
+          <span className="wb-nav-label"><MessageSquareText size={16} />业务对话</span>
+        </button>
+
         <button type="button" className="wb-nav-btn" aria-current={activeView === 'home' ? 'page' : undefined} onClick={() => onSelectView('home')} data-testid="nav-home">
           <span className="wb-nav-label"><Home size={16} />{t('shell.nav.home')}</span>
           {pendingCount > 0 && <span className="wb-badge wb-badge-warning">{pendingCount}</span>}
-        </button>
-
-        <button type="button" className="wb-nav-btn" aria-current={activeView === 'biz-agent' ? 'page' : undefined} onClick={() => onSelectView('biz-agent')} data-testid="nav-biz-agent">
-          <span className="wb-nav-label"><MessageSquareText size={16} />业务对话</span>
-          <span className="wb-badge wb-badge-info">v0.2</span>
         </button>
 
         <button type="button" className="wb-nav-btn" aria-current={activeView === 'workspace' ? 'page' : undefined} onClick={() => onSelectView('workspace')} data-testid="nav-workspace">
@@ -114,7 +113,7 @@ export function AgentTopBar({ activeView, backendMode }: AgentTopBarProps) {
   const { locale, setLocale, t } = useI18n();
   const headerInfo =
     activeView === 'biz-agent'
-      ? { title: '业务对话（BizPack v0.2）', subtitle: '会话主线 · A2UI 多块合表 · 确认门禁与 OAuth 授权' }
+      ? { title: '业务对话', subtitle: '会话主线 · A2UI 多块合表 · 确认门禁与 OAuth 授权' }
       : activeView === 'home'
         ? { title: t('view.home.title'), subtitle: t('view.home.subtitle') }
         : activeView === 'workspace'

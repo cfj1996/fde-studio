@@ -122,6 +122,16 @@ func irToExpr(raw any) (Expr, error) {
 		return irListToExpr(m)
 	case "object":
 		return irObjectToExpr(m)
+	case "has":
+		t, err := irToExpr(m["target"])
+		return &HasExpr{Target: t}, err
+	case "comp":
+		lst, err := irToExpr(m["list"])
+		if err != nil {
+			return nil, err
+		}
+		body, err := irToExpr(m["body"])
+		return &ListCompExpr{List: lst, Op: asIRString(m["op"]), Var: asIRString(m["var"]), Body: body}, err
 	default:
 		return nil, fmt.Errorf("flowlang: unknown FlowIR expr kind %q", kind)
 	}

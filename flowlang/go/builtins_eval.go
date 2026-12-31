@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-func evalToString(_ *evalContext, args []Value) (Value, error) {
+func evalToString(_ *EvalContext, args []Value) (Value, error) {
 	v := args[0]
 	switch v.Kind {
 	case "", ValNull:
@@ -28,7 +28,7 @@ func evalToString(_ *evalContext, args []Value) (Value, error) {
 	}
 }
 
-func evalToInt(_ *evalContext, args []Value) (Value, error) {
+func evalToInt(_ *EvalContext, args []Value) (Value, error) {
 	v := args[0]
 	switch v.Kind {
 	case ValInt:
@@ -51,7 +51,7 @@ func evalToInt(_ *evalContext, args []Value) (Value, error) {
 	}
 }
 
-func evalToDecimal(_ *evalContext, args []Value) (Value, error) {
+func evalToDecimal(_ *EvalContext, args []Value) (Value, error) {
 	v := args[0]
 	switch v.Kind {
 	case ValDecimal:
@@ -69,7 +69,7 @@ func evalToDecimal(_ *evalContext, args []Value) (Value, error) {
 	}
 }
 
-func evalToBool(_ *evalContext, args []Value) (Value, error) {
+func evalToBool(_ *EvalContext, args []Value) (Value, error) {
 	v := args[0]
 	switch v.Kind {
 	case ValBool:
@@ -85,7 +85,7 @@ func evalToBool(_ *evalContext, args []Value) (Value, error) {
 	}
 }
 
-func evalCoalesce(_ *evalContext, args []Value) (Value, error) {
+func evalCoalesce(_ *EvalContext, args []Value) (Value, error) {
 	for _, a := range args {
 		if !a.IsNull() {
 			return a, nil
@@ -94,7 +94,7 @@ func evalCoalesce(_ *evalContext, args []Value) (Value, error) {
 	return NullValue(), nil
 }
 
-func evalSize(_ *evalContext, args []Value) (Value, error) {
+func evalSize(_ *EvalContext, args []Value) (Value, error) {
 	v := args[0]
 	switch v.Kind {
 	case ValString:
@@ -108,7 +108,7 @@ func evalSize(_ *evalContext, args []Value) (Value, error) {
 	}
 }
 
-func evalIsEmpty(_ *evalContext, args []Value) (Value, error) {
+func evalIsEmpty(_ *EvalContext, args []Value) (Value, error) {
 	v := args[0]
 	switch v.Kind {
 	case "", ValNull:
@@ -124,7 +124,7 @@ func evalIsEmpty(_ *evalContext, args []Value) (Value, error) {
 	}
 }
 
-func evalFirst(_ *evalContext, args []Value) (Value, error) {
+func evalFirst(_ *EvalContext, args []Value) (Value, error) {
 	if args[0].Kind != ValList {
 		return NullValue(), fmt.Errorf("first(): expected list, got %s", args[0].Kind)
 	}
@@ -134,13 +134,13 @@ func evalFirst(_ *evalContext, args []Value) (Value, error) {
 	return args[0].List[0], nil
 }
 
-func evalTrim(_ *evalContext, args []Value) (Value, error)  { return strOp(args[0], strings.TrimSpace) }
-func evalLower(_ *evalContext, args []Value) (Value, error) { return strOp(args[0], strings.ToLower) }
-func evalUpper(_ *evalContext, args []Value) (Value, error) { return strOp(args[0], strings.ToUpper) }
-func evalStartsWith(_ *evalContext, args []Value) (Value, error) {
+func evalTrim(_ *EvalContext, args []Value) (Value, error)  { return strOp(args[0], strings.TrimSpace) }
+func evalLower(_ *EvalContext, args []Value) (Value, error) { return strOp(args[0], strings.ToLower) }
+func evalUpper(_ *EvalContext, args []Value) (Value, error) { return strOp(args[0], strings.ToUpper) }
+func evalStartsWith(_ *EvalContext, args []Value) (Value, error) {
 	return strPred(args, strings.HasPrefix)
 }
-func evalEndsWith(_ *evalContext, args []Value) (Value, error) {
+func evalEndsWith(_ *EvalContext, args []Value) (Value, error) {
 	return strPred(args, strings.HasSuffix)
 }
 
@@ -158,7 +158,7 @@ func strPred(args []Value, fn func(string, string) bool) (Value, error) {
 	return BoolValue(fn(args[0].Str, args[1].Str)), nil
 }
 
-func evalContains(_ *evalContext, args []Value) (Value, error) {
+func evalContains(_ *EvalContext, args []Value) (Value, error) {
 	if args[0].Kind == ValString {
 		if args[1].Kind != ValString {
 			return NullValue(), fmt.Errorf("contains(string, sub) expects string")
@@ -176,7 +176,7 @@ func evalContains(_ *evalContext, args []Value) (Value, error) {
 	return NullValue(), fmt.Errorf("contains(): unsupported receiver %s", args[0].Kind)
 }
 
-func evalSplit(ec *evalContext, args []Value) (Value, error) {
+func evalSplit(ec *EvalContext, args []Value) (Value, error) {
 	if args[0].Kind != ValString || args[1].Kind != ValString {
 		return NullValue(), fmt.Errorf("split(): expected (string, string)")
 	}
@@ -194,7 +194,7 @@ func evalSplit(ec *evalContext, args []Value) (Value, error) {
 	return out, nil
 }
 
-func evalJoin(ec *evalContext, args []Value) (Value, error) {
+func evalJoin(ec *EvalContext, args []Value) (Value, error) {
 	if args[0].Kind != ValList || args[1].Kind != ValString {
 		return NullValue(), fmt.Errorf("join(): expected (list, string)")
 	}
@@ -216,7 +216,7 @@ func evalJoin(ec *evalContext, args []Value) (Value, error) {
 	return StringValue(strings.Join(parts, args[1].Str)), nil
 }
 
-func evalAbs(_ *evalContext, args []Value) (Value, error) {
+func evalAbs(_ *EvalContext, args []Value) (Value, error) {
 	switch args[0].Kind {
 	case ValInt:
 		if args[0].Int < 0 {
@@ -230,7 +230,7 @@ func evalAbs(_ *evalContext, args []Value) (Value, error) {
 	}
 }
 
-func evalRound(ec *evalContext, args []Value) (Value, error) {
+func evalRound(ec *EvalContext, args []Value) (Value, error) {
 	d, ok := args[0].AsDecimal()
 	if !ok {
 		return NullValue(), fmt.Errorf("round(): expected number, got %s", args[0].Kind)
@@ -258,11 +258,11 @@ func evalMinMax(args []Value, pickMin bool) (Value, error) {
 	return args[1], nil
 }
 
-func evalMask(_ *evalContext, args []Value) (Value, error) {
+func evalMask(_ *EvalContext, args []Value) (Value, error) {
 	return StringValue("***"), nil
 }
 
-func evalMaskPhone(_ *evalContext, args []Value) (Value, error) {
+func evalMaskPhone(_ *EvalContext, args []Value) (Value, error) {
 	if args[0].IsNull() || args[0].Kind != ValString {
 		return StringValue("***"), nil
 	}
@@ -273,7 +273,7 @@ func evalMaskPhone(_ *evalContext, args []Value) (Value, error) {
 	return StringValue(string(r[:3]) + "****" + string(r[len(r)-4:])), nil
 }
 
-func evalMaskEmail(_ *evalContext, args []Value) (Value, error) {
+func evalMaskEmail(_ *EvalContext, args []Value) (Value, error) {
 	if args[0].IsNull() || args[0].Kind != ValString {
 		return StringValue("***"), nil
 	}

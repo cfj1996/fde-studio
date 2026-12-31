@@ -128,7 +128,7 @@ func (r *RequestExecutor) evaluateEnvelope(ctx context.Context, req *bizpack.Req
 			}
 		}
 	}
-	if successErr != nil || (!isJSON && status >= 200 && status < 300) {
+	if successErr != nil || (status >= 200 && status < 300 && (!isJSON || msg == "" || msg == "null" || msg == fmt.Sprintf("HTTP %d", status))) {
 		return nil, &UpstreamError{Category: ErrSchemaDrift, Retryable: false, Status: status, Message: msg}
 	}
 	return nil, defaultStatusError(status, msg)
@@ -137,7 +137,7 @@ func (r *RequestExecutor) evaluateEnvelope(ctx context.Context, req *bizpack.Req
 func (r *RequestExecutor) extractEnvelopeErrorMessage(ctx context.Context, expr string, vars map[string]any, status int, fallbackErr error) string {
 	if strings.TrimSpace(expr) != "" {
 		if val, err := r.eval.Eval(ctx, expr, vars); err == nil && val != nil {
-			if s := strings.TrimSpace(fmt.Sprint(val)); s != "" {
+			if s := strings.TrimSpace(fmt.Sprint(val)); s != "" && s != "null" {
 				return s
 			}
 		}

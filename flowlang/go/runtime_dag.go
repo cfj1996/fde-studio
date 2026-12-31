@@ -176,6 +176,11 @@ func walkExprRefs(e Expr, onIdent func(string)) {
 		for _, f := range n.Fields {
 			walkExprRefs(f.Val, onIdent)
 		}
+	case *HasExpr:
+		walkExprRefs(n.Target, onIdent)
+	case *ListCompExpr:
+		walkExprRefs(n.List, onIdent)
+		walkExprRefs(n.Body, onIdent)
 	}
 }
 

@@ -53,6 +53,10 @@ func (fc *flowChecker) inferExpr(expr Expr, scope *exprScope) *Type {
 		return fc.inferListLit(n, scope)
 	case *ObjectLitExpr:
 		return fc.inferObjectLit(n, scope)
+	case *HasExpr:
+		return fc.inferHasExpr(n, scope)
+	case *ListCompExpr:
+		return fc.inferListCompExpr(n, scope)
 	default:
 		return AnyType()
 	}

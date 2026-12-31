@@ -11,10 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cfj1996/fde-studio/hub/internal/approval"
 	"github.com/cfj1996/fde-studio/hub/internal/auth"
 	"github.com/cfj1996/fde-studio/hub/internal/control"
-	"github.com/cfj1996/fde-studio/hub/internal/pack"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -98,10 +96,8 @@ func setupKnowledgeDraftsTestEnv(t *testing.T) *kbTestEnv {
 	}
 
 	api, err := control.NewAPI(control.Config{
-		HubEnv:        pack.EnvDev,
+		HubEnv:        "dev",
 		Authenticator: compAuth,
-		ApprovalStore: approval.NewInMemoryApprovalStore(),
-		AuthStore:     epochs,
 	})
 	if err != nil {
 		t.Fatalf("new api: %v", err)
@@ -244,7 +240,7 @@ func TestKnowledgeDrafts_RoleBoundariesAndWorkflow(t *testing.T) {
 		"override_policy": "locked",
 		"content": "body"
 	}`
-	if rec := doKBReq(env.handler, http.MethodPost, "/control/v1/knowledge/drafts", env.devAFdeToken, missingPermBody); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), pack.ErrCodeKnowledgeMissingPermissions) {
+	if rec := doKBReq(env.handler, http.MethodPost, "/control/v1/knowledge/drafts", env.devAFdeToken, missingPermBody); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), control.ErrCodeKnowledgeMissingPermissions) {
 		t.Fatalf("missing perms expected 400 KNOWLEDGE_MISSING_PERMISSIONS, got %d: %s", rec.Code, rec.Body.String())
 	}
 
@@ -481,35 +477,7 @@ func TestKnowledgeDrafts_MultiTenantIsolationAndImpact(t *testing.T) {
 		t.Fatalf("Tenant B list drafts leaked Tenant A draft: %d %s", draftsB.Code, draftsB.Body.String())
 	}
 
-	// 2. Impact endpoint: install a pack referencing global://shared-refund-rule at base_revision=1, then bump Tenant A doc to rev=2.
-	_, err := env.api.PackStore().InstallPack(context.Background(), &pack.Pack{
-		Manifest: pack.Manifest{
-			ID:        "mall-pack",
-			Namespace: "mall",
-			Version:   "1.0.0",
-		},
-		GlobalKBRefs: []pack.GlobalKBRef{
-			{
-				DocID:              "shared-refund-rule",
-				BaseRevision:       1,
-				OverridePolicy:     pack.GlobalKBPolicyLocked,
-				LinkedCapabilities: []string{"mall.orders.refund"},
-			},
-		},
-		Capabilities: map[string]pack.Capability{
-			"mall.orders.refund": {
-				ID:   "mall.orders.refund",
-				Name: "Refund",
-				Guardrails: []pack.GuardrailRule{
-					{ID: "g1", Expr: "true", Message: "m", SourceDocRef: "global://shared-refund-rule#s1"},
-				},
-			},
-		},
-	}, env.adminAUserID, true)
-	if err != nil {
-		t.Fatalf("install pack for impact test: %v", err)
-	}
-	// Bump Tenant A doc to revision 2 so base_revision=1 becomes stale=true.
+	// 2. Bump Tenant A doc to revision 2 and verify impact metadata endpoint.
 	if r := doKBReq(env.handler, http.MethodPut, "/control/v1/knowledge/docs/shared-refund-rule", env.adminAToken, bodyA); r.Code != http.StatusOK {
 		t.Fatalf("bump Tenant A doc to rev 2: %d %s", r.Code, r.Body.String())
 	}
@@ -524,8 +492,5 @@ func TestKnowledgeDrafts_MultiTenantIsolationAndImpact(t *testing.T) {
 	}
 	if impact.DocID != "shared-refund-rule" || impact.LiveRevision != 2 || impact.OverridePolicy != control.KnowledgePolicyLocked {
 		t.Fatalf("unexpected impact header: %+v", impact)
-	}
-	if len(impact.References) != 1 || impact.References[0].PackID != "mall-pack" || !impact.References[0].Stale || len(impact.References[0].Capabilities) != 1 || impact.References[0].Capabilities[0] != "mall.orders.refund" {
-		t.Fatalf("unexpected impact references: %+v", impact.References)
 	}
 }

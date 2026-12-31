@@ -350,6 +350,21 @@ type ObjectLitExpr struct {
 	Span   Span
 }
 
+// HasExpr checks safe nested field presence: has(a.b.c).
+type HasExpr struct {
+	Target Expr
+	Span   Span
+}
+
+// ListCompExpr represents bounded pure list comprehensions: list.all/exists/filter/map(x, body).
+type ListCompExpr struct {
+	List Expr
+	Op   string // "all" | "exists" | "filter" | "map"
+	Var  string
+	Body Expr
+	Span Span
+}
+
 func (e *LiteralExpr) exprNode()     {}
 func (e *LiteralExpr) GetSpan() Span { return e.Span }
 func (e *IdentExpr) exprNode()       {}
@@ -370,5 +385,11 @@ func (e *ListLitExpr) exprNode()     {}
 func (e *ListLitExpr) GetSpan() Span { return e.Span }
 func (e *ObjectLitExpr) exprNode()   {}
 func (e *ObjectLitExpr) GetSpan() Span {
+	return e.Span
+}
+func (e *HasExpr) exprNode()         {}
+func (e *HasExpr) GetSpan() Span     { return e.Span }
+func (e *ListCompExpr) exprNode()    {}
+func (e *ListCompExpr) GetSpan() Span {
 	return e.Span
 }

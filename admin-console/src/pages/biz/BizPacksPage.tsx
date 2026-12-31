@@ -219,7 +219,7 @@ export function BizPacksPage({ client }: BizPacksPageProps) {
 
   return (
     <Card
-      title="业务包与灰度发布（BizPack v0.2）"
+      title="业务包与灰度发布"
       extra={<Space><Button onClick={() => void loadPacks()}>刷新</Button><Button type="primary" onClick={() => setUploadOpen(true)}>上传 .fdepack 包</Button></Space>}
     >
       <Space direction="vertical" size={14} style={{ width: '100%' }}>

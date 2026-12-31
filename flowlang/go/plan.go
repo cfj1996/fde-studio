@@ -230,6 +230,10 @@ func measureExpr(e Expr) (nodes int, depth int) {
 			vals[i] = f.Val
 		}
 		return measureExprSlice(vals)
+	case *HasExpr:
+		return measureUnaryExpr(n != nil, func() Expr { return n.Target })
+	case *ListCompExpr:
+		return measureBinaryExpr(n != nil, func() (Expr, Expr) { return n.List, n.Body })
 	default:
 		return 1, 1
 	}

@@ -12,7 +12,7 @@ async function openKpMallWorkspace(user: ReturnType<typeof userEvent.setup>) {
   await screen.findByRole('heading', { name: /商品/ });
 }
 
-describe('BizPack v0.2 Studio Workbench (S1-S7)', () => {
+describe('FDE Studio Unified Workbench (S1-S7)', () => {
   it('S1: displays project home metrics and creates a blank project with ONLY name and packDir (D23)', async () => {
     const user = userEvent.setup();
     render(<BizPackWorkbenchPage />);
@@ -30,7 +30,7 @@ describe('BizPack v0.2 Studio Workbench (S1-S7)', () => {
 
     await user.type(within(dialog).getByLabelText('项目名称'), 'KP 商城 · 订单管理');
     await user.type(within(dialog).getByLabelText('Git 包源码目录'), '/workspace/packs/kp-order');
-    await user.click(within(dialog).getByRole('button', { name: /创建空白 BizPack/ }));
+    await user.click(within(dialog).getByRole('button', { name: /创建空白 FDE Pack/ }));
 
     expect(await screen.findByText(/KP 商城 · 订单管理/)).toBeInTheDocument();
   });
@@ -206,18 +206,29 @@ describe('BizPack v0.2 Studio Workbench (S1-S7)', () => {
     expect(screen.getByLabelText('引擎执行轨迹')).toHaveTextContent('写后回读断言');
   });
 
-  it('integrates BizPack v0.2 entry into App top bar and bridges Tauri + Go studioserver normalization', async () => {
+  it('boots directly into unified FDE Studio with Company KB, FlowLang editor, and Go studioserver bridge', async () => {
     const user = userEvent.setup();
     render(<App />);
 
-    // Legacy 2-entry nav stays intact
-    const nav = screen.getByTestId('top-entry-nav');
-    expect(within(nav).getAllByRole('button')).toHaveLength(2);
-
-    await user.click(screen.getByTestId('top-entry-bizpack-v2'));
+    // Unified FDE Studio is the sole default landing (no legacy switcher)
     expect(await screen.findByTestId('bizpack-workbench-page')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '返回传统控制台' }));
-    expect(screen.getByTestId('top-entry-shell')).toBeInTheDocument();
+    expect(screen.queryByText('返回传统控制台')).toBeNull();
+
+    // Switch to Company Knowledge Base and back
+    await user.click(screen.getByRole('button', { name: '公司知识库' }));
+    expect(await screen.findByTestId('studio-global-kb-shell')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '返回业务工作台' }));
+    expect(await screen.findByTestId('bizpack-workbench-page')).toBeInTheDocument();
+
+    // Open project and switch to FlowLang editor pane -> run static check & ExecutionPlan
+    const card = await screen.findByTestId('bizpack-project-card-kp-mall');
+    await user.click(within(card).getByRole('button', { name: '进入工作台' }));
+    await user.click(await screen.findByRole('button', { name: 'FlowLang 编排' }));
+    expect(await screen.findByTestId('flowlang-editor-pane')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '静态校验与执行计划' }));
+    const compileRes = await screen.findByTestId('flowlang-compile-result');
+    expect(compileRes).toHaveTextContent('编译通过');
+    expect(compileRes).toHaveTextContent('orders_with_store');
 
     // Verify Tauri + Go studioserver bridge token/baseUrl sync and engine.* normalization
     const fetchMock = vi.fn().mockResolvedValue({

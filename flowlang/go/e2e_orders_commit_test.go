@@ -2,6 +2,7 @@ package flowlang
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 )
 
@@ -118,7 +119,7 @@ func TestE2EOrdersWithStoreAggregation(t *testing.T) {
 	}
 
 	var totalCount int64 = 5
-	storeBatchCalls := 0
+	var storeBatchCalls atomic.Int32
 	transport := &MemoryTransport{
 		Handlers: map[string]func(context.Context, TransportRequest) (*TransportResponse, error){
 			"mall.orders.list": func(_ context.Context, req TransportRequest) (*TransportResponse, error) {
@@ -143,7 +144,7 @@ func TestE2EOrdersWithStoreAggregation(t *testing.T) {
 				}, nil
 			},
 			"mall.stores.batch_get": func(_ context.Context, req TransportRequest) (*TransportResponse, error) {
-				storeBatchCalls++
+				storeBatchCalls.Add(1)
 				ids := req.Params["store_ids"].List
 				var out []Value
 				for _, id := range ids {
@@ -169,8 +170,8 @@ func TestE2EOrdersWithStoreAggregation(t *testing.T) {
 		t.Fatalf("run failed: %v", err)
 	}
 	// Distinct non-null store_ids are s1, s2, s3 (3 items) with batch_size=2 -> exactly 2 batch calls!
-	if storeBatchCalls != 2 {
-		t.Fatalf("expected 2 deduplicated store batch calls, got %d", storeBatchCalls)
+	if storeBatchCalls.Load() != 2 {
+		t.Fatalf("expected 2 deduplicated store batch calls, got %d", storeBatchCalls.Load())
 	}
 	if res.Output.Kind != ValMap {
 		t.Fatalf("expected composite object output, got %s", res.Output.Kind)

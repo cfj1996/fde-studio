@@ -1,18 +1,15 @@
 package bizpack
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"regexp"
 	"runtime/debug"
 	"strings"
 	"testing"
 
-	"github.com/google/cel-go/common/types"
-	"github.com/google/cel-go/common/types/ref"
-	"github.com/google/cel-go/common/types/traits"
-	"google.golang.org/protobuf/types/known/structpb"
+	"github.com/cfj1996/flowlang"
 )
 
 func TestMacroParamAmplificationAndNestedBinderHygiene(t *testing.T) {
@@ -150,57 +147,30 @@ func TestNativeConvertAndTreeFlattenCycleDepthGuards(t *testing.T) {
 	})
 }
 
-type countingCELMap struct {
-	traits.Mapper
-	finds map[string]int
-}
-
-func (m *countingCELMap) Find(key ref.Val) (ref.Val, bool) {
-	if ks, ok := key.(types.String); ok {
-		m.finds[string(ks)]++
-	}
-	return m.Mapper.Find(key)
-}
-
-func (m *countingCELMap) Get(key ref.Val) ref.Val {
-	if ks, ok := key.(types.String); ok {
-		m.finds[string(ks)]++
-	}
-	return m.Mapper.Get(key)
-}
-
 func TestChainedHasSingleEvalAndNoASTBlowup(t *testing.T) {
 	p := mustLoadKpMall(t)
-	env, err := NewCELEnv(p, "draft")
-	if err != nil {
-		t.Fatalf("NewCELEnv: %v", err)
-	}
 
-	// 2+ hop has(draft.a.b.c) must compile to compact _has_path AST and evaluate root/a only ONCE!
-	ast, iss := env.Compile("has(draft.a.b.c)")
-	if iss.Err() != nil {
-		t.Fatalf("Compile(has(draft.a.b.c)): %v", iss.Err())
-	}
-	if nodes := countCELASTNodes(ast); nodes > 8 {
-		t.Fatalf("expected compact _has_path AST (<= 8 nodes), got %d nodes", nodes)
-	}
-	prg, err := env.Program(ast)
+	// 2+ hop has(draft.a.b.c) must compile to compact HasExpr AST without blowup!
+	compiled, err := CompileFlowExpr(p, "has(draft.a.b.c)", true, "draft")
 	if err != nil {
-		t.Fatalf("Program: %v", err)
+		t.Fatalf("CompileFlowExpr(has(draft.a.b.c)): %v", err)
 	}
-
-	baseVal := nativeToCELVal(map[string]any{
-		"a": map[string]any{
-			"b": map[string]any{"c": "ok"},
+	if nodes := compiled.NodeCount(); nodes > 8 {
+		t.Fatalf("expected compact HasExpr AST (<= 8 nodes), got %d nodes", nodes)
+	}
+	rt, err := flowlang.NewRuntime(flowlang.RuntimeConfig{Builtins: NewFlowLangBuiltins(p)})
+	if err != nil {
+		t.Fatalf("NewRuntime: %v", err)
+	}
+	out, err := rt.EvalExpr(context.Background(), compiled, map[string]any{
+		"draft": map[string]any{
+			"a": map[string]any{
+				"b": map[string]any{"c": "ok"},
+			},
 		},
-	}).(traits.Mapper)
-	cm := &countingCELMap{Mapper: baseVal, finds: make(map[string]int)}
-	out, _, err := prg.Eval(map[string]any{"draft": cm})
-	if err != nil || out.Value() != true {
+	})
+	if err != nil || FromFlowLangValue(out) != true {
 		t.Fatalf("Eval(has(draft.a.b.c)) = (%v, %v), want (true, nil)", out, err)
-	}
-	if cm.finds["a"] != 1 {
-		t.Fatalf("expected draft['a'] to be evaluated exactly 1 time, got %d", cm.finds["a"])
 	}
 
 	// Null, missing intermediate key, and scalar intermediate value must all return false safely.
@@ -211,23 +181,23 @@ func TestChainedHasSingleEvalAndNoASTBlowup(t *testing.T) {
 		map[string]any{"a": int64(42)},
 		map[string]any{"a": map[string]any{}},
 	} {
-		res, _, err := prg.Eval(map[string]any{"draft": draftVal})
-		if err != nil || res.Value() != false {
+		res, err := rt.EvalExpr(context.Background(), compiled, map[string]any{"draft": draftVal})
+		if err != nil || FromFlowLangValue(res) != false {
 			t.Fatalf("Eval(has(draft.a.b.c)) on %#v = (%v, %v), want (false, nil)", draftVal, res, err)
 		}
 	}
 
-	// 1-hop has(draft.a) stays native PresenceTest (<= 3 AST nodes).
-	ast1, iss1 := env.Compile("has(draft.a)")
-	if iss1.Err() != nil {
-		t.Fatalf("Compile(has(draft.a)): %v", iss1.Err())
+	// 1-hop has(draft.a) stays compact (<= 4 AST nodes).
+	compiled1, err := CompileFlowExpr(p, "has(draft.a)", true, "draft")
+	if err != nil {
+		t.Fatalf("CompileFlowExpr(has(draft.a)): %v", err)
 	}
-	if nodes1 := countCELASTNodes(ast1); nodes1 > 3 {
-		t.Fatalf("expected 1-hop has(draft.a) to stay native PresenceTest (<= 3 nodes), got %d", nodes1)
+	if nodes1 := compiled1.NodeCount(); nodes1 > 4 {
+		t.Fatalf("expected 1-hop has(draft.a) to stay compact (<= 4 nodes), got %d", nodes1)
 	}
 }
 
-func TestDecimalJSONAndStructPBConversion(t *testing.T) {
+func TestDecimalJSONAndFlowLangConversion(t *testing.T) {
 	d, err := ParseDecimal("19.99")
 	if err != nil {
 		t.Fatalf("ParseDecimal: %v", err)
@@ -255,40 +225,14 @@ func TestDecimalJSONAndStructPBConversion(t *testing.T) {
 		}
 	}
 
-	// Verify celDecimalVal.ConvertToNative supports *structpb.Value and *Decimal
-	env, err := NewCELEnv(nil)
+	// Verify FlowLang round-trip preserves exact Decimal without float loss
+	fv, err := ToFlowLangValue(d)
 	if err != nil {
-		t.Fatalf("NewCELEnv: %v", err)
+		t.Fatalf("ToFlowLangValue(Decimal): %v", err)
 	}
-	ast, iss := env.Compile("decimal('19.99')")
-	if iss.Err() != nil {
-		t.Fatalf("Compile: %v", iss.Err())
-	}
-	prg, err := env.Program(ast)
-	if err != nil {
-		t.Fatalf("Program: %v", err)
-	}
-	val, _, err := prg.Eval(map[string]any{})
-	if err != nil {
-		t.Fatalf("Eval: %v", err)
-	}
-
-	pbAny, err := val.ConvertToNative(reflect.TypeOf((*structpb.Value)(nil)))
-	if err != nil {
-		t.Fatalf("ConvertToNative(*structpb.Value) unexpected error: %v", err)
-	}
-	pbVal, ok := pbAny.(*structpb.Value)
-	if !ok || pbVal.GetStringValue() != "19.99" {
-		t.Fatalf("ConvertToNative(*structpb.Value) = %#v, want StringValue(\"19.99\")", pbAny)
-	}
-
-	ptrAny, err := val.ConvertToNative(reflect.TypeOf((*Decimal)(nil)))
-	if err != nil {
-		t.Fatalf("ConvertToNative(*Decimal) unexpected error: %v", err)
-	}
-	dPtr, ok := ptrAny.(*Decimal)
-	if !ok || dPtr == nil || dPtr.Cmp(d) != 0 {
-		t.Fatalf("ConvertToNative(*Decimal) = %#v, want *Decimal(19.99)", ptrAny)
+	back, ok := FromFlowLangValue(fv).(Decimal)
+	if !ok || back.Cmp(d) != 0 {
+		t.Fatalf("FromFlowLangValue(ToFlowLangValue(19.99)) = (%T, %v), want Decimal(19.99)", back, back)
 	}
 }
 

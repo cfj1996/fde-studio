@@ -1,115 +1,83 @@
 package main
 
 import (
-	"context"
 	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/cfj1996/fde-studio/hub/internal/approval"
-	"github.com/cfj1996/fde-studio/hub/internal/asset"
 	"github.com/cfj1996/fde-studio/hub/internal/auth"
-	"github.com/cfj1996/fde-studio/hub/internal/celengine"
 	"github.com/cfj1996/fde-studio/hub/internal/control"
-	"github.com/cfj1996/fde-studio/hub/internal/mcp"
-	"github.com/cfj1996/fde-studio/hub/internal/notify"
-	"github.com/cfj1996/fde-studio/hub/internal/pack"
-	"github.com/cfj1996/fde-studio/hub/internal/pipeline"
 	"github.com/cfj1996/fde-studio/hub/internal/security"
 	"github.com/cfj1996/fde-studio/hub/internal/storage"
-	"github.com/cfj1996/fde-studio/hub/internal/workspace"
 	"github.com/redis/go-redis/v9"
 )
 
-// AppConfig configures the complete Enterprise Hub runtime (zero LLM loop, zero container sandbox).
+// AppConfig configures the unified Enterprise Hub runtime (FlowLang + FDE Pack + Auth + Knowledge Base).
 type AppConfig struct {
-	Env                 string // "dev" | "staging" | "prod"
-	ListenAddr          string
-	ResourceURI         string
-	BaseURL             string
-	DatabaseURL         string
-	RedisURL            string
-	AuthEd25519KeyHex   string
-	OpsHubSharedSecret  string
-	SigningSecret       string
-	AdminToken          string
-	OperatorToken       string
-	AuditorToken        string
-	SubmitterToken      string
-	AllowPersonalBYOKey *bool
-	LLMGatewayURL       string
-	LLMGatewayKey       string
-	Issuer              string
-	AuthServers         []string
-	JWKSURL             string
-	KeyProvider         auth.KeyProvider
-	EnvelopeCipher      *security.EnvelopeCipher
-	KEKVersion          string
-	KEK                 []byte
-	StaticSecrets       map[string]string
-	OBOExchanger        auth.OBOTokenExchanger
-	StaticUIDir         string
-	StaticAdminDir      string
-	HTTPClient          *http.Client
-	AuthStore           auth.AuthStore
-	PermissionCache     auth.PermissionCache
-	WorkspaceStore      workspace.WorkspaceStore
-	Broadcaster         workspace.EventBroadcaster
-	ApprovalStore       approval.ApprovalStore
-	AssetStore          asset.AssetStore
-	BlobStore           asset.ObjectBlobStore
-	PackStore           control.PackStore
-	ConnectorStore      control.ConnectorStore
-	UserMappingStore    control.UserMappingStore
-	SubmissionStore     control.SubmissionStore
-	KnowledgeStore      control.KnowledgeStore
-	WidgetBundleStore   control.WidgetBundleStore
-	StudioPolicyStore   control.StudioPolicyStore
-	CronLockStore       notify.CronLockStore
-	Dispatcher          notify.ChannelDispatcher
+	Env                     string // "dev" | "staging" | "prod"
+	ListenAddr              string
+	ResourceURI             string
+	BaseURL                 string
+	DatabaseURL             string
+	RedisURL                string
+	AuthEd25519KeyHex       string
+	OpsHubSharedSecret      string
+	SigningSecret           string
+	AdminToken              string
+	OperatorToken           string
+	AuditorToken            string
+	SubmitterToken          string
+	AllowPersonalBYOKey     *bool
+	LLMGatewayURL           string
+	LLMGatewayKey           string
+	Issuer                  string
+	AuthServers             []string
+	JWKSURL                 string
+	KeyProvider             auth.KeyProvider
+	EnvelopeCipher          *security.EnvelopeCipher
+	KEKVersion              string
+	KEK                     []byte
+	StaticUIDir             string
+	StaticAdminDir          string
+	HTTPClient              *http.Client
+	AuthStore               auth.AuthStore
+	KnowledgeStore          control.KnowledgeStore
+	StudioPolicyStore       control.StudioPolicyStore
 	BizPackTrustedKeys      map[string]ed25519.PublicKey
 	BizPackMinSecurityEpoch int
 	Logger                  *slog.Logger
 	Now                     func() time.Time
 }
 
-// App holds all wired Enterprise Hub subsystems sharing a single pack registry, secret resolver, and stores.
+// App holds all wired unified Enterprise Hub subsystems.
 type App struct {
 	Config         AppConfig
 	Logger         *slog.Logger
 	Sanitizer      *security.Sanitizer
-	CEL            *celengine.Engine
 	EnvelopeCipher *security.EnvelopeCipher
-	SecretResolver *auth.EncryptedSecretResolver
 	AuthStore      auth.AuthStore
 	AccountService *auth.AccountService
 	SessionManager *auth.SessionManager
 	AuthHTTP       *auth.AuthHTTPHandler
 	Verifier       *auth.Verifier
-	DownstreamAuth auth.DownstreamAuthProvider
-	Permissions    *auth.PermissionClient
-	Resilience     *pipeline.ResilienceManager
-	Executor       *pipeline.Executor
-	PackBridge     *packStoreRegistryBridge
-	WorkspaceBus   *workspace.StateBus
-	ApprovalStore  approval.ApprovalStore
-	ApprovalEngine *approval.Engine
-	AssetService   *asset.Service
-	BlobStore      asset.ObjectBlobStore
-	MCPServer      *mcp.Server
 	ControlAPI     *control.API
 	BizRuntime     *hubBizRuntime
-	Scheduler      *notify.Scheduler
 	Postgres       *storage.PostgresStores
 	RedisClient    redis.UniversalClient
 	handler        http.Handler
 }
 
-// Close releases background resources such as PostgreSQL connection pools.
+// Close releases background resources such as PostgreSQL and Redis pools.
 func (a *App) Close() {
 	if a != nil && a.Postgres != nil {
 		a.Postgres.Close()
@@ -119,10 +87,92 @@ func (a *App) Close() {
 	}
 }
 
-// BuildApp wires the complete Enterprise Hub runtime with strict zero-LLM-loop, zero-sandbox boundaries.
+// Handler returns the root HTTP handler with CORS and /hub/api prefix support.
+func (a *App) Handler() http.Handler { return a.handler }
+
+// BuildApp wires the unified Enterprise Hub runtime.
 func BuildApp(cfg AppConfig) (*App, error) {
+	normalizeAppConfig(&cfg)
+
+	sanitizer := security.NewSanitizer()
+	logger := cfg.Logger
+	if logger == nil {
+		baseHandler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
+		logger = slog.New(security.NewSanitizingSlogHandler(baseHandler, sanitizer))
+	}
+
+	envelopeCipher, err := initEnvelopeCipher(cfg)
+	if err != nil {
+		return nil, err
+	}
+	authStore, rateLimiter, redisClient, err := initAuthAndRedis(cfg)
+	if err != nil {
+		return nil, err
+	}
+	httpClient := cfg.HTTPClient
+	if httpClient == nil {
+		httpClient = security.NewSSRFProtectedHTTPClient(security.SSRFClientConfig{
+			Timeout:              15 * time.Second,
+			AllowPrivateForTests: strings.EqualFold(cfg.Env, "dev"),
+		})
+	}
+	verifier, err := initOAuthVerifier(cfg, httpClient, authStore)
+	if err != nil {
+		return nil, err
+	}
+	pgStores, err := initPostgresStores(&cfg)
+	if err != nil {
+		return nil, err
+	}
+	accountSvc, sessionMgr, authHTTP, compositeAuth, err := initIdentityAndControlAuth(cfg, pgStores, authStore, rateLimiter)
+	if err != nil {
+		return nil, err
+	}
+	knowledgeStore, policyStore := initControlStores(cfg)
+
+	controlAPI, err := control.NewAPI(control.Config{
+		HubEnv:              cfg.Env,
+		Authenticator:       compositeAuth,
+		KnowledgeStore:      knowledgeStore,
+		StudioPolicyStore:   policyStore,
+		AllowPersonalBYOKey: cfg.AllowPersonalBYOKey,
+		LLMGatewayURL:       cfg.LLMGatewayURL,
+		LLMGatewayKey:       cfg.LLMGatewayKey,
+		LLMHTTPClient:       httpClient,
+		Sanitizer:           sanitizer,
+		Now:                 cfg.Now,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("hub: init control api: %w", err)
+	}
+
+	bizRt, err := initHubBizRuntime(cfg, pgStores, envelopeCipher, compositeAuth, sessionMgr)
+	if err != nil {
+		return nil, err
+	}
+
+	app := &App{
+		Config:         cfg,
+		Logger:         logger,
+		Sanitizer:      sanitizer,
+		EnvelopeCipher: envelopeCipher,
+		AuthStore:      authStore,
+		AccountService: accountSvc,
+		SessionManager: sessionMgr,
+		AuthHTTP:       authHTTP,
+		Verifier:       verifier,
+		ControlAPI:     controlAPI,
+		BizRuntime:     bizRt,
+		Postgres:       pgStores,
+		RedisClient:    redisClient,
+	}
+	app.handler = withStudioCORS(app.buildMux())
+	return app, nil
+}
+
+func normalizeAppConfig(cfg *AppConfig) {
 	if strings.TrimSpace(cfg.Env) == "" {
-		cfg.Env = pack.EnvDev
+		cfg.Env = "dev"
 	}
 	if strings.TrimSpace(cfg.ListenAddr) == "" {
 		cfg.ListenAddr = ":8080"
@@ -141,257 +191,56 @@ func BuildApp(cfg AppConfig) (*App, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-
-	sanitizer := security.NewSanitizer()
-	logger := cfg.Logger
-	if logger == nil {
-		baseHandler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
-		logger = slog.New(security.NewSanitizingSlogHandler(baseHandler, sanitizer))
-	}
-
-	celEng, err := celengine.NewEngine()
-	if err != nil {
-		return nil, fmt.Errorf("hub: init cel engine: %w", err)
-	}
-
-	envelopeCipher, err := initEnvelopeCipher(cfg)
-	if err != nil {
-		return nil, err
-	}
-
-	encSecrets := auth.NewEncryptedSecretResolver(envelopeCipher, nil)
-	var secretResolver auth.SecretResolver = encSecrets
-	if len(cfg.StaticSecrets) > 0 {
-		secretResolver = &chainSecretResolver{
-			primary:  encSecrets,
-			fallback: auth.NewStaticSecretResolver(cfg.StaticSecrets),
-		}
-	}
-
-	authStore, rateLimiter, redisClient, err := initAuthAndRedis(cfg)
-	if err != nil {
-		return nil, err
-	}
-
-	httpClient := cfg.HTTPClient
-	if httpClient == nil {
-		httpClient = security.NewSSRFProtectedHTTPClient(security.SSRFClientConfig{
-			Timeout:              pack.MaxPipelineTimeout,
-			AllowPrivateForTests: strings.EqualFold(cfg.Env, pack.EnvDev),
-		})
-	}
-
-	verifier, err := initOAuthVerifier(cfg, httpClient, authStore)
-	if err != nil {
-		return nil, err
-	}
-
-	downstreamAuth := auth.NewDownstreamAuthProvider(auth.DownstreamAuthConfig{
-		Store:        authStore,
-		Secrets:      secretResolver,
-		OBOExchanger: cfg.OBOExchanger,
-		Now:          cfg.Now,
-	})
-
-	permCache := cfg.PermissionCache
-	if permCache == nil {
-		permCache = auth.NewInMemoryPermissionCache()
-	}
-	permClient := auth.NewPermissionClient(httpClient, celEng, downstreamAuth, permCache)
-
-	pgStores, err := initPostgresStores(&cfg)
-	if err != nil {
-		return nil, err
-	}
-	cleanupOnErr := func(e error) (*App, error) {
-		if pgStores != nil {
-			pgStores.Close()
-		}
-		return nil, e
-	}
-
-	packBridge := newPackStoreRegistryBridge(cfg.PackStore)
-	connectorStore, userMappingStore, submissionStore, knowledgeStore, widgetStore, policyStore := initControlStores(cfg)
-
-	connectorResolver := pipeline.ConnectorResolverFunc(func(ctx context.Context, connectorID string) (pack.SystemConnector, bool) {
-		rec, err := connectorStore.GetConnector(ctx, connectorID)
-		if err != nil || rec == nil {
-			return pack.SystemConnector{}, false
-		}
-		return rec.Connector, true
-	})
-
-	resilience := pipeline.NewResilienceManager(cfg.Now)
-	executor := pipeline.NewExecutorWithConfig(celEng, httpClient, downstreamAuth, pipeline.ExecutorConfig{
-		LocalDevMode:         false,
-		Now:                  cfg.Now,
-		Resilience:           resilience,
-		PackResolver:         packBridge,
-		PermissionAuthorizer: pipeline.NewPermissionClientAuthorizer(permClient, connectorResolver),
-		ConnectorResolver:    connectorResolver,
-		MaxCrossPackDepth:    pipeline.DefaultMaxCrossPackDepth,
-	})
-
-	wsStore := cfg.WorkspaceStore
-	if wsStore == nil {
-		wsStore = workspace.NewInMemoryWorkspaceStore()
-	}
-	broadcaster := cfg.Broadcaster
-	if broadcaster == nil {
-		broadcaster = workspace.NewInMemoryBroadcaster()
-	}
-	wsBus := workspace.NewStateBus(wsStore, broadcaster, celEng)
-
-	approvalStore := cfg.ApprovalStore
-	if approvalStore == nil {
-		approvalStore = approval.NewInMemoryApprovalStore()
-	}
-	approvalEngine, err := approval.NewEngine(approval.EngineConfig{
-		Store:           approvalStore,
-		WorkspaceBus:    wsBus,
-		CEL:             celEng,
-		Verifier:        verifier,
-		Permissions:     permClient,
-		Executor:        &pipelineWriteExecutor{exec: executor},
-		Packs:           packBridge,
-		Sanitizer:       sanitizer,
-		ApprovalBaseURL: cfg.BaseURL + "/h5/approvals",
-	})
-	if err != nil {
-		return cleanupOnErr(fmt.Errorf("hub: init approval engine: %w", err))
-	}
-
-	blobStore := cfg.BlobStore
-	if blobStore == nil {
-		blobStore = asset.NewInMemoryBlobStore(cfg.BaseURL, cfg.SigningSecret, cfg.Now)
-	}
-	assetStore := cfg.AssetStore
-	if assetStore == nil {
-		assetStore = asset.NewInMemoryAssetStoreWithClock(cfg.Now)
-	}
-	assetService := buildAssetService(assetStore, blobStore, httpClient, downstreamAuth, packBridge, verifier, approvalEngine, cfg.Now)
-
-	wsBaseURL := httpToWSBaseURL(cfg.BaseURL) + "/api/v1"
-	mcpServer := mcp.NewServer(mcp.Deps{
-		Registry:          packBridge,
-		Verifier:          verifier,
-		Permissions:       permClient,
-		CEL:               celEng,
-		Executor:          executor,
-		WorkspaceBus:      wsBus,
-		ApprovalEngine:    approvalEngine,
-		KnowledgeStore:    knowledgeStore,
-		ConnectorResolver: connectorResolver,
-		Sanitizer:         sanitizer,
-		HostedH5BaseURL:   cfg.BaseURL + "/h5",
-		WSBaseURL:         wsBaseURL,
-		SigningSecret:     cfg.SigningSecret,
-		Now:               cfg.Now,
-	})
-
-	accountSvc, sessionMgr, authHTTP, compositeAuth, err := initIdentityAndControlAuth(cfg, pgStores, authStore, rateLimiter)
-	if err != nil {
-		return cleanupOnErr(err)
-	}
-
-	controlAPI, err := control.NewAPI(control.Config{
-		HubEnv:              cfg.Env,
-		Authenticator:       compositeAuth,
-		PackStore:           packBridge,
-		ConnectorStore:      connectorStore,
-		UserMappingStore:    userMappingStore,
-		SubmissionStore:     submissionStore,
-		KnowledgeStore:      knowledgeStore,
-		WidgetBundleStore:   widgetStore,
-		StudioPolicyStore:   policyStore,
-		AuthStore:           authStore,
-		ApprovalEngine:      approvalEngine,
-		ApprovalStore:       approvalStore,
-		PermissionClient:    permClient,
-		EnvelopeCipher:      envelopeCipher,
-		SecretResolver:      encSecrets,
-		Resilience:          resilience,
-		Sanitizer:           sanitizer,
-		SigningSecret:       cfg.SigningSecret,
-		AllowPersonalBYOKey: cfg.AllowPersonalBYOKey,
-		LLMGatewayURL:       cfg.LLMGatewayURL,
-		LLMGatewayKey:       cfg.LLMGatewayKey,
-		Now:                 cfg.Now,
-	})
-	if err != nil {
-		return cleanupOnErr(fmt.Errorf("hub: init control plane api: %w", err))
-	}
-
-	dispatcher := cfg.Dispatcher
-	if dispatcher == nil {
-		dispatcher = loggingChannelDispatcher{logger: logger}
-	}
-	lockStore := cfg.CronLockStore
-	if lockStore == nil {
-		lockStore = notify.NewInMemoryCronLockStoreWithClock(cfg.Now)
-	}
-	scheduler, err := notify.NewScheduler(notify.SchedulerConfig{
-		Packs:            packBridge,
-		Executor:         executor,
-		CEL:              celEng,
-		WorkspaceBus:     wsBus,
-		Dispatcher:       dispatcher,
-		LockStore:        lockStore,
-		WorkspaceBaseURL: cfg.BaseURL + "/h5",
-		Now:              cfg.Now,
-	})
-	if err != nil {
-		return cleanupOnErr(fmt.Errorf("hub: init notify scheduler: %w", err))
-	}
-
-	bizRT, err := initHubBizRuntime(cfg, pgStores, envelopeCipher, compositeAuth, sessionMgr)
-	if err != nil {
-		return cleanupOnErr(err)
-	}
-
-	app := &App{
-		Config:         cfg,
-		Logger:         logger,
-		Sanitizer:      sanitizer,
-		CEL:            celEng,
-		EnvelopeCipher: envelopeCipher,
-		SecretResolver: encSecrets,
-		AuthStore:      authStore,
-		AccountService: accountSvc,
-		SessionManager: sessionMgr,
-		AuthHTTP:       authHTTP,
-		Verifier:       verifier,
-		DownstreamAuth: downstreamAuth,
-		Permissions:    permClient,
-		Resilience:     resilience,
-		Executor:       executor,
-		PackBridge:     packBridge,
-		WorkspaceBus:   wsBus,
-		ApprovalStore:  approvalStore,
-		ApprovalEngine: approvalEngine,
-		AssetService:   assetService,
-		BlobStore:      blobStore,
-		MCPServer:      mcpServer,
-		ControlAPI:     controlAPI,
-		BizRuntime:     bizRT,
-		Scheduler:      scheduler,
-		Postgres:       pgStores,
-		RedisClient:    redisClient,
-	}
-	app.handler = withStudioCORS(app.buildMux())
-	return app, nil
 }
 
-// NewHandler builds an Enterprise Hub App and returns its root http.Handler.
-func NewHandler(cfg AppConfig) (http.Handler, error) {
-	app, err := BuildApp(cfg)
-	if err != nil {
-		return nil, err
+// ValidateHubStartupConfig refuses silent in-memory fallback in non-demo staging/prod environments.
+func ValidateHubStartupConfig(cfg AppConfig, demoMode bool) error {
+	mode := strings.ToLower(strings.TrimSpace(cfg.Env))
+	if demoMode || mode == "dev" || mode == "test" {
+		return nil
 	}
-	return app.Handler(), nil
+	return storage.ValidateProductionStorageConfig(storage.ProductionStorageConfig{
+		Mode:           cfg.Env,
+		PostgresDSN:    cfg.DatabaseURL,
+		RedisAddr:      cfg.RedisURL,
+		SigningKeyPath: cfg.AuthEd25519KeyHex,
+	})
 }
 
-// Handler returns the wired root http.Handler for the Enterprise Hub.
-func (a *App) Handler() http.Handler {
-	return a.handler
+func randomHexString(nBytes int) string {
+	buf := make([]byte, nBytes)
+	_, _ = io.ReadFull(rand.Reader, buf)
+	return hex.EncodeToString(buf)
+}
+
+func extractRequestBearer(r *http.Request) (string, error) {
+	raw := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(raw) >= 7 && strings.EqualFold(raw[:7], "Bearer ") {
+		tok := strings.TrimSpace(raw[7:])
+		if tok != "" {
+			return tok, nil
+		}
+	}
+	return "", errors.New("missing bearer token")
+}
+
+func writeAppJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func spaFileServer(dir string) http.Handler {
+	fsys := http.Dir(dir)
+	fileSrv := http.FileServer(fsys)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		clean := filepath.Clean("/" + strings.TrimPrefix(r.URL.Path, "/"))
+		if clean != "/" {
+			if st, err := os.Stat(filepath.Join(dir, clean)); err == nil && !st.IsDir() {
+				fileSrv.ServeHTTP(w, r)
+				return
+			}
+		}
+		http.ServeFile(w, r, filepath.Join(dir, "index.html"))
+	})
 }

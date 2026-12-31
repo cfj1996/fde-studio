@@ -142,19 +142,29 @@ export function I18nProvider({ children, defaultLocale }: I18nProviderProps) {
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }
 
+const FALLBACK_I18N: Record<Locale, I18nContextValue> = {
+  'zh-CN': {
+    locale: 'zh-CN',
+    setLocale: setActiveLocale,
+    toggleLocale: () => setActiveLocale('en-US'),
+    t: (key, params) => t(key, params, 'zh-CN'),
+  },
+  'en-US': {
+    locale: 'en-US',
+    setLocale: setActiveLocale,
+    toggleLocale: () => setActiveLocale('zh-CN'),
+    t: (key, params) => t(key, params, 'en-US'),
+  },
+};
+
 export function useI18n(): I18nContextValue {
   const ctx = useContext(I18nContext);
   if (ctx) return ctx;
 
-  // Fallback for standalone component rendering without provider
+  // Fallback for standalone component rendering without provider (stable reference per locale)
   const active = readStoredLocale();
   moduleLocale = active;
-  return {
-    locale: active,
-    setLocale: setActiveLocale,
-    toggleLocale: () => setActiveLocale(active === 'zh-CN' ? 'en-US' : 'zh-CN'),
-    t: (key, params) => t(key, params, active),
-  };
+  return FALLBACK_I18N[active];
 }
 
 export function LanguageSwitcher({ className }: { className?: string }) {

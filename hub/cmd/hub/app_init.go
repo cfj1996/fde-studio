@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cfj1996/fde-studio/hub/internal/approval"
-	"github.com/cfj1996/fde-studio/hub/internal/asset"
 	"github.com/cfj1996/fde-studio/hub/internal/auth"
 	"github.com/cfj1996/fde-studio/hub/internal/control"
 	"github.com/cfj1996/fde-studio/hub/internal/security"
@@ -122,29 +120,11 @@ func initPostgresStores(cfg *AppConfig) (*storage.PostgresStores, error) {
 		return nil, fmt.Errorf("hub: apply postgres schema: %w", err)
 	}
 	pgStores := storage.NewPostgresStores(pool, cfg.Env)
-	if cfg.PackStore == nil {
-		cfg.PackStore = pgStores.Packs
-	}
-	if cfg.ConnectorStore == nil {
-		cfg.ConnectorStore = pgStores.Connectors
-	}
-	if cfg.UserMappingStore == nil {
-		cfg.UserMappingStore = pgStores.UserMappings
-	}
-	if cfg.SubmissionStore == nil {
-		cfg.SubmissionStore = pgStores.Submissions
-	}
 	if cfg.KnowledgeStore == nil {
 		cfg.KnowledgeStore = pgStores.Knowledge
 	}
-	if cfg.WidgetBundleStore == nil {
-		cfg.WidgetBundleStore = pgStores.Widgets
-	}
 	if cfg.StudioPolicyStore == nil {
 		cfg.StudioPolicyStore = pgStores.Policies
-	}
-	if cfg.ApprovalStore == nil {
-		cfg.ApprovalStore = approval.NewPostgresRedisApprovalStore(pool, nil, "")
 	}
 	return pgStores, nil
 }
@@ -220,33 +200,10 @@ func initIdentityAndControlAuth(
 	return accountSvc, sessionMgr, authHTTP, compositeAuth, nil
 }
 
-func initControlStores(cfg AppConfig) (
-	control.ConnectorStore,
-	control.UserMappingStore,
-	control.SubmissionStore,
-	control.KnowledgeStore,
-	control.WidgetBundleStore,
-	control.StudioPolicyStore,
-) {
-	connectorStore := cfg.ConnectorStore
-	if connectorStore == nil {
-		connectorStore = control.NewInMemoryConnectorStore()
-	}
-	userMappingStore := cfg.UserMappingStore
-	if userMappingStore == nil {
-		userMappingStore = control.NewInMemoryUserMappingStore()
-	}
-	submissionStore := cfg.SubmissionStore
-	if submissionStore == nil {
-		submissionStore = control.NewInMemorySubmissionStore()
-	}
+func initControlStores(cfg AppConfig) (control.KnowledgeStore, control.StudioPolicyStore) {
 	knowledgeStore := cfg.KnowledgeStore
 	if knowledgeStore == nil {
 		knowledgeStore = control.NewInMemoryKnowledgeStore()
-	}
-	widgetStore := cfg.WidgetBundleStore
-	if widgetStore == nil {
-		widgetStore = control.NewInMemoryWidgetBundleStore()
 	}
 	policyStore := cfg.StudioPolicyStore
 	if policyStore == nil {
@@ -255,53 +212,8 @@ func initControlStores(cfg AppConfig) (
 			allow = *cfg.AllowPersonalBYOKey
 		}
 		policyStore = control.NewInMemoryStudioPolicyStore(&control.StudioPolicy{
-			PolicyID:            "default",
 			AllowPersonalBYOKey: allow,
 		})
 	}
-	return connectorStore, userMappingStore, submissionStore, knowledgeStore, widgetStore, policyStore
-}
-
-func buildAssetService(
-	assetStore asset.AssetStore,
-	blobStore asset.ObjectBlobStore,
-	httpClient *http.Client,
-	downstreamAuth auth.DownstreamAuthProvider,
-	packBridge *packStoreRegistryBridge,
-	verifier *auth.Verifier,
-	approvalEngine *approval.Engine,
-	now func() time.Time,
-) *asset.Service {
-	return asset.NewService(asset.ServiceConfig{
-		AssetStore:     assetStore,
-		BlobStore:      blobStore,
-		HTTPClient:     httpClient,
-		DownstreamAuth: downstreamAuth,
-		PackResolver:   packBridge.GetActivePack,
-		PrincipalResolver: func(r *http.Request) (*auth.Principal, error) {
-			bearer, err := extractRequestBearer(r)
-			if err != nil {
-				return nil, err
-			}
-			return verifier.VerifyMCPToken(r.Context(), bearer)
-		},
-		ApproverAuthorizer: func(ctx context.Context, ref *asset.AssetRef, viewer *auth.Principal) bool {
-			if ref == nil || viewer == nil {
-				return false
-			}
-			plans, err := approvalEngine.ListPendingForApprover(ctx, nil)
-			if err != nil {
-				return false
-			}
-			for _, pl := range plans {
-				if pl.WorkspaceID == ref.WorkspaceID {
-					if _, err := approvalEngine.GetFrozenSnapshot(ctx, pl.ChangeID, viewer); err == nil {
-						return true
-					}
-				}
-			}
-			return false
-		},
-		Now: now,
-	})
+	return knowledgeStore, policyStore
 }

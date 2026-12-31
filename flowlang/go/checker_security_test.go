@@ -619,7 +619,7 @@ flow good_purge {
 			"triple": {
 				Name: "triple", MinArgs: 1, MaxArgs: 1, CostPerCall: 2,
 				CheckTypes: func(args []*Type) (*Type, error) { return IntType(), nil },
-				Eval: func(_ *evalContext, args []Value) (Value, error) {
+				Eval: func(_ *EvalContext, args []Value) (Value, error) {
 					return IntValue(args[0].Int * 3), nil
 				},
 			},

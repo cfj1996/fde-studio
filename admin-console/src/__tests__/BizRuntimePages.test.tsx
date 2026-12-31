@@ -244,8 +244,8 @@ describe('BizAuditPage — dual identity, readback status, filtering & detail dr
   }, 15000);
 });
 
-describe('App HubTabRouter — navigates all 4 BizPack v0.2 workspaces', () => {
-  it('switches across BizPack v0.2 tabs cleanly', async () => {
+describe('App HubTabRouter — navigates unified FDE Hub workspaces', () => {
+  it('switches across BizPack runtime tabs cleanly', async () => {
     const controlClient = createControlClient({ mode: 'demo', initialHubEnv: 'prod' });
     const bizClient = createBizRuntimeClient({ mode: 'demo' });
 
@@ -255,7 +255,7 @@ describe('App HubTabRouter — navigates all 4 BizPack v0.2 workspaces', () => {
     const nav = container.querySelector('.sidebar-nav') as HTMLElement;
     expect(nav).not.toBeNull();
 
-    expect(await screen.findByText('业务包与灰度发布（BizPack v0.2）')).toBeInTheDocument();
+    expect(await screen.findByText('业务包与灰度发布')).toBeInTheDocument();
 
     fireEvent.click(within(nav).getByText('生产环境与 OAuth'));
     expect(await screen.findByText('生产环境严禁手填员工 Token')).toBeInTheDocument();
@@ -267,7 +267,7 @@ describe('App HubTabRouter — navigates all 4 BizPack v0.2 workspaces', () => {
     expect(await screen.findByText(/两阶段不可变审计日志/)).toBeInTheDocument();
   }, 15000);
 
-  it('preserves legacy App topbar badges and legacy tab navigation after HubTabRouter extraction', async () => {
+  it('preserves topbar badges and shared Knowledge/Identity tabs', async () => {
     const { setActiveLocale } = await import('../i18n');
     setActiveLocale('en-US');
     try {
@@ -281,14 +281,11 @@ describe('App HubTabRouter — navigates all 4 BizPack v0.2 workspaces', () => {
       expect(screen.getByTestId('topbar-cb-health')).toHaveTextContent('Circuit Breakers: 1 OPEN');
       expect(screen.getByTestId('topbar-connection-mode')).toHaveTextContent('Demo Fallback');
 
-      fireEvent.click(within(nav).getByText('Packs & Releases'));
-      expect(await screen.findByText(/Packs & Release Governance/i)).toBeInTheDocument();
+      fireEvent.click(within(nav).getByText('Rule Knowledge Base'));
+      expect(await screen.findByText(/Governed Rule Knowledge Base/i)).toBeInTheDocument();
 
       fireEvent.click(within(nav).getByText('Identity & Platform Ops'));
       expect(await screen.findByText(/Identity Mapping & Platform Ops/i)).toBeInTheDocument();
-
-      fireEvent.click(within(nav).getByText('Audit, Locks & Kill-Switch'));
-      expect(await screen.findByText(/Audit, Manual Review & 3-Level Kill-Switch/i)).toBeInTheDocument();
     } finally {
       setActiveLocale('zh-CN');
     }

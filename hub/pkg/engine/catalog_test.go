@@ -13,9 +13,6 @@ import (
 	"time"
 
 	"github.com/cfj1996/fde-studio/hub/pkg/bizpack"
-	"github.com/google/cel-go/common/types"
-	"github.com/google/cel-go/common/types/ref"
-	"github.com/google/cel-go/common/types/traits"
 )
 
 type staticKillSwitch struct {
@@ -553,23 +550,6 @@ func summaryIDs(items []OperationSummary) []string {
 	return ids
 }
 
-type badSizeLister struct{ traits.Lister }
-
-func (badSizeLister) Size() ref.Val  { return types.Int(-1) }
-func (badSizeLister) Type() ref.Type { return types.ListType }
-func (badSizeLister) Value() any     { return nil }
-
-type badSizeMapper struct{ traits.Mapper }
-
-func (badSizeMapper) Size() ref.Val  { return types.Int(-2) }
-func (badSizeMapper) Type() ref.Type { return types.MapType }
-func (badSizeMapper) Value() any     { return nil }
-
-var (
-	_ traits.Lister = badSizeLister{}
-	_ traits.Mapper = badSizeMapper{}
-)
-
 type spyKillSwitch struct {
 	mode    KillSwitchMode
 	byOpID  map[string]KillSwitchMode
@@ -603,7 +583,7 @@ func TestCELEvaluatorEdgeCasesAndRealTimeout(t *testing.T) {
 			t.Fatalf("Eval(oversized) expected error, got nil")
 		}
 
-		// CEL reserved words in vars map must not break compilation.
+		// Reserved words in vars map must not break compilation.
 		got, err := ev.Eval(ctx, `x + 1`, map[string]any{
 			"x":     int64(41),
 			"true":  "ignored",
@@ -637,7 +617,7 @@ func TestCELEvaluatorEdgeCasesAndRealTimeout(t *testing.T) {
 		}
 	})
 
-	t.Run("cel_val_to_go_types_and_guards", func(t *testing.T) {
+	t.Run("flowlang_val_to_go_types_and_guards", func(t *testing.T) {
 		ev, err := NewCELEvaluator(pack, 50*time.Millisecond, 100000)
 		if err != nil {
 			t.Fatalf("NewCELEvaluator failed: %v", err)
@@ -646,14 +626,13 @@ func TestCELEvaluatorEdgeCasesAndRealTimeout(t *testing.T) {
 		if v, err := ev.Eval(ctx, `null`, nil); err != nil || v != nil {
 			t.Fatalf("Eval(null) = (%v, %v), want (nil, nil)", v, err)
 		}
-		if v, err := ev.Eval(ctx, `b'abc'`, nil); err != nil || !reflect.DeepEqual(v, []byte("abc")) {
-			t.Fatalf("Eval(b'abc') = (%#v, %v), want ([]byte(\"abc\"), nil)", v, err)
+		if v, err := ev.Eval(ctx, `int('42')`, nil); err != nil || v != int64(42) {
+			t.Fatalf("Eval(int('42')) = (%T %v, %v), want (int64 42, nil)", v, v, err)
 		}
-		if v, err := ev.Eval(ctx, `uint(42)`, nil); err != nil || v != uint64(42) {
-			t.Fatalf("Eval(uint(42)) = (%T %v, %v), want (uint64 42, nil)", v, v, err)
-		}
-		if v, err := ev.Eval(ctx, `3.5`, nil); err != nil || v != float64(3.5) {
-			t.Fatalf("Eval(3.5) = (%T %v, %v), want (float64 3.5, nil)", v, v, err)
+		if v, err := ev.Eval(ctx, `3.5`, nil); err != nil {
+			t.Fatalf("Eval(3.5) failed: %v", err)
+		} else if dec, ok := v.(bizpack.Decimal); !ok || dec.String() != "3.5" {
+			t.Fatalf("Eval(3.5) = (%T %v), want exact bizpack.Decimal(3.5)", v, v)
 		}
 		nested, err := ev.Eval(ctx, `{'items': [decimal('12.34')]}`, nil)
 		if err != nil {
@@ -672,17 +651,13 @@ func TestCELEvaluatorEdgeCasesAndRealTimeout(t *testing.T) {
 			t.Fatalf("nested decimal = (%T %v), want bizpack.Decimal(12.34)", items[0], items[0])
 		}
 
-		if _, err := celValToGo(types.NewErr("boom_cel")); err == nil || !strings.Contains(err.Error(), "boom_cel") {
-			t.Fatalf("celValToGo(Err) = %v, want error containing boom_cel", err)
+		// Deep nesting (> 64) rejected cleanly during normalization
+		deep := map[string]any{"leaf": "v"}
+		for i := 0; i < 70; i++ {
+			deep = map[string]any{"child": deep}
 		}
-		if _, err := celValToGo(types.NewUnknown(1, nil)); err == nil {
-			t.Fatalf("celValToGo(Unknown) expected error, got nil")
-		}
-		if _, err := celValToGo(badSizeLister{}); err == nil {
-			t.Fatalf("celValToGo(negative size lister) expected error, got nil")
-		}
-		if _, err := celValToGo(badSizeMapper{}); err == nil {
-			t.Fatalf("celValToGo(negative size mapper) expected error, got nil")
+		if _, err := ev.Eval(ctx, `d`, map[string]any{"d": deep}); err == nil {
+			t.Fatalf("Eval(70-deep map) expected nesting depth error, got nil")
 		}
 	})
 
