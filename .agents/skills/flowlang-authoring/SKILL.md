@@ -1,0 +1,78 @@
+---
+name: "flowlang-authoring"
+description: "Author, validate, and debug FlowLang v1 declarative API contracts (.api), orchestration flows (.flow), and pure guardrail expressions using the flowlang compiler-in-the-loop workflow."
+metadata:
+  author: "fde-studio"
+  version: "1.0.0"
+---
+
+# FlowLang v1 Authoring Skill
+
+Whenever you create, edit, review, or debug **`.api`**, **`.flow`**, or **FlowLang pure expressions** (including FDE Pack guardrails, read aggregations, write approval flows, or `/studio/v2/flowlang/protocol` payloads), follow this workflow strictly.
+
+---
+
+## 1. Ironclad Syntax Rules (Prevent JS / TS / CEL Hallucinations)
+
+1. **Block syntax for `fetch`, NEVER parentheses**:
+   - ✅ `fetch orders = mall.orders.list { with { status: input.status } }`
+   - ❌ `fetch orders = mall.orders.list(status: input.status)`
+2. **Pure declarative ONLY — NO scripts, loops, pipes, or arrow functions**:
+   - ❌ Never write `for`, `while`, `if (...) { ... }`, `|>`, or `x => x.id`.
+   - ✅ Use `for_each_batch { ... }`, `when: cond`, `cond ? a : b`, `view` clauses (`where`, `attach`, `attach_many`, `derive`, `select`, `omit`, `distinct`, `sort`, `take`), and bounded comprehensions (`xs.all(x, cond)`, `xs.exists(x, cond)`, `xs.filter(x, cond)`, `xs.map(x, expr)`).
+3. **Zero environment secrets or URLs in `.api`**:
+   - ❌ Never put `base_url`, `token`, `secret`, `api_key`, or `password` inside `connector { ... }` (`E_SEC_ENV_LEAK`).
+   - ✅ Declare only `protocol`, optional `envelope`, and optional `pagination` blocks.
+4. **Strict null safety**:
+   - Never dereference `T?` with `.field` (`E_NULLABLE_DEREF`) or pass `T?` into required `T` (`E_NULLABLE_ASSIGN`).
+   - ✅ Use `obj?.field ?? "fallback"`, `coalesce(a, b)`, `has(a.b.c)`, or `(xs ?? []).all(...)`.
+5. **Bounded I/O & single write boundary**:
+   - One `flow` per `.flow` file, and at most ONE top-level `commit { call: <write_ep> with { ... } }` block.
+   - `fetch` may ONLY call `effect: read` endpoints; `commit` may ONLY call `effect: write` endpoints (`E_SEC_EFFECT`).
+   - Every `paginate` must declare `max_pages`; every `for_each_batch` must declare `batch_size` and `max_batches` (`E_BUDGET_UNBOUNDED`).
+   - `fetch` `on_error` accepts ONLY `fail` or `null`.
+6. **Taint protection**:
+   - Any field annotated `@pii` or `@confidential` must either be removed via `omit [field]` or sanitized via `mask()`, `mask_phone()`, or `mask_email()` before reaching `output` (`E_SEC_TAINT_EXPOSED`).
+7. **Money precision**:
+   - Always use `decimal` (or integer fen + `decimal` conversion) for prices and amounts; never rely on binary float rounding.
+
+---
+
+## 2. Mandatory Compiler-in-the-Loop Workflow
+
+Never deliver an unchecked `.api`, `.flow`, or expression. Always run the built-in zero-dependency CLI to verify before finishing:
+
+```bash
+# 1. Validate a .api contract
+(cd flowlang/go && go run ./cmd/flowlang check /abs/or/rel/path/to/service.api)
+
+# 2. Validate & statically type/security-check a .flow (auto-loads relative ./xxx.api imports)
+(cd flowlang/go && go run ./cmd/flowlang check --require-docs /abs/or/rel/path/to/my.flow)
+
+# 3. Inspect deterministic ExecutionPlan (stages, worst-case read/write budget, digest)
+(cd flowlang/go && go run ./cmd/flowlang plan /abs/or/rel/path/to/my.flow)
+
+# 4. Validate & evaluate a standalone pure expression
+(cd flowlang/go && go run ./cmd/flowlang eval \
+  --expr 'items.all(i, i.sale_price >= i.cost_price * 0.8)' \
+  --env '{"items":"list<{sale_price:decimal,cost_price:decimal}>"}' \
+  --vars '{"items":[{"sale_price":"16.0","cost_price":"20.0"}]}' \
+  --expected bool)
+```
+
+If a command exits non-zero:
+1. Read every diagnostic's `code`, `span` (`file:line:col`), `message`, and `help`.
+2. Look up the exact fix in `references/error-fixes.md` (or `flowlang/docs/builtins-and-errors.md`).
+3. Patch the source and re-run until `exit 0` with zero `severity: "error"` diagnostics.
+
+---
+
+## 3. References (Read On Demand)
+
+- Compact 1-page syntax & builtins card: `references/cheatsheet.md`
+- Diagnostic error code → fix playbook: `references/error-fixes.md`
+- Full authoritative docs & compile-tested recipes in repo:
+  - `flowlang/docs/syntax.md`
+  - `flowlang/docs/builtins-and-errors.md`
+  - `flowlang/docs/recipes.md`
+  - `flowlang/spec/llm-system-prompt.md` (compact system prompt for FDE Studio Dev Assistant)

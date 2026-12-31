@@ -1,0 +1,307 @@
+# FlowLang v1 黄金范例集（Golden Recipes）
+
+> 本文档中所有 `flowlang-api:*`、`flowlang-flow:*` 与 `flowlang-expr` 代码块均由 [`flowlang/go/docs_examples_test.go`](../go/docs_examples_test.go) 在 `go test` 时自动抽取并编译校验，确保 100% 合法、零漂移。
+
+---
+
+## 范例 1：订单分页查询 + 批量反查门店 + 脱敏裁剪（Read 聚合）
+
+**场景**：分页拉取订单列表 → 提取去重后的 `store_id` 批量反查门店信息 → 左关联挂载到 `store` 字段 → 计算元金额与兜底门店名 → 剔除成本价与手机号敏感字段 → 排序并截断输出。
+
+```flowlang-api:mall.api
+connector mall_erp {
+  protocol: http
+  pagination kp_page {
+    style: page
+    in: body
+    max_size: 100
+  }
+}
+
+type Order {
+  id: string
+  order_no: string
+  status: string
+  store_id?: string
+  amount_fen: int
+  cost_fen: int @confidential
+}
+
+type Store {
+  id: string
+  name: string
+  @pii
+  contact_phone: string
+}
+
+endpoint mall.orders.list {
+  connector: mall_erp
+  effect: read
+  method: POST
+  path: "/admin/orders/page"
+  pagination: kp_page
+  input {
+    status?: string
+    page_size: int = 50
+  }
+  output: list<Order>
+}
+
+endpoint mall.stores.batch_get {
+  connector: mall_erp
+  effect: read
+  method: POST
+  path: "/admin/stores/batch"
+  input {
+    store_ids: list<string>
+  }
+  output: list<Store>
+}
+```
+
+```flowlang-flow:orders_with_store.flow
+import mall from "./mall.api"
+
+fn fen_to_yuan(fen: int) -> decimal = fen / 100
+fn store_label(s: { name?: string }?) -> string = s?.name ?? "未知门店"
+
+/// 分页查询订单并批量关联门店信息
+@title("订单与门店聚合查询")
+flow orders_with_store {
+  inputs {
+    status?: string
+    min_yuan?: decimal
+    page_size: int = 50
+  }
+
+  fetch orders = mall.orders.list {
+    with { status: input.status, page_size: input.page_size }
+    paginate { max_pages: 10 }
+  }
+
+  fetch stores = mall.stores.batch_get {
+    for_each_batch {
+      from: orders
+      pick: store_id
+      distinct: true
+      batch_size: 20
+      max_batches: 10
+      concurrency: 3
+      on_overflow: error
+    }
+    with { store_ids: batch }
+  }
+
+  view enriched = orders {
+    where input.min_yuan == null || fen_to_yuan(amount_fen) >= input.min_yuan
+    attach stores on store_id == id as store
+    derive {
+      amount_yuan: fen_to_yuan(amount_fen)
+      store_label: store_label(store)
+      store_phone_masked: mask_phone(store?.contact_phone)
+    }
+    omit [cost_fen, store.contact_phone]
+    sort amount_yuan desc, id asc
+    take input.page_size
+  }
+
+  output {
+    items: enriched
+    total: orders.total
+    pages: orders.pages
+    truncated: orders.truncated
+  }
+}
+```
+
+---
+
+## 范例 2：带输入校验、业务规则护栏与两阶段审批的写编排（Write Commit）
+
+**场景**：修改商品 VIP 价前先查 SKU 现状 → 用 `@range` / `@enum` / `@len` 在 I/O 前拒绝非法入参 → 在 `rules` 中一次性收集全部业务违规（在售状态 + 成本红线）→ 全部通过后经由唯一 `commit` 边界进入 `CommitGate` 审批与两阶段审计。
+
+```flowlang-api:pricing.api
+connector pricing {
+  protocol: http
+}
+
+type Sku {
+  id: string
+  status: string
+  cost_yuan: decimal @confidential
+}
+
+endpoint pricing.sku.get {
+  connector: pricing
+  effect: read
+  method: GET
+  path: "/skus/{sku_id}"
+  input { sku_id: string }
+  output: Sku
+}
+
+endpoint pricing.vip_price.set {
+  connector: pricing
+  effect: write
+  method: POST
+  path: "/skus/vip-price"
+  input {
+    sku_id: string
+    tier: string
+    new_price: decimal
+    reason: string
+  }
+  output: { ok: bool, applied_price: decimal }
+}
+```
+
+```flowlang-flow:set_vip_price.flow
+import pricing from "./pricing.api"
+
+/// 校验商品状态与成本底线后提交 VIP 调价申请
+@title("VIP 改价审批流")
+flow set_vip_price {
+  inputs {
+    @len(min: 2, max: 32)
+    sku_id: string
+    @enum("gold", "platinum")
+    tier: string
+    @range(min: 1, max: 99999)
+    new_price: decimal
+    @len(min: 4, max: 100)
+    reason: string
+  }
+
+  fetch sku = pricing.sku.get {
+    with { sku_id: input.sku_id }
+  }
+
+  rules {
+    must_be_active: {
+      check: sku.status == "active"
+      message: "SKU 必须处于在售状态"
+    }
+    above_cost: {
+      check: input.new_price >= sku.cost_yuan
+      message: "VIP 价格不得低于成本价"
+    }
+  }
+
+  commit {
+    call: pricing.vip_price.set
+    with {
+      sku_id: input.sku_id
+      tier: input.tier
+      new_price: input.new_price
+      reason: input.reason
+    }
+  }
+}
+```
+
+---
+
+## 范例 3：一对多关联（`attach_many`）、条件跳过（`when`）与白名单投影（`select`）
+
+**场景**：查询客户列表并按条件批量拉取最近工单列表，用 `attach_many` 聚合为子列表，并用 `select` 输出精简白名单视图。
+
+```flowlang-api:crm.api
+connector crm_api {
+  protocol: http
+}
+
+type Customer {
+  id: string
+  name: string
+  vip_level?: string
+  @pii
+  mobile: string
+}
+
+type Ticket {
+  id: string
+  customer_id: string
+  title: string
+}
+
+endpoint crm.customers.list {
+  connector: crm_api
+  effect: read
+  method: GET
+  path: "/customers"
+  input { keyword?: string }
+  output: list<Customer>
+}
+
+endpoint crm.tickets.by_customers {
+  connector: crm_api
+  effect: read
+  method: POST
+  path: "/tickets/batch"
+  input { customer_ids: list<string> }
+  output: list<Ticket>
+}
+```
+
+```flowlang-flow:customer_tickets.flow
+import crm from "./crm.api"
+
+/// 查询客户并按需关联工单列表
+@title("客户与工单视图")
+flow customer_tickets {
+  inputs {
+    keyword?: string
+    include_tickets: bool = true
+  }
+
+  fetch customers = crm.customers.list {
+    with { keyword: input.keyword }
+  }
+
+  fetch tickets = crm.tickets.by_customers {
+    when: input.include_tickets
+    on_error: null
+    for_each_batch {
+      from: customers
+      pick: id
+      distinct: true
+      batch_size: 50
+      max_batches: 5
+      concurrency: 2
+      on_overflow: truncate
+    }
+    with { customer_ids: batch }
+  }
+
+  output customers {
+    attach_many tickets on id == customer_id as recent_tickets
+    select {
+      id: id
+      name: name
+      vip_level: vip_level ?? "standard"
+      mobile_masked: mask_phone(mobile)
+      ticket_count: size(recent_tickets)
+    }
+    distinct by id
+    sort ticket_count desc, id asc
+  }
+}
+```
+
+---
+
+## 范例 4：独立纯表达式护栏（FDE Pack / 规则校验场景）
+
+在 FDE Pack 规则、审批路由或 `flowlang eval` 中可直接编写纯表达式（无需 `flow` 外壳）：
+
+```flowlang-expr
+items.all(i, i.sale_price >= i.cost_price * 0.8) && items.all(i, i.qty >= 0 && i.qty <= 500)
+```
+
+```flowlang-expr
+has(order.shipping) && (order.shipping?.country ?? "CN") == "CN" && !is_empty(trim(order.order_no))
+```
+
+```flowlang-expr
+items.exists(i, i.sale_price < i.cost_price * 0.9) ? "ROUTE_FINANCE_MANAGER" : "AUTO_PASS"
+```
