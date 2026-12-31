@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flowlang.dev/spec/v1/plan.schema.json",
+  "title": "FlowLang v1 ExecutionPlan",
+  "description": "Zero-network statically reconstructed execution plan for human approval, AI review, and audit.",
+  "type": "object",
+  "required": [
+    "flow_name",
+    "inputs",
+    "output_type",
+    "stages",
+    "worst_case_read_calls",
+    "worst_case_write_calls",
+    "has_commit",
+    "dependencies",
+    "ir_digest"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "flow_name": { "type": "string", "minLength": 1 },
+    "title": { "type": "string" },
+    "doc": { "type": "string" },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "type", "required"],
+        "properties": {
+          "name": { "type": "string" },
+          "type": { "type": "string" },
+          "required": { "type": "boolean" },
+          "has_default": { "type": "boolean" },
+          "doc": { "type": "string" },
+          "annotations": { "type": "array" }
+        }
+      }
+    },
+    "output_type": { "type": "string" },
+    "stages": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["node_id", "kind", "endpoint_id", "protocol", "effect", "worst_case_calls", "concurrency"],
+          "properties": {
+            "node_id": { "type": "string" },
+            "kind": { "type": "string", "enum": ["fetch", "commit"] },
+            "endpoint_id": { "type": "string" },
+            "protocol": { "type": "string" },
+            "effect": { "type": "string", "enum": ["read", "write"] },
+            "worst_case_calls": { "type": "integer", "minimum": 1 },
+            "concurrency": { "type": "integer", "minimum": 1 },
+            "degradable": { "type": "boolean" },
+            "doc": { "type": "string" }
+          }
+        }
+      }
+    },
+    "worst_case_read_calls": { "type": "integer", "minimum": 0 },
+    "worst_case_write_calls": { "type": "integer", "minimum": 0 },
+    "has_commit": { "type": "boolean" },
+    "sensitive_lineage": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["field_path", "disposition"],
+        "properties": {
+          "field_path": { "type": "string" },
+          "sensitivity": { "type": "string", "enum": ["public", "internal", "pii", "confidential"] },
+          "disposition": { "type": "string", "enum": ["omitted", "masked", "exposed"] }
+        }
+      }
+    },
+    "dynamic_warnings": {
+      "type": "array",
+      "items": { "$ref": "./protocol.schema.json#/$defs/Diagnostic" }
+    },
+    "dependencies": {
+      "type": "object",
+      "required": ["endpoints", "features"],
+      "properties": {
+        "endpoints": { "type": "array", "items": { "type": "string" } },
+        "features": { "type": "array", "items": { "type": "string" } },
+        "sensitive_fields": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "ir_digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  }
+}

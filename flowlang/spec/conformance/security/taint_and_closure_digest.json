@@ -1,0 +1,31 @@
+{
+  "id": "security_taint_and_closure_digest",
+  "kind": "check",
+  "description": "Verify @pii taint blocking vs omit clearance and comment-invariant Closure JCS SHA-256 digest",
+  "files": {
+    "crm.api": "connector crm { protocol: http }\ntype Customer { id: string\n phone: string @pii }\nendpoint crm.customers.list {\n  connector: crm\n  effect: read\n  method: GET\n  path: \"/customers\"\n  input {}\n  output: list<Customer>\n}\n"
+  },
+  "cases": [
+    {
+      "name": "block_exposed_pii",
+      "filename": "leak.flow",
+      "src": "import crm from \"./crm.api\"\nflow leak {\n  inputs {}\n  fetch cs = crm.customers.list { with {} }\n  output cs { take 5 }\n}\n",
+      "expect_ok": false,
+      "expect_diag_codes": ["E_SEC_TAINT_EXPOSED"]
+    },
+    {
+      "name": "cleared_with_mask_and_omit_v1",
+      "filename": "safe_v1.flow",
+      "src": "// comment A\n/// doc A\n@title(\"客户列表 A\")\nimport crm from \"./crm.api\"\nflow safe_customers {\n  inputs {}\n  fetch cs = crm.customers.list { with {} }\n  output cs {\n    derive { phone_masked: mask_phone(phone) }\n    omit [phone]\n  }\n}\n",
+      "expect_ok": true,
+      "digest_group": "safe_customers_v1"
+    },
+    {
+      "name": "cleared_with_mask_and_omit_v2_reworded_comments",
+      "filename": "safe_v2.flow",
+      "src": "// totally different comment B\n/// totally different doc B\n@title(\"客户列表 B\")\nimport crm from \"./crm.api\"\nflow safe_customers {\n  inputs {}\n  fetch cs = crm.customers.list { with {} }\n  output cs {\n    derive { phone_masked: mask_phone(phone) }\n    omit [phone]\n  }\n}\n",
+      "expect_ok": true,
+      "digest_group": "safe_customers_v1"
+    }
+  ]
+}

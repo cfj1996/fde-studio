@@ -18,9 +18,9 @@
 
 **Purpose**: 建立可随时一键拆出独立仓库的顶层 `flowlang/` 结构（`spec/` + `go/` + `rust/` + `node/` 占位），初始化零第三方依赖的 `flowlang/go/go.mod`。
 
-- [ ] T001 Create standalone multi-ecosystem directory skeleton (`flowlang/spec/conformance/{syntax,types,security,runtime}`, `flowlang/go`, `flowlang/rust`, `flowlang/node`) and root documentation in `flowlang/README.md`
-- [ ] T002 Initialize zero-dependency Go 1.25 module (`module github.com/cfj1996/flowlang`, zero `require`) in `flowlang/go/go.mod`
-- [ ] T003 [P] Add placeholder contract entrypoints for future multi-language runtimes in `flowlang/rust/README.md` and `flowlang/node/README.md`
+- [X] T001 Create standalone multi-ecosystem directory skeleton (`flowlang/spec/conformance/{syntax,types,security,runtime}`, `flowlang/go`, `flowlang/rust`, `flowlang/node`) and root documentation in `flowlang/README.md`
+- [X] T002 Initialize zero-dependency Go 1.25 module (`module github.com/cfj1996/flowlang`, zero `require`) in `flowlang/go/go.mod`
+- [X] T003 [P] Add placeholder contract entrypoints for future multi-language runtimes in `flowlang/rust/README.md` and `flowlang/node/README.md`
 
 ---
 
@@ -30,19 +30,19 @@
 
 **⚠️ CRITICAL**: 所有任务严格遵守零第三方依赖、零 `os.ReadFile` 与零 `fde-studio` 业务耦合。
 
-- [ ] T004 [P] Implement token types, reserved keyword table, and cross-language `Span` (`data-model.md`: `Span.File`, `Span.ByteOffset`, `Span.EndByteOffset`, `Span.Line`, `Span.Col`, `Span.EndLine`, `Span.EndCol`, `Span.UTF16Col`, `Span.EndUTF16Col`) in `flowlang/go/token.go`
-- [ ] T005 [P] Implement structured diagnostics and standardized error codes (`data-model.md`: `Diagnostic.Code`, `Diagnostic.Severity`, `Diagnostic.Message`, `Diagnostic.Help`, `Diagnostic.Span`) in `flowlang/go/diagnostic.go`
-- [ ] T006 [P] Implement stdlib `math/big.Int` exact `Decimal` (`data-model.md`: `Decimal.coeff`, `Decimal.scale`) with `Add`/`Sub`/`Mul`/`Div(scale, rounding)`/`Round`/`Cmp` and divide-by-zero protection in `flowlang/go/decimal.go`
-- [ ] T007 [P] Implement runtime `Value` (`data-model.md`: `Value.Kind`), JSON `UseNumber()` lossless decode, cross-language wire serialization (`Decimal` as string), and allocation size estimation in `flowlang/go/value.go`
-- [ ] T008 [P] Implement static type system (`data-model.md`: `Type.Kind`, `Type.Nullable`, `Type.Elem`, `Type.Fields`, `Type.Sensitivity`, `Type.Opaque`, `FieldSpec.Type`, `FieldSpec.Optional`, `FieldSpec.Default`, `FieldSpec.Sensitivity`, `FieldSpec.Opaque`, `FieldSpec.Doc`, `FieldSpec.Annotations`, `PaginatedMetaType.items`, `PaginatedMetaType.total`, `PaginatedMetaType.pages`, `PaginatedMetaType.truncated`) and TS-style structural subtyping in `flowlang/go/types.go`
-- [ ] T009 [P] Implement configurable `CheckPolicy`, `RuntimeLimits`, and `RuntimeConfig` (nil pointer applies safe non-zero defaults; non-nil `Validate()` strictly rejects `<= 0` bounds) in `flowlang/go/policy.go`
-- [ ] T010 Implement unified `.api` / `.flow` / `Expr` AST definitions (`data-model.md`: `AnnotationSpec.Name`, `AnnotationSpec.Args`, `AnnotationSpec.Span`, `FlowFile.Imports`, `FlowFile.Types`, `FlowFile.Functions`, `FlowDecl.Inputs`, `FlowDecl.Fetches`, `FetchDecl.OnError`, `FlowDecl.Views`, `FlowDecl.Rules`, `FlowDecl.Output`, `FlowDecl.Commit`) in `flowlang/go/ast.go`
-- [ ] T011 Implement hand-written lexer with three-tier `//` / `///` / `@...` scanning and UTF-8 byte / Unicode / UTF-16 `Span` tracking in `flowlang/go/lexer.go`
-- [ ] T012 Implement Pratt pure-expression parser (`contracts/grammar-ebnf.md` §5 precedence table, `?.`, `??`, ternary, literals, pure calls, zero I/O or loop syntax) in `flowlang/go/parser_expr.go`
-- [ ] T013 [P] Implement host SPI interfaces (`SourceLoader`, `EndpointCatalog`, `Transport`, `CommitGate`, `AuditSink`, `BuiltinRegistry`, `AnnotationRegistry`) plus `MemoryTransport` and minimal `HTTPTransport` in `flowlang/go/spi.go`
-- [ ] T014 [P] Implement atomic `ExecutionBudget` (`data-model.md`: `ExecutionBudget.readCalls`, `ExecutionBudget.writeCalls`, `ExecutionBudget.evalSteps`, `ExecutionBudget.memBytes`) in `flowlang/go/budget.go`
-- [ ] T015 [P] Implement v1 built-in pure function registry (`string`/`int`/`decimal`/`bool`/`coalesce`, string ops, `abs`/`round`/`min`/`max`, `is_empty`/`first`, taint-clearing `mask`/`mask_phone`/`mask_email`) in `flowlang/go/builtins.go`
-- [ ] T016 Write unit tests for lexer three-tier comments/UTF-16 spans, Pratt expression parsing, exact `Decimal` rounding/JSON `UseNumber()`, and `ExecutionBudget` limits in `flowlang/go/lexer_parser_test.go` and `flowlang/go/decimal_eval_test.go`
+- [X] T004 [P] Implement token types, reserved keyword table, and cross-language `Span` (`data-model.md`: `Span.File`, `Span.ByteOffset`, `Span.EndByteOffset`, `Span.Line`, `Span.Col`, `Span.EndLine`, `Span.EndCol`, `Span.UTF16Col`, `Span.EndUTF16Col`) in `flowlang/go/token.go`
+- [X] T005 [P] Implement structured diagnostics and standardized error codes (`data-model.md`: `Diagnostic.Code`, `Diagnostic.Severity`, `Diagnostic.Message`, `Diagnostic.Help`, `Diagnostic.Span`) in `flowlang/go/diagnostic.go`
+- [X] T006 [P] Implement stdlib `math/big.Int` exact `Decimal` (`data-model.md`: `Decimal.coeff`, `Decimal.scale`) with `Add`/`Sub`/`Mul`/`Div(scale, rounding)`/`Round`/`Cmp` and divide-by-zero protection in `flowlang/go/decimal.go`
+- [X] T007 [P] Implement runtime `Value` (`data-model.md`: `Value.Kind`), JSON `UseNumber()` lossless decode, cross-language wire serialization (`Decimal` as string), and allocation size estimation in `flowlang/go/value.go`
+- [X] T008 [P] Implement static type system (`data-model.md`: `Type.Kind`, `Type.Nullable`, `Type.Elem`, `Type.Fields`, `Type.Sensitivity`, `Type.Opaque`, `FieldSpec.Type`, `FieldSpec.Optional`, `FieldSpec.Default`, `FieldSpec.Sensitivity`, `FieldSpec.Opaque`, `FieldSpec.Doc`, `FieldSpec.Annotations`, `PaginatedMetaType.items`, `PaginatedMetaType.total`, `PaginatedMetaType.pages`, `PaginatedMetaType.truncated`) and TS-style structural subtyping in `flowlang/go/types.go`
+- [X] T009 [P] Implement configurable `CheckPolicy`, `RuntimeLimits`, and `RuntimeConfig` (nil pointer applies safe non-zero defaults; non-nil `Validate()` strictly rejects `<= 0` bounds) in `flowlang/go/policy.go`
+- [X] T010 Implement unified `.api` / `.flow` / `Expr` AST definitions (`data-model.md`: `AnnotationSpec.Name`, `AnnotationSpec.Args`, `AnnotationSpec.Span`, `FlowFile.Imports`, `FlowFile.Types`, `FlowFile.Functions`, `FlowDecl.Inputs`, `FlowDecl.Fetches`, `FetchDecl.OnError`, `FlowDecl.Views`, `FlowDecl.Rules`, `FlowDecl.Output`, `FlowDecl.Commit`) in `flowlang/go/ast.go`
+- [X] T011 Implement hand-written lexer with three-tier `//` / `///` / `@...` scanning and UTF-8 byte / Unicode / UTF-16 `Span` tracking in `flowlang/go/lexer.go`
+- [X] T012 Implement Pratt pure-expression parser (`contracts/grammar-ebnf.md` §5 precedence table, `?.`, `??`, ternary, literals, pure calls, zero I/O or loop syntax) in `flowlang/go/parser_expr.go`
+- [X] T013 [P] Implement host SPI interfaces (`SourceLoader`, `EndpointCatalog`, `Transport`, `CommitGate`, `AuditSink`, `BuiltinRegistry`, `AnnotationRegistry`) plus `MemoryTransport` and minimal `HTTPTransport` in `flowlang/go/spi.go`
+- [X] T014 [P] Implement atomic `ExecutionBudget` (`data-model.md`: `ExecutionBudget.readCalls`, `ExecutionBudget.writeCalls`, `ExecutionBudget.evalSteps`, `ExecutionBudget.memBytes`) in `flowlang/go/budget.go`
+- [X] T015 [P] Implement v1 built-in pure function registry (`string`/`int`/`decimal`/`bool`/`coalesce`, string ops, `abs`/`round`/`min`/`max`, `is_empty`/`first`, taint-clearing `mask`/`mask_phone`/`mask_email`) in `flowlang/go/builtins.go`
+- [X] T016 Write unit tests for lexer three-tier comments/UTF-16 spans, Pratt expression parsing, exact `Decimal` rounding/JSON `UseNumber()`, and `ExecutionBudget` limits in `flowlang/go/lexer_parser_test.go` and `flowlang/go/decimal_eval_test.go`
 
 **Checkpoint**: 基础原语全部就绪且 `cd flowlang/go && go test -race ./...` 全绿，可开始按故事优先级推进 US1–US5。
 
@@ -56,19 +56,19 @@
 
 ### Tests for User Story 1 ⚠️（TDD：先写失败测试）
 
-- [ ] T017 [P] [US1] Write failing parser tests for `.api` (`connector`, `type`, `endpoint`, `@pii`/`@confidential`) and `.flow` (`import`, `fn`, `inputs`, `fetch`, `paginate`, `for_each_batch`, `view`, `output` pipe & composite object, 9 clauses) in `flowlang/go/lexer_parser_test.go`
-- [ ] T018 [P] [US1] Write failing unit tests and 10k-row benchmark (`BenchmarkAttachOrdersStores`) for all 9 memory clauses (`where`, `attach` duplicate-key error, `attach_many`, `derive`, `select`, `omit`, `distinct`, `sort`, `take`) in `flowlang/go/runtime_clauses_test.go`
-- [ ] T019 [P] [US1] Write failing E2E test for paginated orders + deduplicated batched stores + `attach` + `fn` exact decimal + runtime `omit` field removal + composite pagination output in `flowlang/go/e2e_orders_commit_test.go`
+- [X] T017 [P] [US1] Write failing parser tests for `.api` (`connector`, `type`, `endpoint`, `@pii`/`@confidential`) and `.flow` (`import`, `fn`, `inputs`, `fetch`, `paginate`, `for_each_batch`, `view`, `output` pipe & composite object, 9 clauses) in `flowlang/go/lexer_parser_test.go`
+- [X] T018 [P] [US1] Write failing unit tests and 10k-row benchmark (`BenchmarkAttachOrdersStores`) for all 9 memory clauses (`where`, `attach` duplicate-key error, `attach_many`, `derive`, `select`, `omit`, `distinct`, `sort`, `take`) in `flowlang/go/runtime_clauses_test.go`
+- [X] T019 [P] [US1] Write failing E2E test for paginated orders + deduplicated batched stores + `attach` + `fn` exact decimal + runtime `omit` field removal + composite pagination output in `flowlang/go/e2e_orders_commit_test.go`
 
 ### Implementation for User Story 1
 
-- [ ] T020 [P] [US1] Implement `.api` declarative parser (`connector`, `envelope`, `pagination`, `type`, `endpoint`, zero env secrets check) in `flowlang/go/parser_api.go`
-- [ ] T021 [P] [US1] Implement `.flow` declarative parser (`import`, local `type`, `fn`, `inputs`, `fetch`, `paginate`, `for_each_batch`, `view`, `rules`, `output` pipe & composite object, `commit`, 9 clauses) in `flowlang/go/parser_flow.go`
-- [ ] T022 [US1] Implement `BuildCatalog`, `EndpointSpec`, `ConnectorSpec`, `PaginationSpec`, and built-in/custom `AnnotationRegistry` (`data-model.md`: `ConnectorSpec.Protocol`, `ConnectorSpec.Envelope`, `ConnectorSpec.Paginations`, `PaginationSpec.Style`, `PaginationSpec.In`, `PaginationSpec.MaxSize`, `EndpointSpec.Effect`, `EndpointSpec.Input`, `EndpointSpec.Output`, `EndpointSpec.Pagination`) in `flowlang/go/catalog.go`
-- [ ] T023 [US1] Implement frame-stack pure expression evaluator with `StepBudget`, `ctx` preemption, exact `Decimal` ops, `?.`/`??`, and `fn` call frames in `flowlang/go/eval.go`
-- [ ] T024 [US1] Implement all 9 memory data-transform clauses including $O(N+M)$ Hash Join `attach` (strict 1:1/N:1 duplicate-key error) and `attach_many` (with `MaxAttachFanoutPerRow`) in `flowlang/go/runtime_clauses.go`
-- [ ] T025 [US1] Implement reusable DAG topological stage sorter + stdlib `cancelGroup` parallel scheduler, `paginate` metadata capture, `for_each_batch` (skip-null, distinct, bounded concurrency, `on_overflow: error | truncate`), `view`, and `output` execution in `flowlang/go/runtime.go`
-- [ ] T026 [US1] Implement top-level facade (`ParseAPI`, `ParseFlow`, `ParseExpr`, initial `CompileFlow` reusing the DAG stage sorter for US1 read execution) in `flowlang/go/api.go`
+- [X] T020 [P] [US1] Implement `.api` declarative parser (`connector`, `envelope`, `pagination`, `type`, `endpoint`, zero env secrets check) in `flowlang/go/parser_api.go`
+- [X] T021 [P] [US1] Implement `.flow` declarative parser (`import`, local `type`, `fn`, `inputs`, `fetch`, `paginate`, `for_each_batch`, `view`, `rules`, `output` pipe & composite object, `commit`, 9 clauses) in `flowlang/go/parser_flow.go`
+- [X] T022 [US1] Implement `BuildCatalog`, `EndpointSpec`, `ConnectorSpec`, `PaginationSpec`, and built-in/custom `AnnotationRegistry` (`data-model.md`: `ConnectorSpec.Protocol`, `ConnectorSpec.Envelope`, `ConnectorSpec.Paginations`, `PaginationSpec.Style`, `PaginationSpec.In`, `PaginationSpec.MaxSize`, `EndpointSpec.Effect`, `EndpointSpec.Input`, `EndpointSpec.Output`, `EndpointSpec.Pagination`) in `flowlang/go/catalog.go`
+- [X] T023 [US1] Implement frame-stack pure expression evaluator with `StepBudget`, `ctx` preemption, exact `Decimal` ops, `?.`/`??`, and `fn` call frames in `flowlang/go/eval.go`
+- [X] T024 [US1] Implement all 9 memory data-transform clauses including $O(N+M)$ Hash Join `attach` (strict 1:1/N:1 duplicate-key error) and `attach_many` (with `MaxAttachFanoutPerRow`) in `flowlang/go/runtime_clauses.go`
+- [X] T025 [US1] Implement reusable DAG topological stage sorter + stdlib `cancelGroup` parallel scheduler, `paginate` metadata capture, `for_each_batch` (skip-null, distinct, bounded concurrency, `on_overflow: error | truncate`), `view`, and `output` execution in `flowlang/go/runtime.go`
+- [X] T026 [US1] Implement top-level facade (`ParseAPI`, `ParseFlow`, `ParseExpr`, initial `CompileFlow` reusing the DAG stage sorter for US1 read execution) in `flowlang/go/api.go`
 
 **Checkpoint**: US1 全部测试与 `BenchmarkAttachOrdersStores`（< 100ms）在 `go test -race` 下全绿；订单+门店端到端场景独立可运行。
 
@@ -82,17 +82,17 @@
 
 ### Tests for User Story 2 ⚠️（TDD：先写失败测试）
 
-- [ ] T027 [P] [US2] Write failing static checker tests covering `T? -> T` rejection, 4 narrowing forms (`??`, `?.`, `when`/`where`/short-circuit, `pick`/defaults), structural subtyping, `any` warning, shadowing rejection, and annotation whitelist/type checks in `flowlang/go/checker_security_test.go`
-- [ ] T028 [P] [US2] Write failing security gate and closure digest tests covering DAG/`fn` cycles, `fn` depth limit, `fetch` calling write endpoint, missing `max_pages`/`max_batches`, budget exceeded, `@pii`/`@confidential` taint propagation through `fn`/`derive`/`attach`/`select` and clearance by `omit`/`mask*`, comment-invariance vs `.api` mutation digest invalidation in `flowlang/go/checker_security_test.go`
+- [X] T027 [P] [US2] Write failing static checker tests covering `T? -> T` rejection, 4 narrowing forms (`??`, `?.`, `when`/`where`/short-circuit, `pick`/defaults), structural subtyping, `any` warning, shadowing rejection, and annotation whitelist/type checks in `flowlang/go/checker_security_test.go`
+- [X] T028 [P] [US2] Write failing security gate and closure digest tests covering DAG/`fn` cycles, `fn` depth limit, `fetch` calling write endpoint, missing `max_pages`/`max_batches`, budget exceeded, `@pii`/`@confidential` taint propagation through `fn`/`derive`/`attach`/`select` and clearance by `omit`/`mask*`, comment-invariance vs `.api` mutation digest invalidation in `flowlang/go/checker_security_test.go`
 
 ### Implementation for User Story 2
 
-- [ ] T029 [US2] Implement `CheckFlow` orchestrator, sandboxed `import` resolution via `SourceLoader` (blocking `..` and absolute paths), lexical scope stack with shadowing guard, DAG topological sort/cycle check, and `fn` cycle/depth check in `flowlang/go/checker.go`
-- [ ] T030 [US2] Implement expression type inference, strict null checks with 4 narrowing forms, `int -> decimal` widening, `any` gradual warnings, and sensitivity taint propagation across `fn` and operators in `flowlang/go/checker_expr.go`
-- [ ] T031 [US2] Implement static checks for `inputs` annotations (`@range`/`@len`/`@enum`/`@deprecated`, conflicting sensitivity rejection), `fetch` read-only effect isolation, `paginate`/`for_each_batch` mandatory bounds, `view`/`output` 9-clause schema derivation (`attach` alias collision & key type match), `rules` bool enforcement, `commit` top-level isolation, and `RequireDocs` lint in `flowlang/go/checker_clauses.go`
-- [ ] T032 [US2] Implement `BuildExecutionPlan` and `InspectDependencies` (`data-model.md`: `ExecutionPlan.Stages`, `ExecutionPlan.WorstCaseReadCalls`, `ExecutionPlan.WorstCaseWriteCalls`, `ExecutionPlan.HasCommit`, `ExecutionPlan.SensitiveLineage`, `ExecutionPlan.DynamicWarnings`, `ExecutionPlan.Dependencies`, `ExecutionPlan.IRDigest`) in `flowlang/go/plan.go`
-- [ ] T033 [US2] Implement canonical `FlowIR` representation, RFC 8785 JCS serializer, cross-file Closure SHA-256 `Digest()` (including referenced endpoints, types, `fn`, and `DecimalDivScale`/`DecimalRounding`, excluding `//`/`///`/display docs), and `LoadCompiledIR` in `flowlang/go/ir_jcs.go`
-- [ ] T034 [US2] Wire full `CheckFlow` + `BuildExecutionPlan` + `FlowIR` JCS into `CompileFlow` and fail compilation on any `error` diagnostic in `flowlang/go/api.go`
+- [X] T029 [US2] Implement `CheckFlow` orchestrator, sandboxed `import` resolution via `SourceLoader` (blocking `..` and absolute paths), lexical scope stack with shadowing guard, DAG topological sort/cycle check, and `fn` cycle/depth check in `flowlang/go/checker.go`
+- [X] T030 [US2] Implement expression type inference, strict null checks with 4 narrowing forms, `int -> decimal` widening, `any` gradual warnings, and sensitivity taint propagation across `fn` and operators in `flowlang/go/checker_expr.go`
+- [X] T031 [US2] Implement static checks for `inputs` annotations (`@range`/`@len`/`@enum`/`@deprecated`, conflicting sensitivity rejection), `fetch` read-only effect isolation, `paginate`/`for_each_batch` mandatory bounds, `view`/`output` 9-clause schema derivation (`attach` alias collision & key type match), `rules` bool enforcement, `commit` top-level isolation, and `RequireDocs` lint in `flowlang/go/checker_clauses.go`
+- [X] T032 [US2] Implement `BuildExecutionPlan` and `InspectDependencies` (`data-model.md`: `ExecutionPlan.Stages`, `ExecutionPlan.WorstCaseReadCalls`, `ExecutionPlan.WorstCaseWriteCalls`, `ExecutionPlan.HasCommit`, `ExecutionPlan.SensitiveLineage`, `ExecutionPlan.DynamicWarnings`, `ExecutionPlan.Dependencies`, `ExecutionPlan.IRDigest`) in `flowlang/go/plan.go`
+- [X] T033 [US2] Implement canonical `FlowIR` representation, RFC 8785 JCS serializer, cross-file Closure SHA-256 `Digest()` (including referenced endpoints, types, `fn`, and `DecimalDivScale`/`DecimalRounding`, excluding `//`/`///`/display docs), and `LoadCompiledIR` in `flowlang/go/ir_jcs.go`
+- [X] T034 [US2] Wire full `CheckFlow` + `BuildExecutionPlan` + `FlowIR` JCS into `CompileFlow` and fail compilation on any `error` diagnostic in `flowlang/go/api.go`
 
 **Checkpoint**: US1 与 US2 全部测试通过；任意静态语法/语义/类型/安全违规均在编译期零网络请求拦截。
 
@@ -106,12 +106,12 @@
 
 ### Tests for User Story 3 ⚠️（TDD：先写失败测试）
 
-- [ ] T035 [P] [US3] Write failing E2E tests for write flow covering input annotation validation, multi-rule full violation collection (0 writes), `DryRun` preview (0 writes), missing/denied `CommitGate` fail-closed (0 writes), `AuditSink` write-intent failure fail-closed (0 writes), and authorized commit execution in `flowlang/go/e2e_orders_commit_test.go`
+- [X] T035 [P] [US3] Write failing E2E tests for write flow covering input annotation validation, multi-rule full violation collection (0 writes), `DryRun` preview (0 writes), missing/denied `CommitGate` fail-closed (0 writes), `AuditSink` write-intent failure fail-closed (0 writes), and authorized commit execution in `flowlang/go/e2e_orders_commit_test.go`
 
 ### Implementation for User Story 3
 
-- [ ] T036 [US3] Implement runtime input validation against `@range`/`@len`/`@enum` annotations and full `rules` evaluation collecting all `RuleViolation` entries (`data-model.md`: `RunResult.RuleViolations`, `DryRunResult.RuleViolations`) in `flowlang/go/runtime.go`
-- [ ] T037 [US3] Implement `DryRun` (guaranteed zero writes, returning `PlannedCommit`, `data-model.md`: `DryRunResult.Output`, `DryRunResult.PlannedCommit`, `DryRunResult.Trace`) and `Run` top-level `commit` execution guarded by fail-closed `CommitGate` and two-phase `AuditSink` (`data-model.md`: `RunResult.Output`, `RunResult.CommitOutcome`, `RunResult.Trace`) in `flowlang/go/runtime.go`
+- [X] T036 [US3] Implement runtime input validation against `@range`/`@len`/`@enum` annotations and full `rules` evaluation collecting all `RuleViolation` entries (`data-model.md`: `RunResult.RuleViolations`, `DryRunResult.RuleViolations`) in `flowlang/go/runtime.go`
+- [X] T037 [US3] Implement `DryRun` (guaranteed zero writes, returning `PlannedCommit`, `data-model.md`: `DryRunResult.Output`, `DryRunResult.PlannedCommit`, `DryRunResult.Trace`) and `Run` top-level `commit` execution guarded by fail-closed `CommitGate` and two-phase `AuditSink` (`data-model.md`: `RunResult.Output`, `RunResult.CommitOutcome`, `RunResult.Trace`) in `flowlang/go/runtime.go`
 
 **Checkpoint**: 全部 P1 用户故事（US1 + US2 + US3）均已独立完成并全绿通过。
 
@@ -125,12 +125,12 @@
 
 ### Tests for User Story 4 ⚠️（TDD：先写失败测试）
 
-- [ ] T038 [P] [US4] Write failing tests for `CheckExpr`, `CompileExpr`, and concurrent `EvalExpr` (expected return type mismatch, undefined vars, `int`/`decimal` arithmetic, `?.`/`??`, wall timeout, and `StepBudget` abort) in `flowlang/go/decimal_eval_test.go`
+- [X] T038 [P] [US4] Write failing tests for `CheckExpr`, `CompileExpr`, and concurrent `EvalExpr` (expected return type mismatch, undefined vars, `int`/`decimal` arithmetic, `?.`/`??`, wall timeout, and `StepBudget` abort) in `flowlang/go/decimal_eval_test.go`
 
 ### Implementation for User Story 4
 
-- [ ] T039 [US4] Implement `CheckExpr` and `CompileExpr` with expected return type enforcement and static `StaticEnv` binding in `flowlang/go/checker.go` and `flowlang/go/api.go`
-- [ ] T040 [US4] Implement concurrency-safe `Runtime.EvalExpr` enforcing `MaxExprWallTime` and `StepBudget` with runtime dynamic-field guard in `flowlang/go/eval.go` and `flowlang/go/runtime.go`
+- [X] T039 [US4] Implement `CheckExpr` and `CompileExpr` with expected return type enforcement and static `StaticEnv` binding in `flowlang/go/checker.go` and `flowlang/go/api.go`
+- [X] T040 [US4] Implement concurrency-safe `Runtime.EvalExpr` enforcing `MaxExprWallTime` and `StepBudget` with runtime dynamic-field guard in `flowlang/go/eval.go` and `flowlang/go/runtime.go`
 
 **Checkpoint**: 独立单句表达式编译与并发求值全绿，行为与 `.flow` 内表达式 100% 一致。
 
@@ -144,12 +144,12 @@
 
 ### Tests for User Story 5 ⚠️（TDD：先写失败测试）
 
-- [ ] T041 [P] [US5] Write failing tests for configurable `CheckPolicy`/`RuntimeLimits` (strict rejection of `<= 0` limits when non-nil, `HalfUp` vs `HalfEven`, `TaintWarn` vs `TaintBlock`, `RequireDocs`), `on_error: null` nullable widening and degradation, `for_each_batch` partial failure cancellation, and `HandleProtocolJSON` dispatch in `flowlang/go/redteam_security_test.go`
+- [X] T041 [P] [US5] Write failing tests for configurable `CheckPolicy`/`RuntimeLimits` (strict rejection of `<= 0` limits when non-nil, `HalfUp` vs `HalfEven`, `TaintWarn` vs `TaintBlock`, `RequireDocs`), `on_error: null` nullable widening and degradation, `for_each_batch` partial failure cancellation, and `HandleProtocolJSON` dispatch in `flowlang/go/redteam_security_test.go`
 
 ### Implementation for User Story 5
 
-- [ ] T042 [US5] Complete `on_error: null` (`data-model.md`: `FetchDecl.OnError`) static nullable widening in `flowlang/go/checker_clauses.go` and runtime fallback / `for_each_batch` first-error context cancellation in `flowlang/go/runtime.go`
-- [ ] T043 [US5] Implement language-neutral JSON Protocol Envelope (`ProtocolRequest`, `ProtocolResponse`, `HandleProtocolJSON` supporting `parse_api`, `parse_flow`, `check_flow`, `plan`, `compile_flow`, `eval_expr`) in `flowlang/go/protocol.go`
+- [X] T042 [US5] Complete `on_error: null` (`data-model.md`: `FetchDecl.OnError`) static nullable widening in `flowlang/go/checker_clauses.go` and runtime fallback / `for_each_batch` first-error context cancellation in `flowlang/go/runtime.go`
+- [X] T043 [US5] Implement language-neutral JSON Protocol Envelope (`ProtocolRequest`, `ProtocolResponse`, `HandleProtocolJSON` supporting `parse_api`, `parse_flow`, `check_flow`, `plan`, `compile_flow`, `eval_expr`) in `flowlang/go/protocol.go`
 
 **Checkpoint**: 所有 5 个用户故事（US1–US5）功能全部完成并独立通过测试。
 
@@ -159,11 +159,11 @@
 
 **Purpose**: 沉淀语言无关 JSON Schema 与跨语言黑盒一致性夹具（`flowlang/spec/`），补齐红队安全攻防测试，并运行 WASM 可编译门禁、竞态测试、性能基准与文件行数红线检查。
 
-- [ ] T044 [P] Write language-neutral JSON Schemas for cross-ecosystem parity (`flowlang/spec/ir.schema.json`, `flowlang/spec/plan.schema.json`, `flowlang/spec/protocol.schema.json`)
-- [ ] T045 [P] Author language-neutral black-box golden fixtures under `flowlang/spec/conformance/{syntax,types,security,runtime}/` (covering UTF-16 Chinese spans, strict nullability, taint lineage, Closure Digest golden hash, `Decimal` rounding, and orders+stores aggregation)
-- [ ] T046 Implement Go conformance harness running all golden fixtures in `flowlang/go/conformance_test.go`
-- [ ] T047 Expand security red-team test suite (path traversal `import`, AST node/depth bomb, `fn` diamond call amplification, string-concat memory bomb, 64-bit integer lossless JSON, `attach_many` fan-out overflow) in `flowlang/go/redteam_security_test.go`
-- [ ] T048 Run full Definition-of-Done gates from `specs/010-flowlang-declarative-engine/quickstart.md`: `cd flowlang/go && go test -race -count=1 ./...`, `cd flowlang/go && GOOS=wasip1 GOARCH=wasm go build ./...`, `BenchmarkAttachOrdersStores` (< 100ms), and `bash scripts/check-file-size.sh flowlang/go` (all non-test `.go` ≤ 500 lines)
+- [X] T044 [P] Write language-neutral JSON Schemas for cross-ecosystem parity (`flowlang/spec/ir.schema.json`, `flowlang/spec/plan.schema.json`, `flowlang/spec/protocol.schema.json`)
+- [X] T045 [P] Author language-neutral black-box golden fixtures under `flowlang/spec/conformance/{syntax,types,security,runtime}/` (covering UTF-16 Chinese spans, strict nullability, taint lineage, Closure Digest golden hash, `Decimal` rounding, and orders+stores aggregation)
+- [X] T046 Implement Go conformance harness running all golden fixtures in `flowlang/go/conformance_test.go`
+- [X] T047 Expand security red-team test suite (path traversal `import`, AST node/depth bomb, `fn` diamond call amplification, string-concat memory bomb, 64-bit integer lossless JSON, `attach_many` fan-out overflow) in `flowlang/go/redteam_security_test.go`
+- [X] T048 Run full Definition-of-Done gates from `specs/010-flowlang-declarative-engine/quickstart.md`: `cd flowlang/go && go test -race -count=1 ./...`, `cd flowlang/go && GOOS=wasip1 GOARCH=wasm go build ./...`, `BenchmarkAttachOrdersStores` (< 100ms), and `bash scripts/check-file-size.sh flowlang/go` (all non-test `.go` ≤ 500 lines)
 
 ---
 

@@ -1,0 +1,38 @@
+{
+  "id": "runtime_orders_stores_aggregation",
+  "kind": "runtime_flow",
+  "description": "Black-box end-to-end orders + deduplicated batched stores attach + exact fen_to_yuan + omit sensitivity",
+  "filename": "orders_stores.flow",
+  "files": {
+    "mall.api": "connector erp { protocol: http }\ntype Order { id: string\n store_id?: string\n amount_fen: int\n cost_fen: int @confidential }\ntype Store { id: string\n name: string\n phone: string @pii }\nendpoint erp.orders.list {\n  connector: erp\n  effect: read\n  method: GET\n  path: \"/orders\"\n  input { status: string }\n  output: list<Order>\n}\nendpoint erp.stores.batch {\n  connector: erp\n  effect: read\n  method: POST\n  path: \"/stores/batch\"\n  input { ids: list<string> }\n  output: list<Store>\n}\n"
+  },
+  "src": "import erp from \"./mall.api\"\nfn fen_to_yuan(fen: int) -> decimal = fen / 100\nflow orders_with_store {\n  inputs { status: string }\n  fetch orders = erp.orders.list { with { status: input.status } }\n  fetch stores = erp.stores.batch {\n    for_each_batch { from: orders, pick: store_id, distinct: true, batch_size: 10, max_batches: 2, concurrency: 2 }\n    with { ids: batch }\n  }\n  output orders {\n    attach stores on store_id == id as store\n    derive { amount_yuan: fen_to_yuan(amount_fen), store_name: store?.name ?? \"未知门店\" }\n    omit [cost_fen, store.phone]\n    sort amount_yuan desc\n  }\n}\n",
+  "inputs": { "status": "paid" },
+  "transport_responses": {
+    "erp.orders.list": [
+      { "id": "o1", "store_id": "s1", "amount_fen": 1990, "cost_fen": 800 },
+      { "id": "o2", "store_id": null, "amount_fen": 3000, "cost_fen": 1200 }
+    ],
+    "erp.stores.batch": [
+      { "id": "s1", "name": "朝阳门店", "phone": "13800138000" }
+    ]
+  },
+  "expect_output": [
+    {
+      "amount_fen": 3000,
+      "amount_yuan": { "$dec": "30" },
+      "id": "o2",
+      "store": null,
+      "store_id": null,
+      "store_name": "未知门店"
+    },
+    {
+      "amount_fen": 1990,
+      "amount_yuan": { "$dec": "19.9" },
+      "id": "o1",
+      "store": { "id": "s1", "name": "朝阳门店" },
+      "store_id": "s1",
+      "store_name": "朝阳门店"
+    }
+  ]
+}

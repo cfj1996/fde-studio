@@ -1,0 +1,35 @@
+{
+  "id": "runtime_decimal_rounding",
+  "kind": "eval_expr",
+  "description": "Verify exact decimal arithmetic, HalfUp vs HalfEven rounding, and lossless 64-bit integer wire output",
+  "cases": [
+    {
+      "name": "exact_0_1_plus_0_2",
+      "src": "0.1 + 0.2",
+      "expected": "decimal",
+      "expect_wire_value": { "$dec": "0.3" }
+    },
+    {
+      "name": "half_up_div_scale_1",
+      "src": "5 / 20",
+      "expected": "decimal",
+      "policy": { "decimal_div_scale": 1, "decimal_rounding": "half_up" },
+      "expect_wire_value": { "$dec": "0.3" }
+    },
+    {
+      "name": "half_even_div_scale_1",
+      "src": "5 / 20",
+      "expected": "decimal",
+      "policy": { "decimal_div_scale": 1, "decimal_rounding": "half_even" },
+      "expect_wire_value": { "$dec": "0.2" }
+    },
+    {
+      "name": "lossless_int64_above_js_safe_integer",
+      "src": "id + 2",
+      "env": { "id": "int" },
+      "expected": "int",
+      "vars": { "id": 9007199254740993 },
+      "expect_wire_value": 9007199254740995
+    }
+  ]
+}

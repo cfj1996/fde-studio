@@ -1,0 +1,15 @@
+{
+  "id": "syntax_utf16_chinese_span",
+  "kind": "syntax",
+  "description": "Verify UTF-8 byte offset, Unicode scalar column, and UTF-16 code-unit column for Chinese and emoji surrogate pairs",
+  "method": "parse_flow",
+  "filename": "chinese_span.flow",
+  "src": "/// 订单查询😀测试\nflow bad_syntax {\n  inputs { name: string }\n  output { label: \"中文😀\" + }\n}\n",
+  "expect_ok": false,
+  "expect_diag_codes": ["E_SYNTAX_UNEXPECTED"],
+  "expect_first_error_span": {
+    "line": 4,
+    "col": 27,
+    "utf16_col": 28
+  }
+}

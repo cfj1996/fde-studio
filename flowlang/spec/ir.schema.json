@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flowlang.dev/spec/v1/ir.schema.json",
+  "title": "FlowLang v1 Canonical Closure IR",
+  "description": "Language-neutral, comment-free, span-free canonical FlowIR closure serialized with RFC 8785 JCS and hashed with SHA-256 to form ExecutionPlan.ir_digest.",
+  "type": "object",
+  "required": [
+    "version",
+    "flow_name",
+    "arithmetic",
+    "inputs",
+    "functions",
+    "fetches",
+    "views",
+    "rules",
+    "endpoints"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": "v1"
+    },
+    "flow_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "arithmetic": {
+      "type": "object",
+      "required": ["div_scale", "rounding"],
+      "additionalProperties": false,
+      "properties": {
+        "div_scale": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 34
+        },
+        "rounding": {
+          "type": "string",
+          "enum": ["half_up", "half_even"]
+        }
+      }
+    },
+    "inputs": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/irField" }
+    },
+    "functions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "params", "return", "body"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string" },
+          "params": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/irField" }
+          },
+          "return": { "type": "string" },
+          "body": {}
+        }
+      }
+    },
+    "fetches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "endpoint_id"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "endpoint_id": { "type": "string" },
+          "with": {},
+          "when": {},
+          "on_error": { "type": "string", "enum": ["fail", "null"] },
+          "max_pages": { "type": "integer", "minimum": 1 },
+          "for_each_batch": { "type": "object" },
+          "transform": { "type": "array" }
+        }
+      }
+    },
+    "views": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "source", "clauses"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "source": { "type": "string" },
+          "clauses": { "type": "array" }
+        }
+      }
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "check"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "check": {},
+          "message": {}
+        }
+      }
+    },
+    "output": { "type": "object" },
+    "commit": {
+      "type": "object",
+      "required": ["endpoint_id"],
+      "additionalProperties": false,
+      "properties": {
+        "endpoint_id": { "type": "string" },
+        "with": {},
+        "when": {}
+      }
+    },
+    "endpoints": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["id", "protocol", "effect"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "protocol": { "type": "string" },
+          "effect": { "type": "string", "enum": ["read", "write"] },
+          "method": { "type": "string" },
+          "path": { "type": "string" },
+          "input": {},
+          "output": {}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "irField": {
+      "type": "object",
+      "required": ["name", "type"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "optional": { "type": "boolean" },
+        "type": { "type": "string" },
+        "default": {},
+        "annotations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "args": { "type": "object" },
+              "pos": { "type": "array" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

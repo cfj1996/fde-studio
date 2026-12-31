@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flowlang.dev/spec/v1/protocol.schema.json",
+  "title": "FlowLang v1 Cross-Language Protocol Envelope",
+  "description": "Stateless JSON request/response bridge contract shared by Go, WASM, Node, and Rust implementations.",
+  "oneOf": [
+    { "$ref": "#/$defs/ProtocolRequest" },
+    { "$ref": "#/$defs/ProtocolResponse" }
+  ],
+  "$defs": {
+    "Span": {
+      "type": "object",
+      "required": ["file", "byte_offset", "end_byte_offset", "line", "col", "end_line", "end_col", "utf16_col", "end_utf16_col"],
+      "properties": {
+        "file": { "type": "string" },
+        "byte_offset": { "type": "integer", "minimum": 0 },
+        "end_byte_offset": { "type": "integer", "minimum": 0 },
+        "line": { "type": "integer", "minimum": 1 },
+        "col": { "type": "integer", "minimum": 1 },
+        "end_line": { "type": "integer", "minimum": 1 },
+        "end_col": { "type": "integer", "minimum": 1 },
+        "utf16_col": { "type": "integer", "minimum": 1 },
+        "end_utf16_col": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "Diagnostic": {
+      "type": "object",
+      "required": ["code", "severity", "message", "span"],
+      "properties": {
+        "code": { "type": "string" },
+        "severity": { "type": "string", "enum": ["error", "warning"] },
+        "message": { "type": "string" },
+        "help": { "type": "string" },
+        "span": { "$ref": "#/$defs/Span" }
+      }
+    },
+    "DecimalWire": {
+      "type": "object",
+      "required": ["$dec"],
+      "additionalProperties": false,
+      "properties": {
+        "$dec": {
+          "type": "string",
+          "pattern": "^-?[0-9]+(\\.[0-9]+)?$"
+        }
+      }
+    },
+    "ProtocolRequest": {
+      "type": "object",
+      "required": ["version", "method", "params"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "const": "v1" },
+        "method": {
+          "type": "string",
+          "enum": ["parse_api", "parse_flow", "check_flow", "plan", "compile_flow", "eval_expr"]
+        },
+        "params": { "type": "object" }
+      }
+    },
+    "ProtocolResponse": {
+      "type": "object",
+      "required": ["version", "ok"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "const": "v1" },
+        "ok": { "type": "boolean" },
+        "result": {},
+        "diagnostics": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Diagnostic" }
+        },
+        "error": { "type": "string" }
+      }
+    }
+  }
+}

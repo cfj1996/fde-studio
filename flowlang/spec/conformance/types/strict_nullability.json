@@ -1,0 +1,24 @@
+{
+  "id": "types_strict_nullability",
+  "kind": "check",
+  "description": "Strict nullability rejects T? passed to required T while accepting ?? and ?. narrowing",
+  "files": {
+    "orders.api": "connector erp { protocol: http }\ntype Order { id: string\n store_id?: string }\nendpoint erp.orders.list {\n  connector: erp\n  effect: read\n  method: GET\n  path: \"/orders\"\n  input { status: string }\n  output: list<Order>\n}\n"
+  },
+  "cases": [
+    {
+      "name": "reject_nullable_to_required",
+      "filename": "reject.flow",
+      "src": "import erp from \"./orders.api\"\nflow bad {\n  inputs { status?: string }\n  fetch orders = erp.orders.list { with { status: input.status } }\n  output orders { take 10 }\n}\n",
+      "expect_ok": false,
+      "expect_diag_codes": ["E_NULLABLE_ASSIGN"]
+    },
+    {
+      "name": "accept_coalesce_narrowing",
+      "filename": "ok.flow",
+      "src": "import erp from \"./orders.api\"\nflow ok {\n  inputs { status?: string }\n  fetch orders = erp.orders.list { with { status: input.status ?? \"paid\" } }\n  output orders {\n    derive { sid: store_id ?? \"NONE\" }\n    take 10\n  }\n}\n",
+      "expect_ok": true,
+      "expect_worst_read_calls": 1
+    }
+  ]
+}

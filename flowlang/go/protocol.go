@@ -1,0 +1,195 @@
+package flowlang
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+)
+
+// ProtocolRequest is the language-neutral JSON dispatch envelope for WASM, FFI, and CLI bridges.
+type ProtocolRequest struct {
+	Version string          `json:"version"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params"`
+}
+
+// ProtocolResponse is the language-neutral JSON response envelope.
+type ProtocolResponse struct {
+	Version     string       `json:"version"`
+	OK          bool         `json:"ok"`
+	Result      any          `json:"result,omitempty"`
+	Diagnostics []Diagnostic `json:"diagnostics,omitempty"`
+	Error       string       `json:"error,omitempty"`
+}
+
+type protoParseParams struct {
+	Filename string `json:"filename"`
+	Src      string `json:"src"`
+}
+
+type protoFlowParams struct {
+	Filename string            `json:"filename"`
+	Src      string            `json:"src"`
+	Files    map[string]string `json:"files,omitempty"`
+	Policy   json.RawMessage   `json:"policy,omitempty"`
+}
+
+type protoEvalParams struct {
+	Filename string            `json:"filename"`
+	Src      string            `json:"src"`
+	Env      map[string]string `json:"env,omitempty"`
+	Expected string            `json:"expected,omitempty"`
+	Vars     map[string]any    `json:"vars,omitempty"`
+	Policy   json.RawMessage   `json:"policy,omitempty"`
+}
+
+func decodeProtocolPolicy(raw json.RawMessage) (*CheckPolicy, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return nil, nil
+	}
+	pol := DefaultCheckPolicy()
+	if err := json.Unmarshal(trimmed, &pol); err != nil {
+		return nil, err
+	}
+	return &pol, nil
+}
+
+// HandleProtocolJSON processes a stateless cross-language JSON request (zero OS syscalls, WASM-ready).
+func HandleProtocolJSON(reqJSON []byte) []byte {
+	var req ProtocolRequest
+	if err := json.Unmarshal(reqJSON, &req); err != nil {
+		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Error: "invalid protocol JSON: " + err.Error()})
+	}
+	if req.Version != "" && req.Version != "v1" {
+		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Error: fmt.Sprintf("unsupported protocol version %q", req.Version)})
+	}
+	switch req.Method {
+	case "parse_api":
+		return handleProtoParseAPI(req.Params)
+	case "parse_flow":
+		return handleProtoParseFlow(req.Params)
+	case "check_flow":
+		return handleProtoCheckOrPlan(req.Params, false, false)
+	case "plan":
+		return handleProtoCheckOrPlan(req.Params, true, false)
+	case "compile_flow":
+		return handleProtoCheckOrPlan(req.Params, true, true)
+	case "eval_expr":
+		return handleProtoEvalExpr(req.Params)
+	default:
+		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Error: fmt.Sprintf("unknown protocol method %q", req.Method)})
+	}
+}
+
+func handleProtoParseAPI(raw json.RawMessage) []byte {
+	var p protoParseParams
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Error: err.Error()})
+	}
+	af, diags := ParseAPI(p.Filename, p.Src)
+	return marshalProtoResp(ProtocolResponse{
+		Version:     "v1",
+		OK:          !HasErrors(diags),
+		Result:      map[string]any{"connectors": len(af.Connectors), "types": len(af.Types), "endpoints": len(af.Endpoints)},
+		Diagnostics: diags,
+	})
+}
+
+func handleProtoParseFlow(raw json.RawMessage) []byte {
+	var p protoParseParams
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Error: err.Error()})
+	}
+	ff, diags := ParseFlow(p.Filename, p.Src)
+	name := ""
+	if ff != nil && ff.Flow != nil {
+		name = ff.Flow.Name
+	}
+	return marshalProtoResp(ProtocolResponse{
+		Version:     "v1",
+		OK:          !HasErrors(diags),
+		Result:      map[string]any{"flow_name": name, "imports": len(ff.Imports), "functions": len(ff.Functions)},
+		Diagnostics: diags,
+	})
+}
+
+func handleProtoCheckOrPlan(raw json.RawMessage, withPlan, withIR bool) []byte {
+	var p protoFlowParams
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Error: err.Error()})
+	}
+	pol, err := decodeProtocolPolicy(p.Policy)
+	if err != nil {
+		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Error: err.Error()})
+	}
+	opts := CheckOptions{Policy: pol}
+	if len(p.Files) > 0 {
+		opts.SourceLoader = MapSourceLoader{Files: p.Files}
+	}
+	compiled, diags := CompileFlow(p.Filename, p.Src, opts)
+	if HasErrors(diags) || compiled == nil {
+		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Diagnostics: diags})
+	}
+	res := map[string]any{"digest": compiled.Digest()}
+	if withPlan {
+		res["plan"] = compiled.Plan()
+	}
+	if withIR {
+		irBytes, _ := compiled.MarshalJCS()
+		res["ir"] = json.RawMessage(irBytes)
+	}
+	return marshalProtoResp(ProtocolResponse{Version: "v1", OK: true, Result: res, Diagnostics: diags})
+}
+
+func handleProtoEvalExpr(raw json.RawMessage) []byte {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var p protoEvalParams
+	if err := dec.Decode(&p); err != nil {
+		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Error: err.Error()})
+	}
+	pol, err := decodeProtocolPolicy(p.Policy)
+	if err != nil {
+		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Error: err.Error()})
+	}
+	env := make(StaticEnv, len(p.Env))
+	for k, ts := range p.Env {
+		env[k] = parseSimpleTypeName(ts)
+	}
+	var expected *Type
+	if p.Expected != "" {
+		expected = parseSimpleTypeName(p.Expected)
+	}
+	ce, diags := CompileExpr(p.Filename, p.Src, env, expected, ExprCheckOptions{Policy: pol})
+	if HasErrors(diags) || ce == nil {
+		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Diagnostics: diags})
+	}
+	rt, err := NewRuntime(RuntimeConfig{})
+	if err != nil {
+		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Error: err.Error()})
+	}
+	val, err := rt.EvalExpr(context.Background(), ce, p.Vars)
+	if err != nil {
+		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Error: err.Error()})
+	}
+	return marshalProtoResp(ProtocolResponse{
+		Version:     "v1",
+		OK:          true,
+		Result:      map[string]any{"value": val.ToWireAny(), "type": ce.OutputType().String()},
+		Diagnostics: diags,
+	})
+}
+
+func parseSimpleTypeName(s string) *Type {
+	p := newParser("<proto>", s)
+	tr := p.parseTypeRef()
+	t, _ := resolveTypeRef(tr, nil, DefaultAnnotations())
+	return t
+}
+
+func marshalProtoResp(r ProtocolResponse) []byte {
+	b, _ := json.Marshal(r)
+	return b
+}
