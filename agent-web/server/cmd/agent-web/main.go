@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cfj1996/fde-studio/agent-web/server/internal/automation"
+	"github.com/cfj1996/fde-studio/agent-web/server/internal/bizsession"
 	"github.com/cfj1996/fde-studio/agent-web/server/internal/brain"
 	"github.com/cfj1996/fde-studio/agent-web/server/internal/channels"
 	"github.com/cfj1996/fde-studio/agent-web/server/internal/httpapi"
@@ -36,7 +37,7 @@ type Config struct {
 func loadConfigFromEnv() Config {
 	return Config{
 		ListenAddr:    envOrDefault("AGENT_WEB_ADDR", ":8092"),
-		HubBaseURL:    envOrDefault("ENTERPRISE_HUB_URL", "http://127.0.0.1:8090"),
+		HubBaseURL:    envOrDefault("HUB_BASE_URL", envOrDefault("ENTERPRISE_HUB_URL", "http://127.0.0.1:8090")),
 		HubToken:      envOrDefault("HUB_ACCESS_TOKEN", "dev-read-stage-token"),
 		LLMBaseURL:    strings.TrimSpace(os.Getenv("LLM_BASE_URL")),
 		LLMAPIKey:     strings.TrimSpace(os.Getenv("LLM_API_KEY")),
@@ -87,6 +88,7 @@ type App struct {
 	UserChecker *automation.StaticUserActiveChecker
 	Scheduler   *automation.Scheduler
 	Channels    *channels.Manager
+	BizSession  *bizsession.Handler
 	HTTPAPI     *httpapi.Server
 }
 
@@ -149,11 +151,19 @@ func BuildApp(cfg Config, llm brain.LLMProvider) (*App, error) {
 		return nil, fmt.Errorf("init automation scheduler: %w", err)
 	}
 
+	sessStore := httpapi.NewSessionStore(httpapi.DefaultSessionTTL, nil)
+	bizHandler, err := buildBizSessionHandler(cfg, sessStore)
+	if err != nil {
+		return nil, err
+	}
+
 	apiServer, err := httpapi.NewServer(httpapi.ServerConfig{
 		Store:         st,
 		Assistant:     asst,
 		Scheduler:     sched,
 		Channels:      chMgr,
+		BizSession:    bizHandler,
+		Sessions:      sessStore,
 		SecureCookies: cfg.SecureCookies,
 		StaticDir:     cfg.StaticDir,
 	})
@@ -168,8 +178,37 @@ func BuildApp(cfg Config, llm brain.LLMProvider) (*App, error) {
 		UserChecker: checker,
 		Scheduler:   sched,
 		Channels:    chMgr,
+		BizSession:  bizHandler,
 		HTTPAPI:     apiServer,
 	}, nil
+}
+
+func buildBizSessionHandler(cfg Config, sessStore *httpapi.SessionStore) (*bizsession.Handler, error) {
+	hubClient, err := bizsession.NewHubClient(bizsession.HubClientConfig{
+		BaseURL:      cfg.HubBaseURL,
+		DefaultToken: cfg.HubToken,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init bizsession hub client: %w", err)
+	}
+	orch := bizsession.NewOrchestrator(hubClient, nil, nil)
+	return bizsession.NewHandler(bizsession.HandlerConfig{
+		Client:            hubClient,
+		Orchestrator:      orch,
+		SessionCookieName: httpapi.SessionCookieName,
+		DefaultHubToken:   cfg.HubToken,
+		SessionLookup: func(sid string) (*bizsession.CallerIdentity, bool) {
+			u, ok := sessStore.Get(sid)
+			if !ok {
+				return nil, false
+			}
+			return &bizsession.CallerIdentity{
+				UserID:      u.UserID,
+				TenantID:    u.TenantID,
+				DisplayName: u.DisplayName,
+			}, true
+		},
+	}), nil
 }
 
 func newLocalFallbackLLM() brain.LLMProvider {

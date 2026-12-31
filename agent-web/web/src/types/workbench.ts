@@ -4,7 +4,7 @@
  * and `agent-web/server` store, brain, automation, and two-way IM WS models.
  */
 
-export type WorkbenchViewId = 'home' | 'workspace' | 'automations' | 'im-channels';
+export type WorkbenchViewId = 'home' | 'biz-agent' | 'workspace' | 'automations' | 'im-channels';
 
 export type HostLevel = 'L0_TEXT' | 'L1_LINK' | 'L2_IM' | 'L2_5_H5' | 'L3_WEB';
 

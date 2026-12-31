@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cfj1996/fde-studio/agent-web/server/internal/automation"
+	"github.com/cfj1996/fde-studio/agent-web/server/internal/bizsession"
 	"github.com/cfj1996/fde-studio/agent-web/server/internal/brain"
 	"github.com/cfj1996/fde-studio/agent-web/server/internal/channels"
 	"github.com/cfj1996/fde-studio/agent-web/server/internal/mcpclient"
@@ -105,6 +106,7 @@ type ServerConfig struct {
 	Assistant     *brain.Assistant
 	Scheduler     *automation.Scheduler
 	Channels      *channels.Manager
+	BizSession    *bizsession.Handler
 	Sessions      *SessionStore
 	SessionTTL    time.Duration
 	SecureCookies bool
@@ -118,6 +120,7 @@ type Server struct {
 	assistant     *brain.Assistant
 	scheduler     *automation.Scheduler
 	channels      *channels.Manager
+	bizSession    *bizsession.Handler
 	sessions      *SessionStore
 	sessionTTL    time.Duration
 	secureCookies bool
@@ -154,6 +157,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		assistant:     cfg.Assistant,
 		scheduler:     cfg.Scheduler,
 		channels:      cfg.Channels,
+		bizSession:    cfg.BizSession,
 		sessions:      sess,
 		sessionTTL:    ttl,
 		secureCookies: cfg.SecureCookies,
@@ -209,6 +213,11 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/channels/test", s.requireAuth(s.handleTestChannel))
 	s.mux.HandleFunc("POST /api/v1/channels/{id}/test", s.requireAuth(s.handleTestChannel))
 	s.mux.HandleFunc("POST /api/v1/im/channels/{id}/test", s.requireAuth(s.handleTestChannel))
+
+	// Optional BizPack v0.2 session-first & A2UI routes (/api/v2/agent/*)
+	if s.bizSession != nil {
+		s.bizSession.RegisterRoutes(s.mux)
+	}
 
 	// Optional static SPA serving for agent-web/web/dist
 	if s.staticDir != "" {
