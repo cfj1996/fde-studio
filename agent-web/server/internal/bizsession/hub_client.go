@@ -264,6 +264,7 @@ type wireReadResultView struct {
 	AskField   string          `json:"ask_field,omitempty"`
 	AskHint    string          `json:"ask_hint,omitempty"`
 	Candidates []wireCandidate `json:"candidates,omitempty"`
+	A2UIView   map[string]any  `json:"a2ui_view,omitempty"`
 }
 
 func (w wireReadResultView) toView() *ReadResultView {
@@ -283,7 +284,7 @@ func (w wireReadResultView) toView() *ReadResultView {
 	return &ReadResultView{
 		PackID: w.PackID, Version: w.Version, OpID: w.OpID, Status: w.Status,
 		Data: w.Data, Steps: w.Steps, Vars: w.Vars, AskField: w.AskField, AskHint: w.AskHint,
-		Candidates: cands,
+		Candidates: cands, A2UIView: w.A2UIView,
 	}
 }
 

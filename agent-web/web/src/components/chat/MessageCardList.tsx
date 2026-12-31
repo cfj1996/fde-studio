@@ -1,3 +1,4 @@
+import { A2UIViewRenderer, type A2UIViewActionPayload } from '@fde/a2ui-kit';
 import {
   AlertCircle,
   CheckCircle2,
@@ -22,6 +23,7 @@ export interface MessageCardListProps {
   onQuickReply: (text: string) => void;
   onConfirmToken: (confirmToken: string) => void;
   onTriggerRecommendation: (opId: string, title: string) => void;
+  onTriggerViewAction?: (payload: A2UIViewActionPayload) => void;
 }
 
 function OAuthPromptCard({ onAuthorize }: { onAuthorize: () => void }) {
@@ -159,6 +161,7 @@ export function MessageCardList({
   onQuickReply,
   onConfirmToken,
   onTriggerRecommendation,
+  onTriggerViewAction,
 }: MessageCardListProps) {
   return (
     <div className="biz-message-list" data-testid="biz-message-list">
@@ -186,6 +189,11 @@ export function MessageCardList({
           )}
           {msg.kind === 'execution_report' && msg.execution_report && (
             <ExecutionReportCard report={msg.execution_report} onTrigger={onTriggerRecommendation} />
+          )}
+          {msg.kind === 'a2ui_view' && msg.a2ui_view && (
+            <div className="biz-card biz-card-a2ui-view" data-testid="a2ui-view-card">
+              <A2UIViewRenderer view={msg.a2ui_view} onAction={onTriggerViewAction} />
+            </div>
           )}
         </article>
       ))}

@@ -19,32 +19,48 @@ import (
 	"github.com/cfj1996/fde-studio/agent-web/server/internal/httpapi"
 	"github.com/cfj1996/fde-studio/agent-web/server/internal/mcpclient"
 	"github.com/cfj1996/fde-studio/agent-web/server/internal/store"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Config holds runtime configuration for the agent-web server process.
 type Config struct {
-	ListenAddr    string
-	HubBaseURL    string
-	HubToken      string
-	LLMBaseURL    string
-	LLMAPIKey     string
-	LLMModel      string
-	StaticDir     string
-	WebBaseURL    string
-	SecureCookies bool
+	Env              string // "dev" | "test" | "staging" | "prod"
+	ListenAddr       string
+	DatabaseURL      string
+	SessionKEKBase64 string
+	HubBaseURL       string
+	HubToken         string
+	LLMBaseURL       string
+	LLMAPIKey        string
+	LLMModel         string
+	StaticDir        string
+	WebBaseURL       string
+	H5BaseURL        string
+	DefaultBizPackID string
+	SecureCookies    bool
 }
 
 func loadConfigFromEnv() Config {
+	env := envOrDefault("AGENT_ENV", "dev")
+	defaultToken := devFallbackHubToken
+	if isProductionEnv(env) {
+		defaultToken = ""
+	}
 	return Config{
-		ListenAddr:    envOrDefault("AGENT_WEB_ADDR", ":8092"),
-		HubBaseURL:    envOrDefault("HUB_BASE_URL", envOrDefault("ENTERPRISE_HUB_URL", "http://127.0.0.1:8090")),
-		HubToken:      envOrDefault("HUB_ACCESS_TOKEN", "dev-read-stage-token"),
-		LLMBaseURL:    strings.TrimSpace(os.Getenv("LLM_BASE_URL")),
-		LLMAPIKey:     strings.TrimSpace(os.Getenv("LLM_API_KEY")),
-		LLMModel:      envOrDefault("LLM_MODEL", "gpt-4o-mini"),
-		StaticDir:     strings.TrimSpace(os.Getenv("AGENT_WEB_STATIC_DIR")),
-		WebBaseURL:    envOrDefault("AGENT_WEB_BASE_URL", "http://127.0.0.1:8092/agent"),
-		SecureCookies: strings.EqualFold(strings.TrimSpace(os.Getenv("AGENT_WEB_SECURE_COOKIES")), "true"),
+		Env:              env,
+		ListenAddr:       envOrDefault("AGENT_WEB_ADDR", ":8092"),
+		DatabaseURL:      strings.TrimSpace(os.Getenv("AGENT_DATABASE_URL")),
+		SessionKEKBase64: strings.TrimSpace(os.Getenv("AGENT_SESSION_KEK_BASE64")),
+		HubBaseURL:       envOrDefault("HUB_BASE_URL", envOrDefault("ENTERPRISE_HUB_URL", "http://127.0.0.1:8090")),
+		HubToken:         envOrDefault("HUB_ACCESS_TOKEN", defaultToken),
+		LLMBaseURL:       strings.TrimSpace(os.Getenv("LLM_BASE_URL")),
+		LLMAPIKey:        strings.TrimSpace(os.Getenv("LLM_API_KEY")),
+		LLMModel:         envOrDefault("LLM_MODEL", "gpt-4o-mini"),
+		StaticDir:        strings.TrimSpace(os.Getenv("AGENT_WEB_STATIC_DIR")),
+		WebBaseURL:       envOrDefault("AGENT_WEB_BASE_URL", "http://127.0.0.1:8092/agent"),
+		H5BaseURL:        envOrDefault("H5_BASE_URL", "http://127.0.0.1:5178/h5"),
+		DefaultBizPackID: strings.TrimSpace(os.Getenv("DEFAULT_BIZ_PACK_ID")),
+		SecureCookies:    strings.EqualFold(strings.TrimSpace(os.Getenv("AGENT_WEB_SECURE_COOKIES")), "true"),
 	}
 }
 
@@ -83,6 +99,7 @@ func stripServicePrefix(next http.Handler, prefixes ...string) http.Handler {
 // App bundles all wired subsystems of the agent-web server.
 type App struct {
 	Store       store.Store
+	PGPool      *pgxpool.Pool
 	MCPClient   mcpclient.Client
 	Assistant   *brain.Assistant
 	UserChecker *automation.StaticUserActiveChecker
@@ -92,10 +109,61 @@ type App struct {
 	HTTPAPI     *httpapi.Server
 }
 
-// BuildApp wires store, mcpclient, brain, channels.Manager, automation.Scheduler, and httpapi.Server.
-// All enterprise business calls route strictly through brain -> mcpclient -> Enterprise Hub /mcp.
+// Close releases background database connections held by App.
+func (a *App) Close() {
+	if a != nil && a.PGPool != nil {
+		a.PGPool.Close()
+	}
+}
+
+func initPersistence(cfg Config) (store.Store, *pgxpool.Pool, httpapi.SessionBackend, bizsession.SessionRepo, *automation.PostgresLockStore, error) {
+	if strings.TrimSpace(cfg.DatabaseURL) == "" {
+		return store.NewInMemoryStore(), nil, nil, nil, nil, nil
+	}
+	var tokenCipher *httpapi.TokenCipher
+	if strings.TrimSpace(cfg.SessionKEKBase64) != "" {
+		var err error
+		tokenCipher, err = httpapi.NewTokenCipherFromBase64(cfg.SessionKEKBase64)
+		if err != nil {
+			return nil, nil, nil, nil, nil, fmt.Errorf("init session token cipher: %w", err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	pool, err := store.OpenPostgresPool(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return nil, nil, nil, nil, nil, fmt.Errorf("init postgres pool: %w", err)
+	}
+	pgStore, err := store.NewPostgresStore(pool, nil)
+	if err != nil {
+		pool.Close()
+		return nil, nil, nil, nil, nil, fmt.Errorf("init postgres store: %w", err)
+	}
+	if err := pgStore.EnsureSchema(ctx); err != nil {
+		pool.Close()
+		return nil, nil, nil, nil, nil, fmt.Errorf("ensure agent_db schema: %w", err)
+	}
+	sessBackend := httpapi.NewPostgresSessionStoreWithCipher(pool, tokenCipher)
+	lockStore := automation.NewPostgresLockStore(pool, "", nil)
+	return pgStore, pool, sessBackend, bizsession.NewPostgresSessionRepo(pool), lockStore, nil
+}
+
+// BuildApp wires store, mcpclient, brain, channels.Manager, automation.Scheduler, bizsession, and httpapi.Server.
 func BuildApp(cfg Config, llm brain.LLMProvider) (*App, error) {
-	st := store.NewInMemoryStore()
+	if err := ValidateStartupConfig(cfg); err != nil {
+		return nil, err
+	}
+	st, pgPool, sessBackend, bizRepo, pgLocks, err := initPersistence(cfg)
+	if err != nil {
+		return nil, err
+	}
+	closeOnErr := func(e error) (*App, error) {
+		if pgPool != nil {
+			pgPool.Close()
+		}
+		return nil, e
+	}
 
 	mcpClient, err := mcpclient.NewHTTPClient(mcpclient.HTTPClientConfig{
 		HubBaseURL: cfg.HubBaseURL,
@@ -105,7 +173,7 @@ func BuildApp(cfg Config, llm brain.LLMProvider) (*App, error) {
 		},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("init mcpclient: %w", err)
+		return closeOnErr(fmt.Errorf("init mcpclient: %w", err))
 	}
 
 	if llm == nil {
@@ -116,7 +184,7 @@ func BuildApp(cfg Config, llm brain.LLMProvider) (*App, error) {
 				DefaultModel: cfg.LLMModel,
 			})
 			if err != nil {
-				return nil, fmt.Errorf("init llm provider: %w", err)
+				return closeOnErr(fmt.Errorf("init llm provider: %w", err))
 			}
 		} else {
 			llm = newLocalFallbackLLM()
@@ -130,49 +198,82 @@ func BuildApp(cfg Config, llm brain.LLMProvider) (*App, error) {
 		Model: cfg.LLMModel,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("init assistant: %w", err)
+		return closeOnErr(fmt.Errorf("init assistant: %w", err))
 	}
+
+	hubAuth := httpapi.NewHubAuthClient(cfg.HubBaseURL, nil)
+	sessStore := httpapi.NewSessionStoreWithBackend(httpapi.DefaultSessionTTL, nil, sessBackend)
+	bizHandler, bizOrch, bizHubClient, err := buildBizSessionHandler(cfg, sessStore, hubAuth, bizRepo, llm)
+	if err != nil {
+		return closeOnErr(err)
+	}
+
+	var leaderLock func(ctx context.Context, key string, ttl time.Duration) (bool, error)
+	var autoLocks automation.AutomationLockStore
+	if pgLocks != nil {
+		autoLocks = pgLocks
+		leaderLock = pgLocks.AcquireKey
+	}
+
+	bizBridge := channels.NewBizBridge(channels.BizBridgeConfig{
+		Orchestrator:  bizOrch,
+		Client:        bizHubClient,
+		H5BaseURL:     cfg.H5BaseURL,
+		DefaultPackID: cfg.DefaultBizPackID,
+		ResolveCaller: func(_ context.Context, imUserID string) (*bizsession.CallerIdentity, error) {
+			if u, ok := sessStore.FindLatestByUser(imUserID); ok {
+				return &bizsession.CallerIdentity{
+					UserID: u.UserID, TenantID: u.TenantID, DisplayName: u.DisplayName, HubToken: u.HubToken,
+				}, nil
+			}
+			if isProductionEnv(cfg.Env) {
+				return nil, bizsession.ErrUnauthorized
+			}
+			return &bizsession.CallerIdentity{UserID: imUserID, TenantID: "default", HubToken: cfg.HubToken}, nil
+		},
+	})
 
 	chMgr := channels.NewManager(channels.ManagerConfig{
 		Store:      st,
 		Assistant:  asst,
+		BizBridge:  bizBridge,
+		LeaderLock: leaderLock,
 		WebBaseURL: cfg.WebBaseURL,
+		H5BaseURL:  cfg.H5BaseURL,
 	})
 
 	checker := automation.NewStaticUserActiveChecker()
 	sched, err := automation.NewScheduler(automation.SchedulerConfig{
 		Store:         st,
+		Locks:         autoLocks,
 		UserChecker:   checker,
 		Runner:        &automation.BrainAutomationRunner{Assistant: asst},
 		Notifier:      chMgr,
 		AllowedScopes: mcpclient.DefaultScopes(),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("init automation scheduler: %w", err)
-	}
-
-	sessStore := httpapi.NewSessionStore(httpapi.DefaultSessionTTL, nil)
-	bizHandler, err := buildBizSessionHandler(cfg, sessStore)
-	if err != nil {
-		return nil, err
+		return closeOnErr(fmt.Errorf("init automation scheduler: %w", err))
 	}
 
 	apiServer, err := httpapi.NewServer(httpapi.ServerConfig{
-		Store:         st,
-		Assistant:     asst,
-		Scheduler:     sched,
-		Channels:      chMgr,
-		BizSession:    bizHandler,
-		Sessions:      sessStore,
-		SecureCookies: cfg.SecureCookies,
-		StaticDir:     cfg.StaticDir,
+		Store:           st,
+		Assistant:       asst,
+		Scheduler:       sched,
+		Channels:        chMgr,
+		BizSession:      bizHandler,
+		Sessions:        sessStore,
+		HubAuth:         hubAuth,
+		SecureCookies:   cfg.SecureCookies,
+		DisableDevLogin: isProductionEnv(cfg.Env),
+		StaticDir:       cfg.StaticDir,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("init httpapi server: %w", err)
+		return closeOnErr(fmt.Errorf("init httpapi server: %w", err))
 	}
 
 	return &App{
 		Store:       st,
+		PGPool:      pgPool,
 		MCPClient:   mcpClient,
 		Assistant:   asst,
 		UserChecker: checker,
@@ -183,22 +284,55 @@ func BuildApp(cfg Config, llm brain.LLMProvider) (*App, error) {
 	}, nil
 }
 
-func buildBizSessionHandler(cfg Config, sessStore *httpapi.SessionStore) (*bizsession.Handler, error) {
+type brainChatCompleter struct {
+	llm   brain.LLMProvider
+	model string
+}
+
+func (b *brainChatCompleter) CompleteJSON(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
+	temp := 0.0
+	resp, err := b.llm.StreamChat(ctx, brain.ChatRequest{
+		Model: b.model,
+		Messages: []brain.ChatMessage{
+			{Role: string(store.RoleSystem), Content: systemPrompt},
+			{Role: string(store.RoleUser), Content: userPrompt},
+		},
+		Temperature: &temp,
+		MaxTokens:   512,
+	}, nil)
+	if err != nil {
+		return "", err
+	}
+	return resp.Content, nil
+}
+
+func buildBizSessionHandler(
+	cfg Config,
+	sessStore *httpapi.SessionStore,
+	hubAuth *httpapi.HubAuthClient,
+	repo bizsession.SessionRepo,
+	llm brain.LLMProvider,
+) (*bizsession.Handler, *bizsession.Orchestrator, bizsession.RuntimeClient, error) {
 	hubClient, err := bizsession.NewHubClient(bizsession.HubClientConfig{
 		BaseURL:      cfg.HubBaseURL,
 		DefaultToken: cfg.HubToken,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("init bizsession hub client: %w", err)
+		return nil, nil, nil, fmt.Errorf("init bizsession hub client: %w", err)
 	}
-	orch := bizsession.NewOrchestrator(hubClient, nil, nil)
-	return bizsession.NewHandler(bizsession.HandlerConfig{
+	var parser bizsession.IntentParser
+	if strings.TrimSpace(cfg.LLMBaseURL) != "" && llm != nil {
+		parser = bizsession.NewLLMIntentParser(&brainChatCompleter{llm: llm, model: cfg.LLMModel}, nil)
+	}
+	orch := bizsession.NewOrchestratorWithRepo(hubClient, parser, repo, nil)
+	handler := bizsession.NewHandler(bizsession.HandlerConfig{
 		Client:            hubClient,
 		Orchestrator:      orch,
 		SessionCookieName: httpapi.SessionCookieName,
 		DefaultHubToken:   cfg.HubToken,
-		SessionLookup: func(sid string) (*bizsession.CallerIdentity, bool) {
-			u, ok := sessStore.Get(sid)
+		StrictAuth:        isProductionEnv(cfg.Env),
+		SessionLookupCtx: func(ctx context.Context, sid string) (*bizsession.CallerIdentity, bool) {
+			u, ok := sessStore.EnsureFreshHubToken(ctx, sid, hubAuth, false)
 			if !ok {
 				return nil, false
 			}
@@ -206,9 +340,11 @@ func buildBizSessionHandler(cfg Config, sessStore *httpapi.SessionStore) (*bizse
 				UserID:      u.UserID,
 				TenantID:    u.TenantID,
 				DisplayName: u.DisplayName,
+				HubToken:    u.HubToken,
 			}, true
 		},
-	}), nil
+	})
+	return handler, orch, hubClient, nil
 }
 
 func newLocalFallbackLLM() brain.LLMProvider {
@@ -280,6 +416,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("agent-web startup failed: %v", err)
 	}
+	defer app.Close()
 
 	rootCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stopSignals()

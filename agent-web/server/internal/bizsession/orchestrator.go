@@ -12,6 +12,7 @@ import (
 type sessionRecord struct {
 	mu                   sync.Mutex
 	id, userID, tenantID string
+	version              int64
 	packID, packVersion  string
 	slot, upstreamUserID string
 	degraded             bool
@@ -28,19 +29,25 @@ type sessionRecord struct {
 type Orchestrator struct {
 	client   RuntimeClient
 	parser   IntentParser
+	repo     SessionRepo
 	now      func() time.Time
 	mu       sync.RWMutex
 	sessions map[string]*sessionRecord
 }
 
 func NewOrchestrator(client RuntimeClient, parser IntentParser, now func() time.Time) *Orchestrator {
+	return NewOrchestratorWithRepo(client, parser, nil, now)
+}
+
+// NewOrchestratorWithRepo constructs an Orchestrator backed by an optional durable SessionRepo.
+func NewOrchestratorWithRepo(client RuntimeClient, parser IntentParser, repo SessionRepo, now func() time.Time) *Orchestrator {
 	if parser == nil {
 		parser = NewRuleIntentParser()
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return &Orchestrator{client: client, parser: parser, now: now, sessions: make(map[string]*sessionRecord)}
+	return &Orchestrator{client: client, parser: parser, repo: repo, now: now, sessions: make(map[string]*sessionRecord)}
 }
 
 // CreateSession initializes a per-user session and loads pack capabilities from Hub.
@@ -66,15 +73,19 @@ func (o *Orchestrator) CreateSession(ctx context.Context, caller CallerIdentity,
 		rec.operations = append([]OperationSummary(nil), caps.Operations...)
 		o.appendMsgLocked(rec, RoleAssistant, KindText, fmt.Sprintf("已接入业务包 %s（%s），可直接对话发起查询或配置。", packID, caps.Version))
 	}
+	if err := o.persistLocked(ctx, rec); err != nil {
+		return nil, err
+	}
 	o.mu.Lock()
+	o.evictSessionsLocked()
 	o.sessions[rec.id] = rec
 	o.mu.Unlock()
 	return o.snapshotLocked(rec), nil
 }
 
 // GetSession returns the current session state if owned by caller.
-func (o *Orchestrator) GetSession(_ context.Context, caller CallerIdentity, sessionID string) (*BizSessionState, error) {
-	rec, err := o.lockOwnedSession(caller, sessionID)
+func (o *Orchestrator) GetSession(ctx context.Context, caller CallerIdentity, sessionID string) (*BizSessionState, error) {
+	rec, err := o.lockOwnedSession(ctx, caller, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -83,12 +94,13 @@ func (o *Orchestrator) GetSession(_ context.Context, caller CallerIdentity, sess
 }
 
 // SetDegradedMode switches between A2UI form mode and conversational FallbackPrompt mode.
-func (o *Orchestrator) SetDegradedMode(_ context.Context, caller CallerIdentity, sessionID string, degraded bool) (*BizSessionState, error) {
-	rec, err := o.lockOwnedSession(caller, sessionID)
+func (o *Orchestrator) SetDegradedMode(ctx context.Context, caller CallerIdentity, sessionID string, degraded bool) (*BizSessionState, error) {
+	rec, err := o.lockOwnedSession(ctx, caller, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rec.mu.Unlock()
+	defer o.persistLocked(ctx, rec)
 	rec.degraded = degraded
 	if degraded && rec.activeDraft != nil {
 		if fp := computeFallbackPrompt(rec.activeDraft); fp != nil {
@@ -100,18 +112,24 @@ func (o *Orchestrator) SetDegradedMode(_ context.Context, caller CallerIdentity,
 
 // HandleMessage processes chat turns, disambiguation picks, recommendation triggers, and degraded Q&A.
 func (o *Orchestrator) HandleMessage(ctx context.Context, caller CallerIdentity, sessionID string, req SendMessageRequest) (*BizSessionState, error) {
-	rec, err := o.lockOwnedSession(caller, sessionID)
+	rec, err := o.lockOwnedSession(ctx, caller, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rec.mu.Unlock()
+	defer o.persistLocked(ctx, rec)
 
 	content := strings.TrimSpace(req.Content)
 	if content != "" {
 		o.appendMsgLocked(rec, RoleUser, KindText, content)
 	}
 	if opID := strings.TrimSpace(req.TriggerOpID); opID != "" {
-		return o.handleOpenDraftLocked(ctx, caller, rec, []string{opID}, nil, "下一步推荐操作")
+		var initial map[string]map[string]any
+		if len(req.Prefill) > 0 {
+			aspect := firstNonBlank(aspectForOp(rec.operations, opID), "default")
+			initial = map[string]map[string]any{aspect: req.Prefill}
+		}
+		return o.handleOpenDraftLocked(ctx, caller, rec, []string{opID}, initial, firstNonBlank(content, "下一步操作"))
 	}
 	if cid := strings.TrimSpace(req.SelectCandidateID); cid != "" {
 		return o.handleSelectCandidateLocked(ctx, caller, rec, cid)
@@ -129,21 +147,30 @@ func (o *Orchestrator) HandleMessage(ctx context.Context, caller CallerIdentity,
 
 // PatchDraft applies A2UI form field patches via optimistic CAS and supersedes old confirm cards.
 func (o *Orchestrator) PatchDraft(ctx context.Context, caller CallerIdentity, sessionID string, expectedRev int64, sectionAspect string, values map[string]any) (*BizSessionState, error) {
-	rec, err := o.lockOwnedSession(caller, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rec.mu.Unlock()
-
-	if rec.activeDraft == nil {
-		return nil, fmt.Errorf("%w: no active draft in session", ErrBadRequest)
-	}
 	sectionAspect = strings.TrimSpace(sectionAspect)
 	if sectionAspect == "" || len(values) == 0 {
 		return nil, fmt.Errorf("%w: section_aspect and non-empty values are required", ErrBadRequest)
 	}
+	return o.PatchDraftPatches(ctx, caller, sessionID, expectedRev, mapValuesToPatches(sectionAspect, values))
+}
+
+// PatchDraftPatches applies explicit draft patches (including record_list row_op/row_id) via optimistic CAS.
+func (o *Orchestrator) PatchDraftPatches(ctx context.Context, caller CallerIdentity, sessionID string, expectedRev int64, patches []DraftPatch) (*BizSessionState, error) {
+	rec, err := o.lockOwnedSession(ctx, caller, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rec.mu.Unlock()
+	defer o.persistLocked(ctx, rec)
+
+	if rec.activeDraft == nil {
+		return nil, fmt.Errorf("%w: no active draft in session", ErrBadRequest)
+	}
+	if len(patches) == 0 {
+		return nil, fmt.Errorf("%w: non-empty patches are required", ErrBadRequest)
+	}
 	dv, err := o.client.PatchDraft(ctx, caller.HubToken, rec.packID, rec.activeDraft.DraftID, PatchDraftRequest{
-		ExpectedRevision: expectedRev, Patches: mapValuesToPatches(sectionAspect, values),
+		ExpectedRevision: expectedRev, Patches: patches,
 	})
 	if err != nil {
 		o.handleOAuthErrLocked(rec, err, "业务平台授权已过期，请重新授权后再修改草稿。")
@@ -156,21 +183,23 @@ func (o *Orchestrator) PatchDraft(ctx context.Context, caller CallerIdentity, se
 
 // FinishDraft requests an authoritative diff card from Hub and NEVER executes a write directly.
 func (o *Orchestrator) FinishDraft(ctx context.Context, caller CallerIdentity, sessionID string) (*BizSessionState, error) {
-	rec, err := o.lockOwnedSession(caller, sessionID)
+	rec, err := o.lockOwnedSession(ctx, caller, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rec.mu.Unlock()
+	defer o.persistLocked(ctx, rec)
 	return o.finishDraftLocked(ctx, caller, rec)
 }
 
 // ConfirmExecute submits an explicit confirm_token to Hub, records readback & recommendations, and clears the draft.
 func (o *Orchestrator) ConfirmExecute(ctx context.Context, caller CallerIdentity, sessionID, confirmToken string) (*BizSessionState, error) {
-	rec, err := o.lockOwnedSession(caller, sessionID)
+	rec, err := o.lockOwnedSession(ctx, caller, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rec.mu.Unlock()
+	defer o.persistLocked(ctx, rec)
 
 	tok := strings.TrimSpace(confirmToken)
 	if tok == "" {
@@ -289,6 +318,17 @@ func (o *Orchestrator) handleReadQueryLocked(ctx context.Context, caller CallerI
 		return o.snapshotLocked(rec), nil
 	}
 	updateFocusFromReadLocked(rec, res)
+	if len(res.A2UIView) > 0 {
+		rec.messages = append(rec.messages, BizSessionMessage{
+			ID:        newID("msg"),
+			Role:      RoleAssistant,
+			Kind:      KindA2UIView,
+			Content:   formatReadSummary(res),
+			CreatedAt: o.now().UTC().Format(time.RFC3339),
+			A2UIView:  res.A2UIView,
+		})
+		return o.snapshotLocked(rec), nil
+	}
 	o.appendMsgLocked(rec, RoleAssistant, KindText, formatReadSummary(res))
 	return o.snapshotLocked(rec), nil
 }
@@ -371,22 +411,60 @@ func (o *Orchestrator) finishDraftLocked(ctx context.Context, caller CallerIdent
 	return o.snapshotLocked(rec), nil
 }
 
-func (o *Orchestrator) lockOwnedSession(caller CallerIdentity, sessionID string) (*sessionRecord, error) {
-	if strings.TrimSpace(caller.UserID) == "" {
+func (o *Orchestrator) lockOwnedSession(ctx context.Context, caller CallerIdentity, sessionID string) (*sessionRecord, error) {
+	uid := strings.TrimSpace(caller.UserID)
+	if uid == "" {
 		return nil, ErrUnauthorized
 	}
+	sid := strings.TrimSpace(sessionID)
 	o.mu.RLock()
-	rec, ok := o.sessions[strings.TrimSpace(sessionID)]
+	rec, ok := o.sessions[sid]
 	o.mu.RUnlock()
 	if !ok {
-		return nil, ErrNotFound
+		if o.repo == nil {
+			return nil, ErrNotFound
+		}
+		snap, err := o.repo.Load(ctx, sid)
+		if err != nil {
+			return nil, err
+		}
+		loaded := recordFromSnapshot(snap)
+		o.mu.Lock()
+		o.evictSessionsLocked()
+		if existing, exists := o.sessions[sid]; exists {
+			rec = existing
+		} else {
+			o.sessions[sid] = loaded
+			rec = loaded
+		}
+		o.mu.Unlock()
 	}
 	rec.mu.Lock()
-	if rec.userID != strings.TrimSpace(caller.UserID) {
+	if o.repo != nil {
+		if snap, err := o.repo.Load(ctx, sid); err == nil && snap != nil && snap.Version > rec.version {
+			applySnapshotLocked(rec, snap)
+		}
+	}
+	if rec.userID != uid || (rec.tenantID != "" && strings.TrimSpace(caller.TenantID) != "" && rec.tenantID != strings.TrimSpace(caller.TenantID)) {
 		rec.mu.Unlock()
 		return nil, ErrForbidden
 	}
 	return rec, nil
+}
+
+func (o *Orchestrator) persistLocked(ctx context.Context, rec *sessionRecord) error {
+	if o.repo == nil || rec == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	snap := toSnapshotLocked(rec, o.now().UTC())
+	if err := o.repo.Save(ctx, snap); err != nil {
+		return err
+	}
+	rec.version = snap.Version
+	return nil
 }
 
 func (o *Orchestrator) handleOAuthErrLocked(rec *sessionRecord, err error, reason string) bool {

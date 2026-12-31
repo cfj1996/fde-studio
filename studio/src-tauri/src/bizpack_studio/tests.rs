@@ -709,3 +709,68 @@ fn utf8_multibyte_symbol_shift_never_panics() {
         normalize_and_hash_slice(shifted.as_bytes(), "2-4", "价格v1", &expected_hash).unwrap();
     assert!(is_shifted, "expected UTF-8 multi-byte symbol shift to be detected without panicking");
 }
+
+#[test]
+fn ui_section_and_ui_view_roundtrip_and_secret_guard() {
+    let root = make_temp_dir("ui_roundtrip");
+    let pack_dir = root.join("pack");
+    create_bizpack_project("UI Demo", &pack_dir).expect("create project");
+    let vault = LocalSecretVault::with_dir(root.join("vault"));
+
+    let sec = BizUISectionDraft {
+        id: "mall.ui.order_create".into(),
+        for_operation: "mall.order.create".into(),
+        extends: Some("auto".into()),
+        title: "新建采购单".into(),
+        preferred_surface: "hosted_view".into(),
+        overrides: serde_json::json!({
+            "fields": {
+                "line_items": {
+                    "widget": "record_list",
+                    "nested_mode": "sub_drawer",
+                    "record_columns": [
+                        {"name": "sku", "label": "SKU", "type": "string", "widget": "text_input"}
+                    ]
+                }
+            }
+        }),
+    };
+    save_bizpack_ui_section(&pack_dir, sec.clone()).expect("save ui_section");
+
+    let view = BizUIViewDraft {
+        id: "mall.ui.sales_overview".into(),
+        for_operation: "mall.sales.summary".into(),
+        title: "销售总览".into(),
+        preferred_surface: "side_panel".into(),
+        blocks: vec![serde_json::json!({
+            "id": "trend",
+            "type": "chart",
+            "chart_type": "line",
+            "x_field": "day",
+            "y_fields": [{"field": "gmv", "label": "GMV"}]
+        })],
+    };
+    save_bizpack_ui_view(&pack_dir, view.clone()).expect("save ui_view");
+
+    // Secret in UI override must be rejected
+    let bad_sec = BizUISectionDraft {
+        id: "mall.ui.bad".into(),
+        for_operation: "mall.order.create".into(),
+        extends: Some("auto".into()),
+        title: "Bearer secret_token_123456".into(),
+        preferred_surface: "side_panel".into(),
+        overrides: serde_json::json!({}),
+    };
+    assert!(save_bizpack_ui_section(&pack_dir, bad_sec).is_err());
+
+    let snap = load_bizpack_workspace(&pack_dir, &vault).expect("reload workspace");
+    assert_eq!(snap.ui_sections.len(), 1);
+    assert_eq!(snap.ui_sections[0].id, sec.id);
+    assert_eq!(snap.ui_sections[0].preferred_surface, "hosted_view");
+    assert_eq!(snap.ui_views.len(), 1);
+    assert_eq!(snap.ui_views[0].id, view.id);
+    assert!(snap.manifest.includes.contains(&"ui/mall_ui_order_create.yaml".to_string()));
+    assert!(snap.manifest.includes.contains(&"ui/mall_ui_sales_overview.yaml".to_string()));
+
+    let _ = fs::remove_dir_all(&root);
+}

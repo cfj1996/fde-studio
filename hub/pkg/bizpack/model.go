@@ -14,6 +14,7 @@ const (
 	KindMapping       = "mapping"
 	KindOperation     = "operation"
 	KindUISection     = "ui_section"
+	KindUIView        = "ui_view"
 	KindEvidence      = "evidence"
 	KindConflict      = "conflict"
 )
@@ -45,6 +46,7 @@ type Pack struct {
 	Mappings       []Mapping         `yaml:"mappings,omitempty" json:"mappings"`
 	Operations     []Operation       `yaml:"operations,omitempty" json:"operations"`
 	UISections     []UISection       `yaml:"ui_sections,omitempty" json:"ui_sections"`
+	UIViews        []UIView          `yaml:"ui_views,omitempty" json:"ui_views,omitempty"`
 	Evidence       []Evidence        `yaml:"evidence,omitempty" json:"evidence"`
 	Conflicts      []Conflict        `yaml:"conflicts,omitempty" json:"conflicts"`
 	Sources        map[string]string `yaml:"-" json:"-"`
@@ -304,15 +306,22 @@ type UploadChannel struct {
 
 // ValueSet represents Layer 2 dynamic remote dictionary (`kind: value_set`).
 type ValueSet struct {
-	APIVersion  string   `yaml:"apiVersion" json:"apiVersion"`
-	Kind        string   `yaml:"kind" json:"kind"`
-	ID          string   `yaml:"id" json:"id"`
-	LoadRequest string   `yaml:"load_request" json:"load_request"`
-	ItemsExpr   string   `yaml:"items_expr,omitempty" json:"items_expr,omitempty"`
-	ValueExpr   string   `yaml:"value_expr" json:"value_expr"`
-	LabelExpr   string   `yaml:"label_expr" json:"label_expr"`
-	CacheTTLS   int      `yaml:"cache_ttl_s,omitempty" json:"cache_ttl_s,omitempty"`
-	Evidence    []string `yaml:"evidence,omitempty" json:"evidence,omitempty"`
+	APIVersion      string   `yaml:"apiVersion" json:"apiVersion"`
+	Kind            string   `yaml:"kind" json:"kind"`
+	ID              string   `yaml:"id" json:"id"`
+	Mode            string   `yaml:"mode,omitempty" json:"mode,omitempty"` // flat | search | tree_lazy | cascader
+	LoadRequest     string   `yaml:"load_request" json:"load_request"`
+	SearchRequest   string   `yaml:"search_request,omitempty" json:"search_request,omitempty"`
+	ResolveRequest  string   `yaml:"resolve_request,omitempty" json:"resolve_request,omitempty"`
+	ParentParam     string   `yaml:"parent_param,omitempty" json:"parent_param,omitempty"`
+	DependsOn       []string `yaml:"depends_on,omitempty" json:"depends_on,omitempty"`
+	ItemsExpr       string   `yaml:"items_expr,omitempty" json:"items_expr,omitempty"`
+	ValueExpr       string   `yaml:"value_expr" json:"value_expr"`
+	LabelExpr       string   `yaml:"label_expr" json:"label_expr"`
+	HasChildrenExpr string   `yaml:"has_children_expr,omitempty" json:"has_children_expr,omitempty"`
+	PathExpr        string   `yaml:"path_expr,omitempty" json:"path_expr,omitempty"`
+	CacheTTLS       int      `yaml:"cache_ttl_s,omitempty" json:"cache_ttl_s,omitempty"`
+	Evidence        []string `yaml:"evidence,omitempty" json:"evidence,omitempty"`
 }
 
 // Object represents Layer 3 domain entity (`kind: object`).

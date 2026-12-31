@@ -25,7 +25,10 @@ type DriverFactory func(cfg *store.IMChannelConfig) (LongConnDriver, error)
 type ManagerConfig struct {
 	Store         store.Store
 	Assistant     *brain.Assistant
+	BizBridge     *BizBridge
+	LeaderLock    func(ctx context.Context, key string, ttl time.Duration) (bool, error)
 	WebBaseURL    string
+	H5BaseURL     string
 	HTTPClient    *http.Client
 	DriverFactory DriverFactory
 	Now           func() time.Time
@@ -39,6 +42,7 @@ type TestMessageRequest struct {
 	Mode        string              `json:"mode,omitempty"` // "dm" | "group_mention"
 	Text        string              `json:"text"`
 	WorkspaceID string              `json:"workspace_id,omitempty"`
+	PackID      string              `json:"pack_id,omitempty"`
 }
 
 // TestMessageResult reports the bidirectional response from a two-way IM channel test.
@@ -47,6 +51,8 @@ type TestMessageResult struct {
 	ChannelType  store.IMChannelType `json:"channel_type"`
 	Mode         string              `json:"mode"`
 	RunID        string              `json:"run_id"`
+	SessionID    string              `json:"session_id,omitempty"`
+	H5URL        string              `json:"h5_url,omitempty"`
 	InboundText  string              `json:"inbound_text"`
 	OutboundText string              `json:"outbound_text"`
 	StreamChunks int                 `json:"stream_chunks"`
@@ -67,7 +73,10 @@ type managedDriver struct {
 type Manager struct {
 	store      store.Store
 	assistant  *brain.Assistant
+	bizBridge  *BizBridge
+	leaderLock func(ctx context.Context, key string, ttl time.Duration) (bool, error)
 	webBaseURL string
+	h5BaseURL  string
 	httpClient *http.Client
 	factory    DriverFactory
 	now        func() time.Time
@@ -86,7 +95,10 @@ func NewManager(cfg ManagerConfig) *Manager {
 	m := &Manager{
 		store:      cfg.Store,
 		assistant:  cfg.Assistant,
+		bizBridge:  cfg.BizBridge,
+		leaderLock: cfg.LeaderLock,
 		webBaseURL: strings.TrimRight(strings.TrimSpace(cfg.WebBaseURL), "/"),
+		h5BaseURL:  strings.TrimRight(strings.TrimSpace(cfg.H5BaseURL), "/"),
 		httpClient: cfg.HTTPClient,
 		now:        nowFn,
 		drivers:    make(map[string]*managedDriver),
@@ -256,6 +268,12 @@ func (m *Manager) StartAll(ctx context.Context) error {
 
 	var firstErr error
 	for _, md := range list {
+		if m.leaderLock != nil {
+			won, lErr := m.leaderLock(ctx, "im:channel:"+md.channelID, 2*time.Minute)
+			if lErr != nil || !won {
+				continue
+			}
+		}
 		if err := md.driver.Start(ctx); err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -332,76 +350,11 @@ func (m *Manager) ListStatuses() []ChannelStatus {
 	return out
 }
 
-// NotifyAutomationResult implements automation.ResultNotifier, pushing Cloud Automation Triage
-// findings proactively over connected two-way IM long-connection channels.
-func (m *Manager) NotifyAutomationResult(ctx context.Context, n automation.AutomationNotification) error {
-	if n.Automation == nil {
-		return fmt.Errorf("%w: automation notification missing automation", ErrInvalidChannelConfig)
-	}
-	targetType := n.Automation.NotifyChannel
-	if targetType != "" {
-		if err := ValidateLongConnChannelType(targetType); err != nil {
-			return err
-		}
-	}
-
-	drv := m.selectDriverForNotification(targetType)
-	if drv == nil {
-		if targetType == "" {
-			// No notify channel explicitly configured and no connected IM drivers; Triage Inbox already holds the finding.
-			return nil
-		}
-		return fmt.Errorf("%w: no connected %s driver available", ErrDriverNotConnected, targetType)
-	}
-
-	title := n.Automation.Name
-	body := ""
-	wsURL := ""
-	if n.InboxItem != nil {
-		if strings.TrimSpace(n.InboxItem.Title) != "" {
-			title = n.InboxItem.Title
-		}
-		body = n.InboxItem.Summary
-		wsURL = n.InboxItem.DeepLink
-		if wsURL == "" && n.InboxItem.WorkspaceID != "" {
-			wsURL = formatWorkspaceURL(m.webBaseURL, n.InboxItem.WorkspaceID)
-		}
-	}
-	if body == "" && n.Run != nil {
-		body = n.Run.Summary
-	}
-	if wsURL == "" && n.Run != nil && n.Run.WorkspaceID != "" {
-		wsURL = formatWorkspaceURL(m.webBaseURL, n.Run.WorkspaceID)
-	}
-
-	return drv.SendProactiveBriefing(ctx, n.Automation.UserID, title, body, wsURL)
-}
-
-func (m *Manager) selectDriverForNotification(targetType store.IMChannelType) LongConnDriver {
-	if targetType != "" {
-		if drv, ok := m.GetDriverByType(targetType); ok {
-			return drv
-		}
-		return nil
-	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	for _, md := range m.drivers {
-		if md.driver.Status().State == StateConnected {
-			return md.driver
-		}
-	}
-	return nil
-}
-
-// SendTestMessage executes a genuine bidirectional test round-trip through brain.Assistant
-// using HostLevel L2_IM and strictly validating that ChannelType is a two-way long-connection protocol.
+// SendTestMessage executes a genuine bidirectional test round-trip, preferring the v2 BizPack
+// BizBridge (with /h5/?session_id=... deep-link) when configured, falling back to brain.Assistant.
 func (m *Manager) SendTestMessage(ctx context.Context, req TestMessageRequest) (*TestMessageResult, error) {
 	if err := ValidateLongConnChannelType(req.ChannelType); err != nil {
 		return nil, err
-	}
-	if m.assistant == nil {
-		return nil, fmt.Errorf("%w: Assistant is not configured", ErrInvalidChannelConfig)
 	}
 	text := strings.TrimSpace(req.Text)
 	if text == "" {
@@ -417,6 +370,41 @@ func (m *Manager) SendTestMessage(ctx context.Context, req TestMessageRequest) (
 	}
 
 	started := m.now()
+	status := m.resolveStatus(req.ChannelID, req.ChannelType)
+
+	if m.bizBridge != nil {
+		reply, err := m.bizBridge.HandleInbound(ctx, InboundBizRequest{
+			ChannelType: req.ChannelType,
+			UserID:      userID,
+			PackID:      req.PackID,
+			Text:        text,
+		})
+		if err != nil {
+			return nil, err
+		}
+		latency := m.now().Sub(started).Milliseconds()
+		if latency < 0 {
+			latency = 0
+		}
+		return &TestMessageResult{
+			ChannelID:    status.ChannelID,
+			ChannelType:  req.ChannelType,
+			Mode:         mode,
+			RunID:        "biz_" + reply.SessionID,
+			SessionID:    reply.SessionID,
+			H5URL:        reply.H5URL,
+			InboundText:  text,
+			OutboundText: reply.Text,
+			StreamChunks: 1,
+			WorkspaceID:  reply.SessionID,
+			LatencyMs:    latency,
+			Status:       status,
+		}, nil
+	}
+
+	if m.assistant == nil {
+		return nil, fmt.Errorf("%w: Assistant is not configured", ErrInvalidChannelConfig)
+	}
 	var (
 		chunks int
 		mu     sync.Mutex
@@ -455,20 +443,6 @@ func (m *Manager) SendTestMessage(ctx context.Context, req TestMessageRequest) (
 		}
 	}
 
-	status := ChannelStatus{
-		ChannelID:        req.ChannelID,
-		ChannelType:      req.ChannelType,
-		State:            StateDisconnected,
-		StreamingEnabled: true,
-	}
-	if req.ChannelID != "" {
-		if drv, ok := m.GetDriver(req.ChannelID); ok {
-			status = drv.Status()
-		}
-	} else if drv, ok := m.GetDriverByType(req.ChannelType); ok {
-		status = drv.Status()
-	}
-
 	latency := m.now().Sub(started).Milliseconds()
 	if latency < 0 {
 		latency = 0
@@ -487,75 +461,19 @@ func (m *Manager) SendTestMessage(ctx context.Context, req TestMessageRequest) (
 	}, nil
 }
 
-func (m *Manager) defaultDriverFactory(cfg *store.IMChannelConfig) (LongConnDriver, error) {
-	if err := ValidateLongConnChannelType(cfg.ChannelType); err != nil {
-		return nil, err
+func (m *Manager) resolveStatus(channelID string, channelType store.IMChannelType) ChannelStatus {
+	status := ChannelStatus{
+		ChannelID:        channelID,
+		ChannelType:      channelType,
+		State:            StateDisconnected,
+		StreamingEnabled: true,
 	}
-	streaming := boolOption(cfg.Options, "streaming_enabled", true)
-	switch cfg.ChannelType {
-	case store.IMChannelWeComWS:
-		botID := strings.TrimSpace(cfg.BotID)
-		if botID == "" {
-			botID = strings.TrimSpace(cfg.AppID)
+	if channelID != "" {
+		if drv, ok := m.GetDriver(channelID); ok {
+			return drv.Status()
 		}
-		return NewWeComWSDriver(WeComWSConfig{
-			ChannelID:        cfg.ID,
-			BotID:            botID,
-			Secret:           strings.TrimSpace(cfg.SecretRef),
-			WSEndpoint:       strings.TrimSpace(cfg.WSEndpoint),
-			WebBaseURL:       m.webBaseURL,
-			Assistant:        m.assistant,
-			StreamingEnabled: &streaming,
-			Now:              m.now,
-		})
-	case store.IMChannelDingTalkStream:
-		return NewDingTalkStreamDriver(DingTalkStreamConfig{
-			ChannelID:         cfg.ID,
-			ClientID:          strings.TrimSpace(cfg.AppID),
-			ClientSecret:      strings.TrimSpace(cfg.SecretRef),
-			OpenConnectionURL: strings.TrimSpace(cfg.WSEndpoint),
-			CardUpdateURL:     stringOption(cfg.Options, "card_update_url"),
-			ProactiveSendURL:  stringOption(cfg.Options, "proactive_send_url"),
-			WebBaseURL:        m.webBaseURL,
-			Assistant:         m.assistant,
-			HTTPClient:        m.httpClient,
-			StreamingEnabled:  &streaming,
-			Now:               m.now,
-		})
-	case store.IMChannelFeishuWS:
-		return NewFeishuWSDriver(FeishuWSConfig{
-			ChannelID:        cfg.ID,
-			AppID:            strings.TrimSpace(cfg.AppID),
-			AppSecret:        strings.TrimSpace(cfg.SecretRef),
-			APIBaseURL:       stringOption(cfg.Options, "api_base_url"),
-			EndpointURL:      strings.TrimSpace(cfg.WSEndpoint),
-			WebBaseURL:       m.webBaseURL,
-			Assistant:        m.assistant,
-			HTTPClient:       m.httpClient,
-			StreamingEnabled: &streaming,
-			Now:              m.now,
-		})
-	default:
-		return nil, fmt.Errorf("%w: %q", ErrUnsupportedChannelType, cfg.ChannelType)
+	} else if drv, ok := m.GetDriverByType(channelType); ok {
+		return drv.Status()
 	}
-}
-
-func boolOption(opts map[string]any, key string, fallback bool) bool {
-	if opts == nil {
-		return fallback
-	}
-	if v, ok := opts[key].(bool); ok {
-		return v
-	}
-	return fallback
-}
-
-func stringOption(opts map[string]any, key string) string {
-	if opts == nil {
-		return ""
-	}
-	if v, ok := opts[key].(string); ok {
-		return strings.TrimSpace(v)
-	}
-	return ""
+	return status
 }

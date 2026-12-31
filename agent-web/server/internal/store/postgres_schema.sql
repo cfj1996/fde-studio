@@ -157,3 +157,54 @@ CREATE TABLE IF NOT EXISTS im_channel_configs (
 
 CREATE INDEX IF NOT EXISTS idx_im_channel_configs_type_enabled
     ON im_channel_configs (channel_type, enabled);
+
+CREATE TABLE IF NOT EXISTS bff_sessions (
+    session_id_hash      TEXT PRIMARY KEY,
+    user_id              TEXT NOT NULL,
+    tenant_id            TEXT NOT NULL DEFAULT 'default',
+    display_name         TEXT NOT NULL DEFAULT '',
+    role                 TEXT NOT NULL DEFAULT 'operator',
+    hub_token            TEXT NOT NULL DEFAULT '',
+    hub_refresh_token    TEXT NOT NULL DEFAULT '',
+    hub_token_expires_at TIMESTAMPTZ,
+    expires_at           TIMESTAMPTZ NOT NULL,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE bff_sessions
+    ADD COLUMN IF NOT EXISTS hub_refresh_token TEXT NOT NULL DEFAULT '';
+ALTER TABLE bff_sessions
+    ADD COLUMN IF NOT EXISTS hub_token_expires_at TIMESTAMPTZ;
+
+CREATE INDEX IF NOT EXISTS idx_bff_sessions_expires_at
+    ON bff_sessions (expires_at);
+
+CREATE TABLE IF NOT EXISTS biz_sessions (
+    id         TEXT PRIMARY KEY,
+    tenant_id  TEXT NOT NULL DEFAULT 'default',
+    user_id    TEXT NOT NULL,
+    pack_id    TEXT NOT NULL,
+    version    BIGINT NOT NULL DEFAULT 1,
+    snapshot   JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE biz_sessions
+    ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1;
+
+CREATE INDEX IF NOT EXISTS idx_biz_sessions_tenant_user_updated
+    ON biz_sessions (tenant_id, user_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS distributed_locks (
+    lock_key   TEXT PRIMARY KEY,
+    owner_id   TEXT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_distributed_locks_expires_at
+    ON distributed_locks (expires_at);
+
+

@@ -238,6 +238,28 @@ export function BizPackWorkbenchPage({
     }
   }
 
+  async function handleSaveUISection(section: NonNullable<BizPackWorkspaceSnapshot['uiSections']>[number]) {
+    if (!ws || !client.saveUISection) return;
+    const saved = await client.saveUISection(ws.packDir, section);
+    setWs((prev) => {
+      if (!prev) return prev;
+      const list = prev.uiSections ?? [];
+      const exists = list.some((s) => s.id === saved.id);
+      return { ...prev, uiSections: exists ? list.map((s) => (s.id === saved.id ? saved : s)) : [...list, saved] };
+    });
+  }
+
+  async function handleSaveUIView(view: NonNullable<BizPackWorkspaceSnapshot['uiViews']>[number]) {
+    if (!ws || !client.saveUIView) return;
+    const saved = await client.saveUIView(ws.packDir, view);
+    setWs((prev) => {
+      if (!prev) return prev;
+      const list = prev.uiViews ?? [];
+      const exists = list.some((v) => v.id === saved.id);
+      return { ...prev, uiViews: exists ? list.map((v) => (v.id === saved.id ? saved : v)) : [...list, saved] };
+    });
+  }
+
   async function handleExecuteAction(entryId: string, action: StudioAiActionCard) {
     if (!ws) return;
     const msg = await executeStudioAiAction(action, {
@@ -249,6 +271,8 @@ export function BizPackWorkbenchPage({
       onSaveScopes: handleSaveScopes,
       onSaveObject: handleSaveObject,
       onSaveOperation: handleSaveOperation,
+      onSaveUISection: handleSaveUISection,
+      onSaveUIView: handleSaveUIView,
       onOpenImportModal: () => setImportOpen(true),
       onValidatePack: () => client.validatePack(ws.packDir),
     });
@@ -322,6 +346,8 @@ export function BizPackWorkbenchPage({
               onSaveScopes={(next) => void handleSaveScopes(next)}
               onSaveObject={(obj) => void handleSaveObject(obj)}
               onSaveOperation={(op) => void handleSaveOperation(op)}
+              onSaveUISection={(sec) => void handleSaveUISection(sec)}
+              onSaveUIView={(v) => void handleSaveUIView(v)}
               onResolveConflict={(cid, dec, note) => void handleResolveConflict(cid, dec, note)}
               onCreateObject={(title, scopeRef) => {
                 const slug = `obj.${Date.now().toString(36)}`;

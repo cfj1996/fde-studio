@@ -109,11 +109,13 @@ pub fn load_bizpack_workspace(
     let requests = load_requests(&pack_dir.join("requests"))?;
     let operations = load_operations(&pack_dir.join("operations"))?;
     let (evidence, conflicts) = load_evidence_and_conflicts(&pack_dir.join("evidence"))?;
+    let (ui_sections, ui_views) = crate::bizpack_studio::ui_codec::load_ui_files(&pack_dir.join("ui"))?;
     let pack_dir_str = pack_dir.to_string_lossy().to_string();
     let local_env = vault.load_local_env_view(&pack_dir_str)?;
     Ok(BizPackWorkspaceSnapshot {
         pack_dir: pack_dir_str, manifest, scopes, objects, requests, operations,
         conflicts, evidence, local_env, materials: vec![], proposals: vec![],
+        ui_sections, ui_views,
     })
 }
 
@@ -140,6 +142,26 @@ pub fn save_bizpack_operation(pack_dir: &Path, operation: BizOperationDraft) -> 
     let rel = format!("operations/{}.yaml", safe_yaml_stem(&operation.id)?);
     write_checked_layer_file(pack_dir, &rel, &serialize_operation_yaml(&operation)?)?;
     Ok(operation)
+}
+
+pub fn save_bizpack_ui_section(
+    pack_dir: &Path,
+    section: crate::bizpack_studio::ui_codec::BizUISectionDraft,
+) -> Result<crate::bizpack_studio::ui_codec::BizUISectionDraft, String> {
+    let rel = format!("ui/{}.yaml", safe_yaml_stem(&section.id)?);
+    let yaml_text = crate::bizpack_studio::ui_codec::serialize_ui_section_yaml(&section)?;
+    write_checked_layer_file(pack_dir, &rel, &yaml_text)?;
+    Ok(section)
+}
+
+pub fn save_bizpack_ui_view(
+    pack_dir: &Path,
+    view: crate::bizpack_studio::ui_codec::BizUIViewDraft,
+) -> Result<crate::bizpack_studio::ui_codec::BizUIViewDraft, String> {
+    let rel = format!("ui/{}.yaml", safe_yaml_stem(&view.id)?);
+    let yaml_text = crate::bizpack_studio::ui_codec::serialize_ui_view_yaml(&view)?;
+    write_checked_layer_file(pack_dir, &rel, &yaml_text)?;
+    Ok(view)
 }
 
 fn write_checked_layer_file(pack_dir: &Path, rel: &str, yaml_text: &str) -> Result<(), String> {

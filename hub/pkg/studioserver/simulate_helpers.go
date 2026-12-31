@@ -117,6 +117,14 @@ func matchPhrase(lowerMsg, candidate string) bool {
 }
 
 func toEnginePatches(dp *SimulateDraftPatch) []engine.DraftPatch {
+	if dp == nil {
+		return nil
+	}
+	if len(dp.Patches) > 0 {
+		out := make([]engine.DraftPatch, len(dp.Patches))
+		copy(out, dp.Patches)
+		return out
+	}
 	keys := make([]string, 0, len(dp.Values))
 	for k := range dp.Values {
 		keys = append(keys, k)

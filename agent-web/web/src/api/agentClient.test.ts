@@ -6,7 +6,7 @@ import {
   createAgentClient,
   parseSseFrames,
 } from './agentClient';
-import { RawMediaBlobForbiddenError, assertNoRawBase64Media } from './base64Guard';
+import { RawMediaBlobForbiddenError, assertNoRawBase64Media } from '@fde/a2ui-kit';
 import type { IMChannelType, StreamEvent } from '../types/workbench';
 
 describe('AgentApiClient — SSE Last-Event-ID reconnect & security guards', () => {

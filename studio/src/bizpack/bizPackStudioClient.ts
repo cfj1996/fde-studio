@@ -278,6 +278,24 @@ function createWorkspaceMethods(store: ClientStore, callTauri: ReturnType<typeof
       ws.objects = ws.objects.map((o) => ({ ...o, validation: computeObjectValidation(o, ws.operations, ws.conflicts) }));
       return structuredClone(operation);
     }),
+    saveUISection: (packDir: string, section: NonNullable<BizPackWorkspaceSnapshot['uiSections']>[number]) =>
+      callTauri('bizpack_save_ui_section', { packDir, section }, () => {
+        const ws = store.getWs(packDir);
+        const list = ws.uiSections ?? [];
+        const idx = list.findIndex((u) => u.id === section.id);
+        if (idx >= 0) list[idx] = section; else list.push(section);
+        ws.uiSections = list;
+        return structuredClone(section);
+      }),
+    saveUIView: (packDir: string, view: NonNullable<BizPackWorkspaceSnapshot['uiViews']>[number]) =>
+      callTauri('bizpack_save_ui_view', { packDir, view }, () => {
+        const ws = store.getWs(packDir);
+        const list = ws.uiViews ?? [];
+        const idx = list.findIndex((v) => v.id === view.id);
+        if (idx >= 0) list[idx] = view; else list.push(view);
+        ws.uiViews = list;
+        return structuredClone(view);
+      }),
     resolveConflict: (packDir: string, conflictId: string, decision: ConflictDecision, resolvedBy: string, note: string) =>
       callTauri('bizpack_resolve_conflict', { packDir, conflictId, decision, resolvedBy, note }, () => {
         const ws = store.getWs(packDir);

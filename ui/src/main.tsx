@@ -1,16 +1,13 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import './styles/tokens.css';
-import { I18nProvider } from './i18n';
-import { FdeWorkspaceApp } from './app/FdeWorkspaceApp';
+import { HostedA2UIPage } from './hosted/HostedA2UIPage';
 
 const rootEl = document.getElementById('root');
 if (rootEl) {
   ReactDOM.createRoot(rootEl).render(
     <React.StrictMode>
-      <I18nProvider>
-        <FdeWorkspaceApp />
-      </I18nProvider>
+      <HostedA2UIPage />
     </React.StrictMode>,
   );
 }

@@ -15,6 +15,16 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
+    "resolveJsonModule": true,
+    "baseUrl": ".",
+    "paths": {
+      "@fde/a2ui-kit": ["../../packages/a2ui-kit/src/index.ts"],
+      "@fde/a2ui-kit/styles.css": ["../../packages/a2ui-kit/src/styles/a2ui.css"],
+      "@fde/a2ui-kit/*": ["../../packages/a2ui-kit/src/*"],
+      "react": ["./node_modules/@types/react"],
+      "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime"],
+      "react/*": ["./node_modules/@types/react/*"]
+    },
     "types": ["vite/client", "vitest/globals", "@testing-library/jest-dom"]
   },
   "include": ["src", "vite.config.ts", "vitest.config.ts"]

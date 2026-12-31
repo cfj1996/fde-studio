@@ -1,19 +1,25 @@
 import { useState, type FormEvent } from 'react';
 import type {
-  BizA2uiPreviewSpec,
   BizFieldDraft,
   BizObjectDraft,
   BizOperationDraft,
   BizRuleDraft,
+  BizUISectionDraft,
+  BizUIViewDraft,
 } from '../bizPackStudioTypes';
+import { UiDesignerPane } from './UiDesignerPane';
 
 export interface ObjectWorkbenchPaneProps {
   object: BizObjectDraft | null;
   operations: BizOperationDraft[];
+  uiSections?: BizUISectionDraft[];
+  uiViews?: BizUIViewDraft[];
   showProtocol?: boolean;
   envKeys?: string[];
   onSaveObject: (updated: BizObjectDraft) => void;
   onSaveOperation: (updated: BizOperationDraft) => void;
+  onSaveUISection?: (updated: BizUISectionDraft) => void | Promise<void>;
+  onSaveUIView?: (updated: BizUIViewDraft) => void | Promise<void>;
   onOpenImportModal: () => void;
   onRequestAiProposal: () => void;
 }
@@ -157,47 +163,9 @@ function OperationsRulesTab({ operations, showProtocol, envKeys, onSaveOperation
   );
 }
 
-function A2uiPreviewTab({ spec }: { spec?: BizA2uiPreviewSpec }) {
-  if (!spec) {
-    return <div className="sub-card muted small">当前对象暂无自定义 A2UI 表单块，运行时将基于操作 Input Schema 自动生成表单。</div>;
-  }
-  return (
-    <div className="step-panel" aria-label="A2UI 表单块预览">
-      <div className="sub-card inline-header small">
-        <span>组件：<strong className="mono">{spec.widget}</strong> · 关联操作：<code className="mono">{spec.forOperation}</code></span>
-        <span className="pill pill-info">形态：{spec.preferredSurface} / 移动：{spec.mobileCompact || 'stack'}</span>
-      </div>
-      <div className="tag-list">
-        {spec.batchFill.map((b) => <span key={b} className="tag">批量填充：{b}</span>)}
-        {spec.disabledReason && <span className="tag tag-approval">禁编条件：{spec.disabledReason}</span>}
-      </div>
-      <div className="sub-card">
-        <div className="action-list">
-          {spec.sampleRows.map((row) => {
-            const disabled = row.status !== 'on_sale';
-            return (
-              <div key={row.id} className="catalog-item small">
-                <span>
-                  <strong>{row.label}</strong>{' '}
-                  <span className={`pill ${disabled ? 'pill-warn' : 'pill-ok'}`}>{disabled ? '已下架（禁调）' : '在售'}</span>
-                </span>
-                <div className="button-strip">
-                  {spec.columns.map((col) => (
-                    <span key={col} className="tag mono">{col}: {row.values[col] ?? '-'}</span>
-                  ))}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export function ObjectWorkbenchPane({
-  object, operations, showProtocol = false, envKeys = [],
-  onSaveObject, onSaveOperation, onOpenImportModal,
+  object, operations, uiSections = [], uiViews = [], showProtocol = false, envKeys = [],
+  onSaveObject, onSaveOperation, onSaveUISection, onSaveUIView, onOpenImportModal,
 }: ObjectWorkbenchPaneProps) {
   const [tab, setTab] = useState<WorkbenchTab>('fields');
 
@@ -247,7 +215,16 @@ export function ObjectWorkbenchPane({
         </div>
       )}
       {tab === 'operations' && <OperationsRulesTab operations={objOps} showProtocol={showProtocol} envKeys={envKeys} onSaveOperation={onSaveOperation} onOpenImportModal={onOpenImportModal} />}
-      {tab === 'a2ui' && <A2uiPreviewTab spec={object.a2uiPreview} />}
+      {tab === 'a2ui' && (
+        <UiDesignerPane
+          object={object}
+          operations={objOps}
+          uiSections={uiSections}
+          uiViews={uiViews}
+          onSaveUISection={onSaveUISection}
+          onSaveUIView={onSaveUIView}
+        />
+      )}
     </section>
   );
 }

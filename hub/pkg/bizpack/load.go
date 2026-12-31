@@ -32,6 +32,7 @@ func newEmptyPack() *Pack {
 		Mappings:       make([]Mapping, 0),
 		Operations:     make([]Operation, 0),
 		UISections:     make([]UISection, 0),
+		UIViews:        make([]UIView, 0),
 		Evidence:       make([]Evidence, 0),
 		Conflicts:      make([]Conflict, 0),
 		Sources:        make(map[string]string),
@@ -315,6 +316,8 @@ func decodeOneDocument(p *Pack, dec *yaml.Decoder, h docHeader, sourceName strin
 		return decodeAndAppend(dec, sourceName, KindOperation, &p.Operations, func(v Operation) string { return v.ID }, p)
 	case KindUISection:
 		return decodeAndAppend(dec, sourceName, KindUISection, &p.UISections, func(v UISection) string { return v.ID }, p)
+	case KindUIView:
+		return decodeAndAppend(dec, sourceName, KindUIView, &p.UIViews, func(v UIView) string { return v.ID }, p)
 	case KindEvidence:
 		return decodeAndAppend(dec, sourceName, KindEvidence, &p.Evidence, func(v Evidence) string { return v.ID }, p)
 	case KindConflict:

@@ -173,25 +173,34 @@ type UISection struct {
 
 type UIOverrides struct {
 	Order       []string                   `yaml:"order,omitempty" json:"order,omitempty"`
+	Layout      []UILayoutGroup            `yaml:"layout,omitempty" json:"layout,omitempty"`
 	Fields      map[string]UIFieldOverride `yaml:"fields,omitempty" json:"fields,omitempty"`
 	LegacyPages []UILegacyPageLink         `yaml:"legacy_pages,omitempty" json:"legacy_pages,omitempty"`
 }
 
 type UIFieldOverride struct {
-	Widget         string      `yaml:"widget,omitempty" json:"widget,omitempty"`
-	Label          string      `yaml:"label,omitempty" json:"label,omitempty"`
-	Placeholder    string      `yaml:"placeholder,omitempty" json:"placeholder,omitempty"`
-	Help           string      `yaml:"help,omitempty" json:"help,omitempty"`
-	HiddenWhen     string      `yaml:"hidden_when,omitempty" json:"hidden_when,omitempty"`
-	DisabledWhen   string      `yaml:"disabled_when,omitempty" json:"disabled_when,omitempty"`
-	DisabledReason string      `yaml:"disabled_reason,omitempty" json:"disabled_reason,omitempty"`
-	RowsFrom       string      `yaml:"rows_from,omitempty" json:"rows_from,omitempty"`
-	RowKey         string      `yaml:"row_key,omitempty" json:"row_key,omitempty"`
-	RowLabel       string      `yaml:"row_label,omitempty" json:"row_label,omitempty"`
-	ColumnsType    string      `yaml:"columns_type,omitempty" json:"columns_type,omitempty"`
-	Cell           *UICellSpec `yaml:"cell,omitempty" json:"cell,omitempty"`
-	BatchFill      []string    `yaml:"batch_fill,omitempty" json:"batch_fill,omitempty"`
-	MobileCompact  string      `yaml:"mobile_compact,omitempty" json:"mobile_compact,omitempty"`
+	Widget         string           `yaml:"widget,omitempty" json:"widget,omitempty"`
+	Display        string           `yaml:"display,omitempty" json:"display,omitempty"`
+	Multiple       bool             `yaml:"multiple,omitempty" json:"multiple,omitempty"`
+	DependsOn      []string         `yaml:"depends_on,omitempty" json:"depends_on,omitempty"`
+	Label          string           `yaml:"label,omitempty" json:"label,omitempty"`
+	Placeholder    string           `yaml:"placeholder,omitempty" json:"placeholder,omitempty"`
+	Help           string           `yaml:"help,omitempty" json:"help,omitempty"`
+	HiddenWhen     string           `yaml:"hidden_when,omitempty" json:"hidden_when,omitempty"`
+	DisabledWhen   string           `yaml:"disabled_when,omitempty" json:"disabled_when,omitempty"`
+	DisabledReason string           `yaml:"disabled_reason,omitempty" json:"disabled_reason,omitempty"`
+	RowsFrom       string           `yaml:"rows_from,omitempty" json:"rows_from,omitempty"`
+	RowKey         string           `yaml:"row_key,omitempty" json:"row_key,omitempty"`
+	RowLabel       string           `yaml:"row_label,omitempty" json:"row_label,omitempty"`
+	ColumnsType    string           `yaml:"columns_type,omitempty" json:"columns_type,omitempty"`
+	Cell           *UICellSpec      `yaml:"cell,omitempty" json:"cell,omitempty"`
+	BatchFill      []string         `yaml:"batch_fill,omitempty" json:"batch_fill,omitempty"`
+	MobileCompact  string           `yaml:"mobile_compact,omitempty" json:"mobile_compact,omitempty"`
+	RecordColumns  []UIRecordColumn `yaml:"record_columns,omitempty" json:"record_columns,omitempty"`
+	NestedMode     string           `yaml:"nested_mode,omitempty" json:"nested_mode,omitempty"`
+	SummaryExpr    string           `yaml:"summary_expr,omitempty" json:"summary_expr,omitempty"`
+	MinRows        int              `yaml:"min_rows,omitempty" json:"min_rows,omitempty"`
+	MaxRows        int              `yaml:"max_rows,omitempty" json:"max_rows,omitempty"`
 }
 
 type UICellSpec struct {

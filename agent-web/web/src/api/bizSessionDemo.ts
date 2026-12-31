@@ -1,6 +1,6 @@
 import {
   BizApiError, UNKNOWN_VALUE_LABEL,
-  type A2UIForm, type A2UISection, type BizSessionMessage, type BizSessionState,
+  type A2UIForm, type A2UISection, type AvailablePack, type BizSessionMessage, type BizSessionState,
   type ConfirmMessage, type CreateBizSessionRequest, type DiffRow, type DisambiguateCandidate,
   type FallbackPrompt, type OAuthDisconnectResponse, type OAuthExchangeRequest,
   type OAuthStartResponse, type OAuthStatus, type PackCapabilities,
@@ -158,6 +158,26 @@ export class BizSessionDemoEngine {
     this.oauth.set(packId, { pack_id: packId, connected: false, status: 'disconnected' });
     return { disconnected: true };
   }
+  listPacks(): AvailablePack[] {
+    return [
+      {
+        pack_id: 'kp-mall',
+        title: '商城运营助手',
+        version: '0.2.1',
+        slot: 'candidate',
+        oauth_connected: this.getOAuthStatus('kp-mall').connected,
+        description: '商品创建、等级价格调整与促销配置',
+      },
+      {
+        pack_id: 'erp-po',
+        title: '采购订单助手',
+        version: '0.1.4',
+        slot: 'prod',
+        oauth_connected: this.getOAuthStatus('erp-po').connected,
+        description: '供应商询价、采购补货单起草与审批',
+      },
+    ];
+  }
   getCapabilities(packId: string): PackCapabilities {
     const st = this.getOAuthStatus(packId);
     if (!st.connected) throw new BizApiError(401, 'oauth_reconnect_required', '业务平台 OAuth 授权已失效，请重新授权');
@@ -173,12 +193,19 @@ export class BizSessionDemoEngine {
   }
   createSession(req: CreateBizSessionRequest): BizSessionState {
     const st = this.getOAuthStatus(req.pack_id);
+    const meta = this.listPacks().find((p) => p.pack_id === req.pack_id);
+    const version = meta?.version ?? '0.2.1';
+    const slot = meta?.slot || 'candidate';
+    const slotText = slot === 'prod' ? '正式版' : '候选验收版';
     const sid = `sess_demo_${this.seq++}`;
+    const welcome = req.pack_id === 'kp-mall'
+      ? `已接入 kp-mall (v${version} · ${slotText})。可说「创建商品并带等级价格」或「配置等级价格」。`
+      : `已接入 ${meta?.title ?? req.pack_id} (${req.pack_id} v${version} · ${slotText})。可直接输入业务指令开始草稿协同。`;
     const state: BizSessionState = {
-      session_id: sid, pack_id: req.pack_id, pack_version: '0.2.1', slot: 'candidate',
+      session_id: sid, pack_id: req.pack_id, pack_version: version, slot,
       upstream_user_id: st.upstream_user_id, degraded: Boolean(req.degraded), oauth_required: !st.connected,
       a2ui_form: null, fallback_prompt: null,
-      messages: [mkMsg({ role: 'assistant', kind: st.connected ? 'text' : 'oauth_prompt', content: st.connected ? '已接入 kp-mall (v0.2.1 · 候选验收版)。可说「创建商品并带等级价格」或「配置等级价格」。' : '请先完成业务平台 OAuth 授权。' }, this.seq++)],
+      messages: [mkMsg({ role: 'assistant', kind: st.connected ? 'text' : 'oauth_prompt', content: st.connected ? welcome : '请先完成业务平台 OAuth 授权。' }, this.seq++)],
     };
     this.sessions.set(sid, { state, draft: null, tokens: new Map() });
     return structuredClone(state);

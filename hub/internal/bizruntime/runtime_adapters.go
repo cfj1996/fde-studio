@@ -41,6 +41,7 @@ type ReadResultView struct {
 	AskField   string                         `json:"ask_field,omitempty"`
 	AskHint    string                         `json:"ask_hint,omitempty"`
 	Candidates []engine.DisambiguateCandidate `json:"candidates,omitempty"`
+	A2UIView   *engine.A2UIView               `json:"a2ui_view,omitempty"`
 }
 
 // OpenDraftRequest opens a versioned SessionPlanDraft for one or more write operations.

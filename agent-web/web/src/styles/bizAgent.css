@@ -334,3 +334,17 @@
     font-weight: 600;
   }
 }
+
+.biz-inline-form-card {
+  margin-top: 12px;
+  max-width: 680px;
+}
+
+.biz-form-drawer.is-hosted-view {
+  width: 68%;
+  max-width: 960px;
+}
+
+.biz-card-a2ui-view {
+  max-width: 820px;
+}

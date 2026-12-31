@@ -85,11 +85,11 @@ func configFromEnv() (AppConfig, error) {
 	}
 	listenAddr := strings.TrimSpace(os.Getenv("HUB_LISTEN_ADDR"))
 	if listenAddr == "" {
-		listenAddr = ":8080"
+		listenAddr = ":8090"
 	}
 	baseURL := strings.TrimSpace(os.Getenv("HUB_BASE_URL"))
 	if baseURL == "" {
-		baseURL = "http://localhost:8080"
+		baseURL = "http://localhost:8090"
 	}
 	resourceURI := strings.TrimSpace(os.Getenv("HUB_RESOURCE_URI"))
 	if resourceURI == "" {

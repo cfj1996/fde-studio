@@ -1,18 +1,19 @@
 import {
   Clock,
-  Home,
-  LayoutPanelLeft,
+  LogOut,
   MessageSquareText,
   Radio,
   ShieldCheck,
+  UserCheck,
 } from 'lucide-react';
+import type { AgentAuthUser } from '../api/agentAuthClient';
 import { useI18n } from '../i18n';
 import type { WorkbenchSnapshot, WorkbenchViewId } from '../types/workbench';
+import '../styles/agentAuth.css';
 
 export interface AgentNavRailProps {
   activeView: WorkbenchViewId;
   snapshot: WorkbenchSnapshot;
-  pendingCount: number;
   connectedImCount: number;
   onSelectView: (view: WorkbenchViewId) => void;
 }
@@ -20,6 +21,9 @@ export interface AgentNavRailProps {
 export interface AgentTopBarProps {
   activeView: WorkbenchViewId;
   backendMode: 'live' | 'demo';
+  authUser?: AgentAuthUser | null;
+  loggingOut?: boolean;
+  onLogout?: () => void;
 }
 
 export function resolveInitialView(explicit?: WorkbenchViewId): WorkbenchViewId {
@@ -30,13 +34,7 @@ export function resolveInitialView(explicit?: WorkbenchViewId): WorkbenchViewId 
       return 'biz-agent';
     }
     const param = params.get('view');
-    if (
-      param === 'home' ||
-      param === 'biz-agent' ||
-      param === 'workspace' ||
-      param === 'automations' ||
-      param === 'im-channels'
-    ) {
+    if (param === 'biz-agent' || param === 'automations' || param === 'im-channels') {
       return param;
     }
   }
@@ -46,7 +44,6 @@ export function resolveInitialView(explicit?: WorkbenchViewId): WorkbenchViewId 
 export function AgentNavRail({
   activeView,
   snapshot,
-  pendingCount,
   connectedImCount,
   onSelectView,
 }: AgentNavRailProps) {
@@ -70,26 +67,34 @@ export function AgentNavRail({
       </div>
 
       <nav className="wb-nav">
-        <button type="button" className="wb-nav-btn" aria-current={activeView === 'biz-agent' ? 'page' : undefined} onClick={() => onSelectView('biz-agent')} data-testid="nav-biz-agent">
+        <button
+          type="button"
+          className="wb-nav-btn"
+          aria-current={activeView === 'biz-agent' ? 'page' : undefined}
+          onClick={() => onSelectView('biz-agent')}
+          data-testid="nav-biz-agent"
+        >
           <span className="wb-nav-label"><MessageSquareText size={16} />业务对话</span>
         </button>
 
-        <button type="button" className="wb-nav-btn" aria-current={activeView === 'home' ? 'page' : undefined} onClick={() => onSelectView('home')} data-testid="nav-home">
-          <span className="wb-nav-label"><Home size={16} />{t('shell.nav.home')}</span>
-          {pendingCount > 0 && <span className="wb-badge wb-badge-warning">{pendingCount}</span>}
-        </button>
-
-        <button type="button" className="wb-nav-btn" aria-current={activeView === 'workspace' ? 'page' : undefined} onClick={() => onSelectView('workspace')} data-testid="nav-workspace">
-          <span className="wb-nav-label"><LayoutPanelLeft size={16} />{t('shell.nav.workspace')}</span>
-          <span className="wb-badge wb-badge-info">{snapshot.workspaces.length}</span>
-        </button>
-
-        <button type="button" className="wb-nav-btn" aria-current={activeView === 'automations' ? 'page' : undefined} onClick={() => onSelectView('automations')} data-testid="nav-automations">
+        <button
+          type="button"
+          className="wb-nav-btn"
+          aria-current={activeView === 'automations' ? 'page' : undefined}
+          onClick={() => onSelectView('automations')}
+          data-testid="nav-automations"
+        >
           <span className="wb-nav-label"><Clock size={16} />{t('shell.nav.automations')}</span>
           <span className="wb-badge wb-badge-neutral">{snapshot.automations.length}</span>
         </button>
 
-        <button type="button" className="wb-nav-btn" aria-current={activeView === 'im-channels' ? 'page' : undefined} onClick={() => onSelectView('im-channels')} data-testid="nav-im-channels">
+        <button
+          type="button"
+          className="wb-nav-btn"
+          aria-current={activeView === 'im-channels' ? 'page' : undefined}
+          onClick={() => onSelectView('im-channels')}
+          data-testid="nav-im-channels"
+        >
           <span className="wb-nav-label"><Radio size={16} />{t('shell.nav.imChannels')}</span>
           <span className="wb-badge wb-badge-success">{connectedImCount}/{snapshot.imChannels.length}</span>
         </button>
@@ -109,18 +114,20 @@ export function AgentNavRail({
   );
 }
 
-export function AgentTopBar({ activeView, backendMode }: AgentTopBarProps) {
+export function AgentTopBar({
+  activeView,
+  backendMode,
+  authUser,
+  loggingOut = false,
+  onLogout,
+}: AgentTopBarProps) {
   const { locale, setLocale, t } = useI18n();
   const headerInfo =
     activeView === 'biz-agent'
       ? { title: '业务对话', subtitle: '会话主线 · A2UI 多块合表 · 确认门禁与 OAuth 授权' }
-      : activeView === 'home'
-        ? { title: t('view.home.title'), subtitle: t('view.home.subtitle') }
-        : activeView === 'workspace'
-          ? { title: t('view.workspace.title'), subtitle: t('view.workspace.subtitle') }
-          : activeView === 'automations'
-            ? { title: t('view.automations.title'), subtitle: t('view.automations.subtitle') }
-            : { title: t('view.imChannels.title'), subtitle: t('view.imChannels.subtitle') };
+      : activeView === 'automations'
+        ? { title: t('view.automations.title'), subtitle: t('view.automations.subtitle') }
+        : { title: t('view.imChannels.title'), subtitle: t('view.imChannels.subtitle') };
 
   return (
     <header className="wb-topbar">
@@ -129,6 +136,26 @@ export function AgentTopBar({ activeView, backendMode }: AgentTopBarProps) {
         <div className="wb-muted">{headerInfo.subtitle}</div>
       </div>
       <div className="wb-row">
+        {authUser && (
+          <div className="wb-auth-bar" data-testid="auth-topbar-controls">
+            <span className="wb-badge wb-badge-success" data-testid="auth-user-badge">
+              <UserCheck size={12} aria-hidden="true" />
+              {authUser.display_name}
+            </span>
+            {onLogout && (
+              <button
+                type="button"
+                className="wb-logout-btn"
+                disabled={loggingOut}
+                onClick={onLogout}
+                data-testid="auth-logout-btn"
+              >
+                <LogOut size={12} aria-hidden="true" />
+                <span>{loggingOut ? '退出中...' : '退出登录'}</span>
+              </button>
+            )}
+          </div>
+        )}
         <span className="wb-badge wb-badge-neutral" data-testid="backend-mode-badge">
           {backendMode === 'live' ? t('shell.backendLive') : t('shell.backendDemo')}
         </span>

@@ -42,6 +42,7 @@ type packIndex struct {
 	mappings          map[string]Mapping
 	operations        map[string]Operation
 	uiSections        map[string]UISection
+	uiViews           map[string]UIView
 	evidence          map[string]Evidence
 	conflicts         map[string]Conflict
 }
@@ -66,6 +67,7 @@ func newPackIndex() *packIndex {
 		mappings:          make(map[string]Mapping),
 		operations:        make(map[string]Operation),
 		uiSections:        make(map[string]UISection),
+		uiViews:           make(map[string]UIView),
 		evidence:          make(map[string]Evidence),
 		conflicts:         make(map[string]Conflict),
 	}
@@ -125,6 +127,7 @@ func indexAndValidateIDs(p *Pack, c *issueCollector) *packIndex {
 	registerResourceSlice(p.Mappings, "mappings", func(m Mapping) string { return m.ID }, idx.mappings, c)
 	registerResourceSlice(p.Operations, "operations", func(o Operation) string { return o.ID }, idx.operations, c)
 	registerResourceSlice(p.UISections, "ui_sections", func(u UISection) string { return u.ID }, idx.uiSections, c)
+	registerResourceSlice(p.UIViews, "ui_views", func(v UIView) string { return v.ID }, idx.uiViews, c)
 	registerResourceSlice(p.Evidence, "evidence", func(e Evidence) string { return e.ID }, idx.evidence, c)
 	registerResourceSlice(p.Conflicts, "conflicts", func(cf Conflict) string { return cf.ID }, idx.conflicts, c)
 	validateNestedLocalIDs(p, c)

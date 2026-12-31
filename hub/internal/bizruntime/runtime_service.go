@@ -110,6 +110,12 @@ func (s *RuntimeService) RunReadOperation(ctx context.Context, tenantID, fdeUser
 	if err != nil {
 		return nil, err
 	}
+	var uiView *engine.A2UIView
+	if prepOut.Status != engine.PrepareStatusDisambiguate && prepOut.Status != engine.PrepareStatusAsk && len(prepOut.Candidates) <= 1 && data != nil {
+		if projected, projErr := exec.Drafts().ProjectA2UIView(ctx, opID, data); projErr == nil {
+			uiView = projected
+		}
+	}
 	return &ReadResultView{
 		PackID:     packID,
 		Version:    res.Version,
@@ -121,6 +127,7 @@ func (s *RuntimeService) RunReadOperation(ctx context.Context, tenantID, fdeUser
 		AskField:   prepOut.AskField,
 		AskHint:    prepOut.AskHint,
 		Candidates: prepOut.Candidates,
+		A2UIView:   uiView,
 	}, nil
 }
 

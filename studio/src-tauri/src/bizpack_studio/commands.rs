@@ -57,6 +57,22 @@ pub fn bizpack_save_operation(
 }
 
 #[tauri::command]
+pub fn bizpack_save_ui_section(
+    pack_dir: String,
+    section: crate::bizpack_studio::ui_codec::BizUISectionDraft,
+) -> Result<crate::bizpack_studio::ui_codec::BizUISectionDraft, String> {
+    crate::bizpack_studio::workspace::save_bizpack_ui_section(Path::new(&pack_dir), section)
+}
+
+#[tauri::command]
+pub fn bizpack_save_ui_view(
+    pack_dir: String,
+    view: crate::bizpack_studio::ui_codec::BizUIViewDraft,
+) -> Result<crate::bizpack_studio::ui_codec::BizUIViewDraft, String> {
+    crate::bizpack_studio::workspace::save_bizpack_ui_view(Path::new(&pack_dir), view)
+}
+
+#[tauri::command]
 pub fn bizpack_resolve_conflict(
     pack_dir: String,
     conflict_id: String,

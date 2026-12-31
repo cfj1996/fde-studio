@@ -163,7 +163,7 @@ func extractHeader(doc *yaml.Node, sourceName string) (docHeader, error) {
 func isValidKind(kind string) bool {
 	switch kind {
 	case KindPack, KindShared, KindRequest, KindUploadChannel, KindValueSet,
-		KindObject, KindMapping, KindOperation, KindUISection, KindEvidence, KindConflict:
+		KindObject, KindMapping, KindOperation, KindUISection, KindUIView, KindEvidence, KindConflict:
 		return true
 	default:
 		return false

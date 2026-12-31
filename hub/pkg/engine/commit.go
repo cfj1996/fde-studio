@@ -56,6 +56,7 @@ type Executor struct {
 	catalog      *Catalog
 	drafts       *DraftManager
 	confirm      *ConfirmManager
+	valueSets    *ValueSetCache
 	confirmStore ConfirmStore
 	opsByID      map[string]*bizpack.Operation
 	reqsByID     map[string]*bizpack.Request
@@ -100,6 +101,7 @@ func NewExecutor(p *bizpack.Pack, cfg RuntimeConfig, confirmStore ConfirmStore) 
 		catalog:       NewCatalog(p, digests, cfg.KillSwitch),
 		drafts:        NewDraftManager(p, digests, reqExec, eval),
 		confirm:       confirmMgr,
+		valueSets:     NewValueSetCache(p, reqExec, cfg.Now),
 		confirmStore:  confirmStore,
 		opsByID:       make(map[string]*bizpack.Operation, len(p.Operations)),
 		reqsByID:      make(map[string]*bizpack.Request, len(p.Requests)),
@@ -139,6 +141,9 @@ func (e *Executor) Confirm() *ConfirmManager { return e.confirm }
 
 // Requests returns the sandboxed HTTP request executor.
 func (e *Executor) Requests() *RequestExecutor { return e.requests }
+
+// ValueSets returns the tenant/user-isolated remote ValueSet cache.
+func (e *Executor) ValueSets() *ValueSetCache { return e.valueSets }
 
 // IsDriftDisabled reports whether opID was auto-disabled due to consecutive schema drift errors.
 func (e *Executor) IsDriftDisabled(opID string) bool {

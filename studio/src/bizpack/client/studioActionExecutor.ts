@@ -23,6 +23,8 @@ export interface StudioActionHandlers {
   onSaveScopes: (scopes: ScopeItem[]) => Promise<void>;
   onSaveObject: (obj: BizObjectDraft) => Promise<void>;
   onSaveOperation: (op: BizOperationDraft) => Promise<void>;
+  onSaveUISection?: (sec: import('../bizPackStudioTypes').BizUISectionDraft) => Promise<void>;
+  onSaveUIView?: (view: import('../bizPackStudioTypes').BizUIViewDraft) => Promise<void>;
   onOpenImportModal: () => void;
   onValidatePack: () => Promise<ValidateResponse>;
 }
@@ -125,6 +127,28 @@ export async function executeStudioAiAction(action: StudioAiActionCard, h: Studi
       const message = String(p.message || '业务规则校验').trim();
       await h.onSaveOperation({ ...op, rules: [...op.rules, { id: `r_ai_${op.rules.length + 1}`, expr, message, evidence: [] }] });
       return `已为操作「${op.title}」写入规则：${message}`;
+    }
+    case 'upsert_ui_section': {
+      if (!h.onSaveUISection) return '当前工作台未启用 UI 表单配置保存';
+      const forOperation = String(p.forOperation || h.ws.operations[0]?.id || '').trim();
+      const id = String(p.id || `ui.${forOperation || Date.now().toString(36)}`).trim();
+      const title = String(p.title || '表单配置').trim();
+      const preferredSurface = String(p.preferredSurface || 'side_panel').trim();
+      const overrides = (p.overrides && typeof p.overrides === 'object' && !Array.isArray(p.overrides))
+        ? (p.overrides as Record<string, unknown>)
+        : {};
+      await h.onSaveUISection({ id, forOperation, extends: 'auto', title, preferredSurface, overrides });
+      return `已落盘 A2UI 表单配置「${title}」(ui/${id}.yaml)`;
+    }
+    case 'upsert_ui_view': {
+      if (!h.onSaveUIView) return '当前工作台未启用只读视图配置保存';
+      const forOperation = String(p.forOperation || h.ws.operations[0]?.id || '').trim();
+      const id = String(p.id || `view.${forOperation || Date.now().toString(36)}`).trim();
+      const title = String(p.title || '数据视图').trim();
+      const preferredSurface = String(p.preferredSurface || 'side_panel').trim();
+      const blocks = Array.isArray(p.blocks) ? (p.blocks as Array<Record<string, unknown>>) : [];
+      await h.onSaveUIView({ id, forOperation, title, preferredSurface, blocks });
+      return `已落盘 A2UI 只读视图「${title}」(ui/${id}.yaml)`;
     }
     case 'open_import':
       h.onOpenImportModal();

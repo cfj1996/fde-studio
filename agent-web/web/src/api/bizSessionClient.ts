@@ -1,8 +1,9 @@
-import { assertNoRawBase64Media } from './base64Guard';
+import { assertNoRawBase64Media } from '@fde/a2ui-kit';
 import { BizSessionDemoEngine } from './bizSessionDemo';
 import {
   BizApiError,
   type ApiErrorEnvelope,
+  type AvailablePack,
   type BizSessionState,
   type CreateBizSessionRequest,
   type OAuthDisconnectResponse,
@@ -129,6 +130,17 @@ export class BizSessionClient {
     );
   }
 
+  // 4b. GET /api/v2/agent/packs
+  async listPacks(): Promise<AvailablePack[]> {
+    const raw = await this.request<AvailablePack[] | { packs?: AvailablePack[] }>(
+      '/packs',
+      { method: 'GET' },
+      () => this.demo.listPacks(),
+    );
+    if (Array.isArray(raw)) return raw;
+    return Array.isArray(raw?.packs) ? raw.packs : [];
+  }
+
   // 5. GET /api/v2/agent/packs/{packId}/capabilities
   getCapabilities(packId: string): Promise<PackCapabilities> {
     return this.request(
@@ -201,6 +213,60 @@ export class BizSessionClient {
       { method: 'POST', body: JSON.stringify({ confirm_token: confirmToken }) },
       () => this.demo.confirmDraft(sessionId, confirmToken),
     );
+  }
+
+  // 13. GET /api/v2/agent/sessions/{sessionId}/value-sets/{valueSetId}
+  async queryValueSet(
+    sessionId: string,
+    params: import('@fde/a2ui-kit').ValueSetQueryParams,
+  ): Promise<import('@fde/a2ui-kit').ValueSetQueryResult> {
+    const sp = new URLSearchParams();
+    if (params.q) sp.set('q', params.q);
+    if (params.parentId) sp.set('parent_id', params.parentId);
+    if (params.ids && params.ids.length > 0) sp.set('ids', params.ids.join(','));
+    if (params.page) sp.set('page', String(params.page));
+    if (params.pageSize) sp.set('page_size', String(params.pageSize));
+    for (const [k, v] of Object.entries(params.deps ?? {})) {
+      sp.set(`dep.${k}`, v);
+    }
+    const qs = sp.toString();
+    const path = `/sessions/${encodeURIComponent(sessionId)}/value-sets/${encodeURIComponent(params.valueSetId)}${qs ? `?${qs}` : ''}`;
+    if (this.mode === 'demo' || !this.fetchImpl) {
+      throw new BizApiError(501, 'not_found', '当前处于离线演示模式，未连接实时远程数据源');
+    }
+    const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      method: 'GET',
+      credentials: 'include',
+    });
+    if (!res.ok) {
+      throw await parseErrorEnvelope(res);
+    }
+    return (await res.json()) as import('@fde/a2ui-kit').ValueSetQueryResult;
+  }
+
+  // 14. POST /api/v2/agent/sessions/{sessionId}/uploads/{channelId}
+  async uploadMedia(
+    sessionId: string,
+    channelId: string,
+    file: File,
+  ): Promise<import('@fde/a2ui-kit').UploadMediaResult> {
+    if (this.mode === 'demo' || !this.fetchImpl) {
+      throw new BizApiError(501, 'not_found', '当前处于离线演示模式，未连接实时上传通道');
+    }
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/sessions/${encodeURIComponent(sessionId)}/uploads/${encodeURIComponent(channelId)}`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        body: fd,
+      },
+    );
+    if (!res.ok) {
+      throw await parseErrorEnvelope(res);
+    }
+    return (await res.json()) as import('@fde/a2ui-kit').UploadMediaResult;
   }
 }
 

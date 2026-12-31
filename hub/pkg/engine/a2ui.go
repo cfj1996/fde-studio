@@ -45,8 +45,18 @@ type A2UIField struct {
 	Columns        []A2UIOption        `json:"columns,omitempty"`
 	Cell           *bizpack.UICellSpec `json:"cell,omitempty"`
 	BatchFill      []string            `json:"batch_fill,omitempty"`
-	MobileCompact  string              `json:"mobile_compact,omitempty"`
-	FromContext    string              `json:"from_context,omitempty"`
+	MobileCompact  string                   `json:"mobile_compact,omitempty"`
+	FromContext    string                   `json:"from_context,omitempty"`
+	Display        string                   `json:"display,omitempty"`
+	Multiple       bool                     `json:"multiple,omitempty"`
+	DependsOn      []string                 `json:"depends_on,omitempty"`
+	RecordColumns  []bizpack.UIRecordColumn `json:"record_columns,omitempty"`
+	NestedMode     string                   `json:"nested_mode,omitempty"`
+	SummaryExpr    string                   `json:"summary_expr,omitempty"`
+	MinRows        int                      `json:"min_rows,omitempty"`
+	MaxRows        int                      `json:"max_rows,omitempty"`
+	RowsTruncated  bool                     `json:"rows_truncated,omitempty"`
+	TotalRows      int                      `json:"total_rows,omitempty"`
 }
 
 // A2UISection is one aspect block inside a composed A2UIForm.
@@ -55,6 +65,7 @@ type A2UISection struct {
 	Aspect           string                     `json:"aspect"`
 	Title            string                     `json:"title"`
 	PreferredSurface string                     `json:"preferred_surface"`
+	Layout           []bizpack.UILayoutGroup    `json:"layout,omitempty"`
 	Fields           []A2UIField                `json:"fields"`
 	Missing          []string                   `json:"missing"`
 	RuleErrors       []RuleError                `json:"rule_errors"`
@@ -158,14 +169,26 @@ func (m *DraftManager) projectSection(ctx context.Context, eval *CELEvaluator, d
 	}
 
 	var legacyPages []bizpack.UILegacyPageLink
-	if ui != nil && ui.Overrides != nil && len(ui.Overrides.LegacyPages) > 0 {
-		legacyPages = append([]bizpack.UILegacyPageLink(nil), ui.Overrides.LegacyPages...)
+	var layout []bizpack.UILayoutGroup
+	if ui != nil && ui.Overrides != nil {
+		if len(ui.Overrides.LegacyPages) > 0 {
+			legacyPages = append([]bizpack.UILegacyPageLink(nil), ui.Overrides.LegacyPages...)
+		}
+		if len(ui.Overrides.Layout) > 0 {
+			layout = append([]bizpack.UILayoutGroup(nil), ui.Overrides.Layout...)
+		}
+	}
+	for _, f := range fields {
+		if (f.Widget == "record_list" || f.Widget == "array_editor") && f.NestedMode == "sub_drawer" {
+			surface = widestSurface(surface, "hosted_view")
+		}
 	}
 	return A2UISection{
 		OpID:             op.ID,
 		Aspect:           sec.Aspect,
 		Title:            title,
 		PreferredSurface: surface,
+		Layout:           layout,
 		Fields:           fields,
 		Missing:          append([]string{}, sec.Missing...),
 		RuleErrors:       append([]RuleError{}, sec.RuleErrors...),
@@ -249,6 +272,30 @@ func (m *DraftManager) applyFieldOverride(ctx context.Context, eval *CELEvaluato
 	if ov.MobileCompact != "" {
 		field.MobileCompact = ov.MobileCompact
 	}
+	if ov.Display != "" {
+		field.Display = ov.Display
+	}
+	if ov.Multiple {
+		field.Multiple = true
+	}
+	if len(ov.DependsOn) > 0 {
+		field.DependsOn = append([]string(nil), ov.DependsOn...)
+	}
+	if len(ov.RecordColumns) > 0 {
+		field.RecordColumns = append([]bizpack.UIRecordColumn(nil), ov.RecordColumns...)
+	}
+	if ov.NestedMode != "" {
+		field.NestedMode = ov.NestedMode
+	}
+	if ov.SummaryExpr != "" {
+		field.SummaryExpr = ov.SummaryExpr
+	}
+	if ov.MinRows > 0 {
+		field.MinRows = ov.MinRows
+	}
+	if ov.MaxRows > 0 {
+		field.MaxRows = ov.MaxRows
+	}
 	if strings.HasPrefix(ov.ColumnsType, "type:") {
 		if def, ok := m.sharedTypes[strings.TrimPrefix(ov.ColumnsType, "type:")]; ok {
 			field.Columns = enumToA2UIOptions(def)
@@ -283,6 +330,9 @@ func (m *DraftManager) applyFieldOverride(ctx context.Context, eval *CELEvaluato
 			return fmt.Errorf("engine: ui rows_from for field %q: %w", field.Name, err)
 		}
 		field.Rows = rows
+	}
+	if err := annotateA2UIRows(ctx, eval, evalScope, field); err != nil {
+		return err
 	}
 	return nil
 }

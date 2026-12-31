@@ -1,6 +1,7 @@
 package bizsession
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -22,18 +23,22 @@ type HandlerConfig struct {
 	Orchestrator      *Orchestrator
 	AuthFunc          func(r *http.Request) (*CallerIdentity, error)
 	SessionLookup     func(sessionID string) (*CallerIdentity, bool)
+	SessionLookupCtx  func(ctx context.Context, sessionID string) (*CallerIdentity, bool)
 	SessionCookieName string
 	DefaultHubToken   string
+	StrictAuth        bool
 }
 
-// Handler serves all 12 frozen /api/v2/agent/* REST endpoints for the Agent Web PWA.
+// Handler serves all /api/v2/agent/* REST endpoints for the Agent Web PWA and Hosted H5.
 type Handler struct {
-	client          RuntimeClient
-	orch            *Orchestrator
-	authFunc        func(r *http.Request) (*CallerIdentity, error)
-	sessionLookup   func(sessionID string) (*CallerIdentity, bool)
-	cookieName      string
-	defaultHubToken string
+	client           RuntimeClient
+	orch             *Orchestrator
+	authFunc         func(r *http.Request) (*CallerIdentity, error)
+	sessionLookup    func(sessionID string) (*CallerIdentity, bool)
+	sessionLookupCtx func(ctx context.Context, sessionID string) (*CallerIdentity, bool)
+	cookieName       string
+	defaultHubToken  string
+	strictAuth       bool
 }
 
 type authedHandlerFunc func(w http.ResponseWriter, r *http.Request, caller CallerIdentity)
@@ -49,21 +54,24 @@ func NewHandler(cfg HandlerConfig) *Handler {
 		orch = NewOrchestrator(cfg.Client, nil, nil)
 	}
 	return &Handler{
-		client:          cfg.Client,
-		orch:            orch,
-		authFunc:        cfg.AuthFunc,
-		sessionLookup:   cfg.SessionLookup,
-		cookieName:      cookieName,
-		defaultHubToken: strings.TrimSpace(cfg.DefaultHubToken),
+		client:           cfg.Client,
+		orch:             orch,
+		authFunc:         cfg.AuthFunc,
+		sessionLookup:    cfg.SessionLookup,
+		sessionLookupCtx: cfg.SessionLookupCtx,
+		cookieName:       cookieName,
+		defaultHubToken:  strings.TrimSpace(cfg.DefaultHubToken),
+		strictAuth:       cfg.StrictAuth,
 	}
 }
 
-// RegisterRoutes mounts all 12 /api/v2/agent/* endpoints onto mux.
+// RegisterRoutes mounts all /api/v2/agent/* endpoints onto mux.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/agent/oauth/{packId}/status", h.withCaller(h.handleOAuthStatus))
 	mux.HandleFunc("POST /api/v2/agent/oauth/{packId}/start", h.withCaller(h.handleOAuthStart))
 	mux.HandleFunc("POST /api/v2/agent/oauth/{packId}/exchange", h.withCaller(h.handleOAuthExchange))
 	mux.HandleFunc("POST /api/v2/agent/oauth/{packId}/disconnect", h.withCaller(h.handleOAuthDisconnect))
+	mux.HandleFunc("GET /api/v2/agent/packs", h.withCaller(h.handleListPacks))
 	mux.HandleFunc("GET /api/v2/agent/packs/{packId}/capabilities", h.withCaller(h.handleCapabilities))
 	mux.HandleFunc("POST /api/v2/agent/sessions", h.withCaller(h.handleCreateSession))
 	mux.HandleFunc("GET /api/v2/agent/sessions/{sessionId}", h.withCaller(h.handleGetSession))
@@ -72,6 +80,8 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/v2/agent/sessions/{sessionId}/draft", h.withCaller(h.handlePatchDraft))
 	mux.HandleFunc("POST /api/v2/agent/sessions/{sessionId}/draft/finish", h.withCaller(h.handleFinishDraft))
 	mux.HandleFunc("POST /api/v2/agent/sessions/{sessionId}/confirm", h.withCaller(h.handleConfirm))
+	mux.HandleFunc("GET /api/v2/agent/sessions/{sessionId}/value-sets/{valueSetId}", h.withCaller(h.handleSessionQueryValueSet))
+	mux.HandleFunc("POST /api/v2/agent/sessions/{sessionId}/uploads/{channelId}", h.withCaller(h.handleSessionUploadAsset))
 }
 
 func (h *Handler) withCaller(next authedHandlerFunc) http.HandlerFunc {
@@ -90,20 +100,33 @@ func (h *Handler) authenticate(r *http.Request) (*CallerIdentity, error) {
 		return h.authFunc(r)
 	}
 	bearer := extractBearerToken(r.Header.Get("Authorization"))
-	if h.sessionLookup != nil {
+	if h.sessionLookupCtx != nil || h.sessionLookup != nil {
 		if c, err := r.Cookie(h.cookieName); err == nil && strings.TrimSpace(c.Value) != "" {
-			if caller, ok := h.sessionLookup(strings.TrimSpace(c.Value)); ok && caller != nil {
+			sid := strings.TrimSpace(c.Value)
+			var (
+				caller *CallerIdentity
+				ok     bool
+			)
+			if h.sessionLookupCtx != nil {
+				caller, ok = h.sessionLookupCtx(r.Context(), sid)
+			} else {
+				caller, ok = h.sessionLookup(sid)
+			}
+			if ok && caller != nil {
 				cp := *caller
-				if bearer != "" {
+				if bearer != "" && !h.strictAuth {
 					cp.HubToken = bearer
 				} else if cp.HubToken == "" {
+					if h.strictAuth {
+						return nil, ErrUnauthorized
+					}
 					cp.HubToken = h.defaultHubToken
 				}
 				return &cp, nil
 			}
 		}
 	}
-	if bearer != "" {
+	if !h.strictAuth && bearer != "" {
 		uid := resolveBearerUserID(bearer)
 		return &CallerIdentity{UserID: uid, HubToken: bearer}, nil
 	}
@@ -227,12 +250,22 @@ func (h *Handler) handlePatchDraft(w http.ResponseWriter, r *http.Request, calle
 		ExpectedRevision int64          `json:"expected_revision"`
 		SectionAspect    string         `json:"section_aspect"`
 		Values           map[string]any `json:"values"`
+		Patches          []DraftPatch   `json:"patches"`
 	}
 	if err := decodeJSON(w, r, &req, false); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	st, err := h.orch.PatchDraft(r.Context(), caller, strings.TrimSpace(r.PathValue("sessionId")), req.ExpectedRevision, req.SectionAspect, req.Values)
+	sid := strings.TrimSpace(r.PathValue("sessionId"))
+	var (
+		st  *BizSessionState
+		err error
+	)
+	if len(req.Patches) > 0 {
+		st, err = h.orch.PatchDraftPatches(r.Context(), caller, sid, req.ExpectedRevision, req.Patches)
+	} else {
+		st, err = h.orch.PatchDraft(r.Context(), caller, sid, req.ExpectedRevision, req.SectionAspect, req.Values)
+	}
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -310,6 +343,8 @@ func writeDomainError(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusUnauthorized, "unauthorized", msg)
 	case errors.Is(err, ErrDraftRevisionConflict):
 		writeErr(w, http.StatusConflict, "draft_revision_conflict", msg)
+	case errors.Is(err, ErrSessionConflict):
+		writeErr(w, http.StatusConflict, "session_conflict", msg)
 	case errors.Is(err, ErrConfirmTokenReplayed):
 		writeErr(w, http.StatusConflict, "confirm_token_replayed", msg)
 	case errors.Is(err, ErrForbidden):

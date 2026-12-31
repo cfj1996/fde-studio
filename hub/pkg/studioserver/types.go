@@ -168,10 +168,11 @@ type PackResponse struct {
 	Diff          []bizpack.DiffChange `json:"diff"`
 }
 
-// SimulateDraftPatch patches one draft section's field values in memory.
+// SimulateDraftPatch patches one draft section's field values or explicit row patches in memory.
 type SimulateDraftPatch struct {
-	SectionAspect string         `json:"section_aspect"`
-	Values        map[string]any `json:"values"`
+	SectionAspect string              `json:"section_aspect,omitempty"`
+	Values        map[string]any      `json:"values,omitempty"`
+	Patches       []engine.DraftPatch `json:"patches,omitempty"`
 }
 
 // SimulateTurnRequest is the request body for POST /studio/v2/simulate/turn.
@@ -200,6 +201,7 @@ type SimulateTurnResponse struct {
 	SessionID       string                  `json:"session_id"`
 	Reply           string                  `json:"reply"`
 	A2UIForm        *engine.A2UIForm        `json:"a2ui_form,omitempty"`
+	A2UIView        *engine.A2UIView        `json:"a2ui_view,omitempty"`
 	Confirm         *engine.ConfirmMessage  `json:"confirm,omitempty"`
 	ExecutionReport *engine.ExecutionReport `json:"execution_report,omitempty"`
 	Trace           []TraceStep             `json:"trace"`

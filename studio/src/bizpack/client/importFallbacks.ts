@@ -116,9 +116,17 @@ export interface RawSimResponse {
   session_id: string;
   reply: string;
   a2ui_form?: {
-    draft_id?: string; preferred_surface?: string; title?: string;
-    sections?: Array<{ aspect: string; title: string; fields?: Array<string | { name?: string; label?: string }> }>;
+    draft_id?: string; revision?: number; preferred_surface?: string; submit_action?: string; title?: string;
+    sections?: Array<{
+      op_id?: string; aspect: string; title: string; preferred_surface?: string;
+      layout?: import('@fde/a2ui-kit').UILayoutGroup[];
+      missing?: string[];
+      rule_errors?: import('@fde/a2ui-kit').A2UIRuleError[];
+      legacy_pages?: import('@fde/a2ui-kit').UILegacyPageLink[];
+      fields?: Array<string | import('@fde/a2ui-kit').A2UIField>;
+    }>;
   };
+  a2ui_view?: import('@fde/a2ui-kit').A2UIView;
   confirm?: {
     confirm_token: string; title?: string; summary_title?: string;
     diffs?: Array<{ field: string; before: string; after: string }>;
@@ -140,6 +148,28 @@ export function normalizeSimulateTurnResponse(raw: RawSimResponse): SimulateTurn
       aspect: sec.aspect,
       title: sec.title,
       fields: (sec.fields ?? []).map((f) => (typeof f === 'string' ? f : (f.label || f.name || ''))),
+    })),
+  } : undefined;
+
+  const raw_a2ui_form: import('@fde/a2ui-kit').A2UIForm | undefined = raw.a2ui_form ? {
+    draft_id: raw.a2ui_form.draft_id || 'sim_draft',
+    revision: raw.a2ui_form.revision ?? 1,
+    preferred_surface: raw.a2ui_form.preferred_surface || 'side_panel',
+    submit_action: raw.a2ui_form.submit_action || 'finish_draft',
+    sections: (raw.a2ui_form.sections ?? []).map((sec) => ({
+      op_id: sec.op_id || `sim.${sec.aspect}`,
+      aspect: sec.aspect,
+      title: sec.title,
+      preferred_surface: sec.preferred_surface || raw.a2ui_form?.preferred_surface || 'side_panel',
+      layout: sec.layout,
+      missing: sec.missing ?? [],
+      rule_errors: sec.rule_errors ?? [],
+      legacy_pages: sec.legacy_pages,
+      fields: (sec.fields ?? []).map((f, idx) =>
+        typeof f === 'string'
+          ? { name: `field_${idx}`, label: f, type: 'string', widget: 'text_input', required: false, value: '' }
+          : f,
+      ),
     })),
   } : undefined;
 
@@ -165,5 +195,14 @@ export function normalizeSimulateTurnResponse(raw: RawSimResponse): SimulateTurn
       : (raw.execution_report.steps ?? []).every((s) => s.readback_verified !== false),
   } : undefined;
 
-  return { session_id: raw.session_id, reply: raw.reply, a2ui_form, confirm, execution_report, trace: raw.trace ?? [] };
+  return {
+    session_id: raw.session_id,
+    reply: raw.reply,
+    a2ui_form,
+    raw_a2ui_form,
+    a2ui_view: raw.a2ui_view,
+    confirm,
+    execution_report,
+    trace: raw.trace ?? [],
+  };
 }

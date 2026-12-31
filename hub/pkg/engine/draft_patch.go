@@ -206,6 +206,9 @@ func (m *DraftManager) applySectionPatch(sec *DraftSection, op *bizpack.Operatio
 	if sec.Values == nil {
 		sec.Values = make(map[string]any)
 	}
+	if strings.TrimSpace(patch.RowOp) != "" {
+		return m.applyRowPatch(sec, op, patch)
+	}
 	if strings.TrimSpace(patch.CellKey) == "" {
 		if patch.Value == nil {
 			delete(sec.Values, patch.Field)

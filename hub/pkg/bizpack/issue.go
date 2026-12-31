@@ -25,6 +25,8 @@ const (
 	CodeUnsafePath           = "unsafe_path"
 	CodeAmbiguousSelect      = "ambiguous_select"
 	CodeDuplicateUISection   = "duplicate_ui_section"
+	CodeDuplicateUIView      = "duplicate_ui_view"
+	CodeInvalidWidget        = "invalid_widget"
 	CodeComposeLimitExceeded = "compose_limit_exceeded"
 	CodeInvalidCodec         = "invalid_codec"
 	CodeExprInvalid          = "expr_invalid"              // Task 4

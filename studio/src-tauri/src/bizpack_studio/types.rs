@@ -258,6 +258,10 @@ pub struct BizPackWorkspaceSnapshot {
     pub materials: Vec<serde_json::Value>,
     #[serde(default)]
     pub proposals: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub ui_sections: Vec<crate::bizpack_studio::ui_codec::BizUISectionDraft>,
+    #[serde(default)]
+    pub ui_views: Vec<crate::bizpack_studio::ui_codec::BizUIViewDraft>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

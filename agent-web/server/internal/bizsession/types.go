@@ -11,6 +11,7 @@ var (
 	ErrUnauthorized           = errors.New("bizsession: unauthorized")
 	ErrOAuthReconnectRequired = errors.New("bizsession: oauth reconnect required")
 	ErrDraftRevisionConflict  = errors.New("bizsession: draft revision conflict")
+	ErrSessionConflict        = errors.New("bizsession: session modified concurrently")
 	ErrConfirmTokenReplayed   = errors.New("bizsession: confirm token replayed")
 	ErrForbidden              = errors.New("bizsession: forbidden")
 	ErrNotFound               = errors.New("bizsession: not found")
@@ -28,6 +29,7 @@ const (
 	KindFallbackQuestion = "fallback_question"
 	KindConfirmDiff      = "confirm_diff"
 	KindExecutionReport  = "execution_report"
+	KindA2UIView         = "a2ui_view"
 	KindError            = "error"
 )
 
@@ -156,6 +158,7 @@ type ReadResultView struct {
 	AskField   string                  `json:"ask_field,omitempty"`
 	AskHint    string                  `json:"ask_hint,omitempty"`
 	Candidates []DisambiguateCandidate `json:"candidates,omitempty"`
+	A2UIView   map[string]any          `json:"a2ui_view,omitempty"`
 }
 
 type UpstreamRef struct {
@@ -197,6 +200,8 @@ type DraftPatch struct {
 	SectionAspect string `json:"section_aspect"`
 	Field         string `json:"field"`
 	CellKey       string `json:"cell_key,omitempty"`
+	RowOp         string `json:"row_op,omitempty"`
+	RowID         string `json:"row_id,omitempty"`
 	Value         any    `json:"value"`
 }
 
@@ -243,32 +248,64 @@ type UILegacyPageLink struct {
 	MobileHint string `json:"mobile_hint,omitempty"`
 }
 
+type UILayoutGroup struct {
+	ID               string   `json:"id"`
+	Type             string   `json:"type"`
+	Title            string   `json:"title,omitempty"`
+	DefaultCollapsed bool     `json:"default_collapsed,omitempty"`
+	Fields           []string `json:"fields,omitempty"`
+}
+
+type UIRecordColumn struct {
+	Name        string           `json:"name"`
+	Label       string           `json:"label,omitempty"`
+	Type        string           `json:"type,omitempty"`
+	Widget      string           `json:"widget,omitempty"`
+	Required    bool             `json:"required,omitempty"`
+	Placeholder string           `json:"placeholder,omitempty"`
+	ValueSet    string           `json:"value_set,omitempty"`
+	DependsOn   []string         `json:"depends_on,omitempty"`
+	NestedMode  string           `json:"nested_mode,omitempty"`
+	SummaryExpr string           `json:"summary_expr,omitempty"`
+	SubColumns  []UIRecordColumn `json:"sub_columns,omitempty"`
+}
+
 type A2UIField struct {
-	Name           string       `json:"name"`
-	Label          string       `json:"label"`
-	Type           string       `json:"type"`
-	Widget         string       `json:"widget"`
-	Required       bool         `json:"required"`
-	Hidden         bool         `json:"hidden,omitempty"`
-	Disabled       bool         `json:"disabled,omitempty"`
-	DisabledReason string       `json:"disabled_reason,omitempty"`
-	ReadOnly       bool         `json:"read_only,omitempty"`
-	Placeholder    string       `json:"placeholder,omitempty"`
-	Help           string       `json:"help,omitempty"`
-	Unit           string       `json:"unit,omitempty"`
-	Scale          *int         `json:"scale,omitempty"`
-	Value          any          `json:"value,omitempty"`
-	Options        []A2UIOption `json:"options,omitempty"`
-	ValueSet       string       `json:"value_set,omitempty"`
-	UploadChannel  string       `json:"upload_channel,omitempty"`
-	Rows           []any        `json:"rows,omitempty"`
-	RowKey         string       `json:"row_key,omitempty"`
-	RowLabel       string       `json:"row_label,omitempty"`
-	Columns        []A2UIOption `json:"columns,omitempty"`
-	Cell           *UICellSpec  `json:"cell,omitempty"`
-	BatchFill      []string     `json:"batch_fill,omitempty"`
-	MobileCompact  string       `json:"mobile_compact,omitempty"`
-	FromContext    string       `json:"from_context,omitempty"`
+	Name           string           `json:"name"`
+	Label          string           `json:"label"`
+	Type           string           `json:"type"`
+	Widget         string           `json:"widget"`
+	Required       bool             `json:"required"`
+	Hidden         bool             `json:"hidden,omitempty"`
+	Disabled       bool             `json:"disabled,omitempty"`
+	DisabledReason string           `json:"disabled_reason,omitempty"`
+	ReadOnly       bool             `json:"read_only,omitempty"`
+	Placeholder    string           `json:"placeholder,omitempty"`
+	Help           string           `json:"help,omitempty"`
+	Unit           string           `json:"unit,omitempty"`
+	Scale          *int             `json:"scale,omitempty"`
+	Value          any              `json:"value,omitempty"`
+	Options        []A2UIOption     `json:"options,omitempty"`
+	ValueSet       string           `json:"value_set,omitempty"`
+	UploadChannel  string           `json:"upload_channel,omitempty"`
+	Rows           []any            `json:"rows,omitempty"`
+	RowKey         string           `json:"row_key,omitempty"`
+	RowLabel       string           `json:"row_label,omitempty"`
+	Columns        []A2UIOption     `json:"columns,omitempty"`
+	Cell           *UICellSpec      `json:"cell,omitempty"`
+	BatchFill      []string         `json:"batch_fill,omitempty"`
+	MobileCompact  string           `json:"mobile_compact,omitempty"`
+	FromContext    string           `json:"from_context,omitempty"`
+	Display        string           `json:"display,omitempty"`
+	Multiple       bool             `json:"multiple,omitempty"`
+	DependsOn      []string         `json:"depends_on,omitempty"`
+	RecordColumns  []UIRecordColumn `json:"record_columns,omitempty"`
+	NestedMode     string           `json:"nested_mode,omitempty"`
+	SummaryExpr    string           `json:"summary_expr,omitempty"`
+	MinRows        int              `json:"min_rows,omitempty"`
+	MaxRows        int              `json:"max_rows,omitempty"`
+	RowsTruncated  bool             `json:"rows_truncated,omitempty"`
+	TotalRows      int              `json:"total_rows,omitempty"`
 }
 
 type A2UISection struct {
@@ -276,6 +313,7 @@ type A2UISection struct {
 	Aspect           string             `json:"aspect"`
 	Title            string             `json:"title"`
 	PreferredSurface string             `json:"preferred_surface"`
+	Layout           []UILayoutGroup    `json:"layout,omitempty"`
 	Fields           []A2UIField        `json:"fields"`
 	Missing          []string           `json:"missing"`
 	RuleErrors       []RuleError        `json:"rule_errors"`
@@ -369,6 +407,7 @@ type BizSessionMessage struct {
 	ConfirmSuperseded bool                    `json:"confirm_superseded,omitempty"`
 	ConfirmExecuted   bool                    `json:"confirm_executed,omitempty"`
 	ExecutionReport   *ExecutionReport        `json:"execution_report,omitempty"`
+	A2UIView          map[string]any          `json:"a2ui_view,omitempty"`
 }
 
 type BizSessionState struct {
@@ -387,7 +426,8 @@ type BizSessionState struct {
 }
 
 type SendMessageRequest struct {
-	Content           string `json:"content"`
-	SelectCandidateID string `json:"select_candidate_id,omitempty"`
-	TriggerOpID       string `json:"trigger_op_id,omitempty"`
+	Content           string         `json:"content"`
+	SelectCandidateID string         `json:"select_candidate_id,omitempty"`
+	TriggerOpID       string         `json:"trigger_op_id,omitempty"`
+	Prefill           map[string]any `json:"prefill,omitempty"`
 }

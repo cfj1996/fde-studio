@@ -95,10 +95,10 @@ func (p *RuleIntentParser) Parse(_ context.Context, text string, pctx ParseConte
 func isTextConfirmAttempt(text string) bool {
 	norm := strings.ToLower(strings.TrimSpace(strings.Trim(text, "！!。.~～，,")))
 	switch norm {
-	case "确认", "确定", "保存", "确认保存", "确认提交", "提交", "好的确认", "是的确认", "confirm", "save", "yes", "ok":
+	case "确认", "确定", "同意", "保存", "确认保存", "确认提交", "同意保存", "同意执行", "提交", "好的确认", "是的确认", "confirm", "save", "yes", "ok":
 		return true
 	}
-	return strings.HasPrefix(norm, "确认保存") || strings.HasPrefix(norm, "确认执行") || norm == "确认吧" || norm == "确定保存"
+	return strings.HasPrefix(norm, "确认保存") || strings.HasPrefix(norm, "确认执行") || strings.HasPrefix(norm, "同意保存") || strings.HasPrefix(norm, "同意执行") || norm == "确认吧" || norm == "确定保存"
 }
 
 func matchCandidatePick(text string, cands []DisambiguateCandidate) (string, bool) {

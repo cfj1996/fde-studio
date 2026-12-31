@@ -165,6 +165,8 @@ pub fn run() {
             bizpack_studio::commands::bizpack_save_scope,
             bizpack_studio::commands::bizpack_save_object,
             bizpack_studio::commands::bizpack_save_operation,
+            bizpack_studio::commands::bizpack_save_ui_section,
+            bizpack_studio::commands::bizpack_save_ui_view,
             bizpack_studio::commands::bizpack_resolve_conflict,
             bizpack_studio::commands::bizpack_set_local_env,
             bizpack_studio::commands::bizpack_import_routes,

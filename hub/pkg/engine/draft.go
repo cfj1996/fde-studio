@@ -76,11 +76,13 @@ type SessionPlanDraft struct {
 	envParams map[string]any
 }
 
-// DraftPatch updates one field or one 2D-table cell (via CellKey) of a draft section.
+// DraftPatch updates one field, one 2D-table cell (via CellKey), or one record_list row (via RowOp + RowID).
 type DraftPatch struct {
 	SectionAspect string `json:"section_aspect"`
 	Field         string `json:"field"`
 	CellKey       string `json:"cell_key,omitempty"`
+	RowOp         string `json:"row_op,omitempty"`
+	RowID         string `json:"row_id,omitempty"`
 	Value         any    `json:"value"`
 }
 
@@ -94,6 +96,7 @@ type DraftManager struct {
 	catalog     *Catalog
 	opsByID     map[string]*bizpack.Operation
 	uiByOpID    map[string]*bizpack.UISection
+	viewByOpID  map[string]*bizpack.UIView
 	sharedTypes map[string]bizpack.SchemaDef
 }
 
@@ -107,6 +110,7 @@ func NewDraftManager(p *bizpack.Pack, digests bizpack.Digests, exec *RequestExec
 		eval:        eval,
 		opsByID:     make(map[string]*bizpack.Operation),
 		uiByOpID:    make(map[string]*bizpack.UISection),
+		viewByOpID:  make(map[string]*bizpack.UIView),
 		sharedTypes: make(map[string]bizpack.SchemaDef),
 	}
 	if p == nil {
@@ -124,6 +128,10 @@ func NewDraftManager(p *bizpack.Pack, digests bizpack.Digests, exec *RequestExec
 	for i := range p.UISections {
 		ui := p.UISections[i]
 		m.uiByOpID[ui.ForOperation] = &ui
+	}
+	for i := range p.UIViews {
+		v := p.UIViews[i]
+		m.viewByOpID[v.ForOperation] = &v
 	}
 	for _, s := range p.Shared {
 		for name, def := range s.Types {

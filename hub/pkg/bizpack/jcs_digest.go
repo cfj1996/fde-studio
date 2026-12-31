@@ -232,6 +232,16 @@ func collectUIAndDomainFeatures(p *Pack, add func(string)) {
 			}
 		}
 	}
+	for _, view := range p.UIViews {
+		if surf := strings.TrimSpace(view.PreferredSurface); surf != "" {
+			add("ui." + surf)
+		}
+		for _, blk := range view.Blocks {
+			if bt := strings.TrimSpace(blk.Type); bt != "" {
+				add("ui.view." + bt)
+			}
+		}
+	}
 	for _, obj := range p.Objects {
 		if obj.Tree != nil {
 			add("object.tree")

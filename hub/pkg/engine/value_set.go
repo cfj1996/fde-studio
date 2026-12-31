@@ -33,6 +33,11 @@ type valueSetCacheEntry struct {
 	expiresAt time.Time
 }
 
+type valueSetPageEntry struct {
+	page      ValueSetPage
+	expiresAt time.Time
+}
+
 // ValueSetCache loads and caches remote BizPack value_sets with per-tenant/user isolation and TTL expiry.
 type ValueSetCache struct {
 	pack *bizpack.Pack
@@ -42,6 +47,7 @@ type ValueSetCache struct {
 
 	mu      sync.Mutex
 	entries map[valueSetCacheKey]valueSetCacheEntry
+	pages   map[valueSetCacheKey]valueSetPageEntry
 }
 
 // NewValueSetCache constructs a concurrency-safe ValueSetCache bound to pack and exec.

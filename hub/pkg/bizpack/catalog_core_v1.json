@@ -1,0 +1,179 @@
+{
+  "version": "core-v1",
+  "protocol_version": "1.0",
+  "surfaces": ["inline_card", "side_panel", "hosted_view"],
+  "aliases": {
+    "table_editor": "matrix_editor",
+    "spec_matrix": "matrix_editor",
+    "radio_group": "select",
+    "cascader": "tree_select",
+    "array_editor": "record_list"
+  },
+  "components": [
+    {
+      "id": "stack",
+      "category": "layout",
+      "when_to_use": "Vertical or horizontal grouping of related fields or display blocks"
+    },
+    {
+      "id": "columns",
+      "category": "layout",
+      "when_to_use": "Two-column compact layout for short scalar fields or side-by-side cards"
+    },
+    {
+      "id": "tabs",
+      "category": "layout",
+      "when_to_use": "Organizing distinct logical subsets of a form or dashboard into tabbed panels"
+    },
+    {
+      "id": "collapsible",
+      "category": "layout",
+      "when_to_use": "Progressive disclosure for optional or advanced parameters collapsed by default"
+    },
+    {
+      "id": "text_input",
+      "category": "input",
+      "when_to_use": "Single-line text scalar input"
+    },
+    {
+      "id": "textarea",
+      "category": "input",
+      "when_to_use": "Multi-line text input such as notes or descriptions"
+    },
+    {
+      "id": "number_input",
+      "category": "input",
+      "when_to_use": "Integer or numeric quantity input"
+    },
+    {
+      "id": "decimal_input",
+      "category": "input",
+      "when_to_use": "Exact decimal monetary, rate, or precision string input"
+    },
+    {
+      "id": "switch",
+      "category": "input",
+      "when_to_use": "Boolean on/off toggle"
+    },
+    {
+      "id": "select",
+      "category": "input",
+      "when_to_use": "Single choice from bounded enum options (dropdown or radio display)"
+    },
+    {
+      "id": "multi_select",
+      "category": "input",
+      "when_to_use": "Multiple choices from bounded enum options"
+    },
+    {
+      "id": "date_picker",
+      "category": "input",
+      "when_to_use": "Single date or datetime input"
+    },
+    {
+      "id": "date_range_picker",
+      "category": "input",
+      "when_to_use": "Start and end date range filter or schedule input"
+    },
+    {
+      "id": "tags_input",
+      "category": "input",
+      "when_to_use": "Free-form list of short string tags or keywords"
+    },
+    {
+      "id": "remote_select",
+      "category": "composite_input",
+      "when_to_use": "Server-backed paginated search select with depends_on and ID label resolution"
+    },
+    {
+      "id": "tree_select",
+      "category": "composite_input",
+      "when_to_use": "Lazy-loaded hierarchical tree or cascader selection with server-side path search"
+    },
+    {
+      "id": "media_gallery",
+      "category": "composite_input",
+      "when_to_use": "Multi-asset file/image upload bound to a Hub upload_channel (no base64)"
+    },
+    {
+      "id": "matrix_editor",
+      "category": "composite_input",
+      "when_to_use": "2D row-by-column scalar editing grid with batch fill and backend row disabling"
+    },
+    {
+      "id": "record_list",
+      "category": "composite_input",
+      "when_to_use": "Editable multi-row array table supporting add/remove rows, inline cell inputs, and nested sub-drawer editing"
+    },
+    {
+      "id": "kpi_grid",
+      "category": "view",
+      "when_to_use": "Headline metric cards with trend deltas and variance highlights"
+    },
+    {
+      "id": "choice_cards",
+      "category": "view",
+      "when_to_use": "Structured decision comparison cards replacing multi-turn text choices"
+    },
+    {
+      "id": "data_table",
+      "category": "view",
+      "when_to_use": "Paginated, sortable read-only table with declarative row/batch intent actions"
+    },
+    {
+      "id": "detail_card",
+      "category": "view",
+      "when_to_use": "Key-value structured summary of a single business object"
+    },
+    {
+      "id": "chart",
+      "category": "view",
+      "when_to_use": "Declarative SVG data visualization (line, bar, stacked_bar, area, pie)"
+    },
+    {
+      "id": "media_preview",
+      "category": "view",
+      "when_to_use": "Read-only preview of images, invoices, or document attachments"
+    },
+    {
+      "id": "markdown_block",
+      "category": "view",
+      "when_to_use": "Sanitized formatted narrative text without raw HTML"
+    },
+    {
+      "id": "status_timeline",
+      "category": "view",
+      "when_to_use": "Chronological workflow, approval, or fulfillment timeline"
+    },
+    {
+      "id": "alert_banner",
+      "category": "view",
+      "when_to_use": "Prominent info, warning, or risk callout banner"
+    },
+    {
+      "id": "confirm_diff",
+      "category": "protocol",
+      "when_to_use": "Mandatory human-in-the-loop before/after diff confirmation gate for writes"
+    },
+    {
+      "id": "disambiguate_card",
+      "category": "protocol",
+      "when_to_use": "Interactive selection when multiple records match an entity reference"
+    },
+    {
+      "id": "oauth_prompt",
+      "category": "protocol",
+      "when_to_use": "OAuth 2.1 authorization and reconnection prompt"
+    },
+    {
+      "id": "execution_report",
+      "category": "protocol",
+      "when_to_use": "Post-commit step outcomes, readback verification, and next-step recommendations"
+    },
+    {
+      "id": "fallback_question",
+      "category": "protocol",
+      "when_to_use": "Sequential text fallback prompt in UI-degraded mode"
+    }
+  ]
+}

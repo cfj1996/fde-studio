@@ -10,8 +10,6 @@
     "build": "pnpm -r --if-present build",
     "test": "pnpm -r --if-present test",
     "typecheck": "pnpm -r --if-present typecheck",
-    "pack:build": "pnpm --filter @fde/pack-tools exec tsx src/cli.ts build-index",
-    "pack:lint": "pnpm --filter @fde/pack-tools exec tsx src/cli.ts lint-pack",
     "db:up": "docker compose up -d postgres redis",
     "db:up:tools": "docker compose --profile tools up -d",
     "db:down": "docker compose --profile tools down",

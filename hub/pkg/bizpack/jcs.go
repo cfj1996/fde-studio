@@ -165,6 +165,9 @@ func sortTopLevelLayers(p *Pack) error {
 	if err := sortSliceByID(p.UISections, func(v UISection) string { return v.ID }); err != nil {
 		return err
 	}
+	if err := sortSliceByID(p.UIViews, func(v UIView) string { return v.ID }); err != nil {
+		return err
+	}
 	if err := sortSliceByID(p.Evidence, func(v Evidence) string { return v.ID }); err != nil {
 		return err
 	}

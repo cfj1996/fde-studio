@@ -3,6 +3,13 @@
  * Aligned verbatim with Hub engine structs and agent-web/server/internal/bizsession.
  */
 
+import type {
+  A2UIView,
+  DraftRowPatch,
+  UILayoutGroup,
+  UIRecordColumn,
+} from '@fde/a2ui-kit';
+
 export const UNKNOWN_VALUE_LABEL = '未设置/未核实';
 
 export type ApiErrorCode =
@@ -28,7 +35,7 @@ export type StepOutcomeStatus = 'succeeded' | 'failed_definite' | 'unknown_outco
 export type BizMessageRole = 'user' | 'assistant' | 'system';
 export type BizMessageKind =
   | 'text' | 'oauth_prompt' | 'disambiguate' | 'fallback_question'
-  | 'confirm_diff' | 'execution_report' | 'error';
+  | 'confirm_diff' | 'execution_report' | 'a2ui_view' | 'error';
 
 export interface OAuthStatus {
   pack_id: string;
@@ -51,6 +58,15 @@ export interface CapabilityOperation {
   description?: string;
   effect: string;
   read_only?: boolean;
+}
+
+export interface AvailablePack {
+  pack_id: string;
+  title: string;
+  version: string;
+  slot: PackSlot;
+  oauth_connected?: boolean;
+  description?: string;
 }
 
 export interface PackCapabilities {
@@ -108,6 +124,15 @@ export interface A2UIField {
   from_context?: string;
   tree_nodes?: TreeSelectNode[];
   multiple?: boolean;
+  display?: string;
+  depends_on?: string[];
+  record_columns?: UIRecordColumn[];
+  nested_mode?: string;
+  summary_expr?: string;
+  min_rows?: number;
+  max_rows?: number;
+  rows_truncated?: boolean;
+  total_rows?: number;
 }
 
 export interface A2UISection {
@@ -115,6 +140,7 @@ export interface A2UISection {
   aspect: string;
   title: string;
   preferred_surface: string;
+  layout?: UILayoutGroup[];
   fields: A2UIField[];
   missing: string[];
   rule_errors: RuleError[];
@@ -191,6 +217,7 @@ export interface BizSessionMessage {
   confirm_superseded?: boolean;
   confirm_executed?: boolean;
   execution_report?: ExecutionReport;
+  a2ui_view?: A2UIView;
 }
 
 export interface BizSessionState {
@@ -209,8 +236,18 @@ export interface BizSessionState {
 }
 
 export interface CreateBizSessionRequest { pack_id: string; degraded?: boolean; }
-export interface SendBizMessageRequest { content: string; select_candidate_id?: string; trigger_op_id?: string; }
-export interface PatchDraftRequest { expected_revision: number; section_aspect: string; values: Record<string, unknown>; }
+export interface SendBizMessageRequest {
+  content: string;
+  select_candidate_id?: string;
+  trigger_op_id?: string;
+  prefill?: Record<string, unknown>;
+}
+export interface PatchDraftRequest {
+  expected_revision: number;
+  section_aspect?: string;
+  values?: Record<string, unknown>;
+  patches?: DraftRowPatch[];
+}
 export interface ConfirmDraftRequest { confirm_token: string; }
 
 export type RemoteOptionFetcher = (valueSet: string, query: string) => Promise<A2UIOption[]>;

@@ -28,6 +28,8 @@ export interface RightWorkbenchPaneProps {
   onSaveScopes: (scopes: ScopeItem[]) => void;
   onSaveObject: (obj: BizObjectDraft) => void;
   onSaveOperation: (op: BizOperationDraft) => void;
+  onSaveUISection?: (sec: import('../bizPackStudioTypes').BizUISectionDraft) => void | Promise<void>;
+  onSaveUIView?: (view: import('../bizPackStudioTypes').BizUIViewDraft) => void | Promise<void>;
   onResolveConflict: (conflictId: string, decision: ConflictDecision, note: string) => void;
   onCreateObject: (title: string, scopeRef: string) => void;
   onOpenImportModal: () => void;
@@ -64,7 +66,7 @@ function EmptyBlueprintCanvas({
 export function RightWorkbenchPane({
   ws, client, activeTab, selectedObjectId, dirOpen, envKeys,
   onTabChange, onToggleDir, onSelectObject, onSaveScopes, onSaveObject,
-  onSaveOperation, onResolveConflict, onCreateObject, onOpenImportModal, onOpenLocalEnv,
+  onSaveOperation, onSaveUISection, onSaveUIView, onResolveConflict, onCreateObject, onOpenImportModal, onOpenLocalEnv,
 }: RightWorkbenchPaneProps) {
   const [showProtocol, setShowProtocol] = useState(false);
   const activeObject = ws.objects.find((o) => o.id === selectedObjectId) ?? ws.objects[0] ?? null;
@@ -129,10 +131,14 @@ export function RightWorkbenchPane({
               <ObjectWorkbenchPane
                 object={activeObject}
                 operations={ws.operations}
+                uiSections={ws.uiSections ?? []}
+                uiViews={ws.uiViews ?? []}
                 showProtocol={showProtocol}
                 envKeys={envKeys}
                 onSaveObject={onSaveObject}
                 onSaveOperation={onSaveOperation}
+                onSaveUISection={onSaveUISection}
+                onSaveUIView={onSaveUIView}
                 onOpenImportModal={onOpenImportModal}
                 onRequestAiProposal={() => {}}
               />

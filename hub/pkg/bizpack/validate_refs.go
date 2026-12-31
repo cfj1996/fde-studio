@@ -38,6 +38,7 @@ func validateReferences(p *Pack, idx *packIndex, c *issueCollector) {
 	validateObjectAndMappingRefs(p, idx, c)
 	validateOperationRefs(p.Operations, idx, c)
 	validateUISectionRefs(p.UISections, idx, c)
+	validateUIViewRefs(p.UIViews, idx, c)
 	validateConflictRefs(p.Conflicts, idx, c)
 }
 
@@ -214,6 +215,7 @@ func validateRequestLayerRefs(p *Pack, idx *packIndex, c *issueCollector) {
 	for i, vs := range p.ValueSets {
 		base := fmt.Sprintf("value_sets[%s]", elemKey(vs.ID, i))
 		checkReqRef(vs.LoadRequest, base+".load_request", "request", idx.requests, c)
+		validateValueSetExtendedRefs(vs, base, idx, c)
 		validateEvidenceSlice(vs.Evidence, base+".evidence", idx, c)
 	}
 }

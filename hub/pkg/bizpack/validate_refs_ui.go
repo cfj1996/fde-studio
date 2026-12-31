@@ -24,6 +24,7 @@ func validateUISectionRefs(sections []UISection, idx *packIndex, c *issueCollect
 		}
 		if ui.Overrides != nil {
 			validateUIOverrideRefs(ui.Overrides, targetOp, hasOp, base+".overrides", idx, c)
+			validateUISectionCatalogAndLayout(ui, base, targetOp, hasOp, c)
 		}
 	}
 }

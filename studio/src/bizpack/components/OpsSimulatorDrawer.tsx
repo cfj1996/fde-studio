@@ -1,4 +1,11 @@
 import { useState, type FormEvent } from 'react';
+import {
+  A2UIFormPanel,
+  A2UIViewRenderer,
+  type A2UIViewActionPayload,
+  type DraftRowPatch,
+} from '@fde/a2ui-kit';
+import '@fde/a2ui-kit/styles.css';
 import type {
   LocalEnvView,
   SimTraceStep,
@@ -49,19 +56,40 @@ function TracePanel({ trace }: { trace: SimTraceStep[] }) {
 interface SimPreviewPanelProps {
   lastResp: SimulateTurnResponse | null;
   busy: boolean;
-  onFinishDraft: () => void;
+  onPatchDraft: (expectedRevision: number, sectionAspect: string, values: Record<string, unknown>) => Promise<number | void>;
+  onPatchRows: (expectedRevision: number, patches: DraftRowPatch[]) => Promise<number | void>;
+  onFinishDraft: () => Promise<void> | void;
   onConfirmExecute: (token: string) => void;
+  onViewAction: (payload: A2UIViewActionPayload) => void;
 }
 
-function SimPreviewPanel({ lastResp, busy, onFinishDraft, onConfirmExecute }: SimPreviewPanelProps) {
+function SimPreviewPanel({
+  lastResp, busy, onPatchDraft, onPatchRows, onFinishDraft, onConfirmExecute, onViewAction,
+}: SimPreviewPanelProps) {
   if (!lastResp) return null;
   return (
     <div className="step-panel">
-      {lastResp.a2ui_form && (
+      {lastResp.a2ui_view && (
+        <div className="sub-card step-panel" data-testid="sim-a2ui-view">
+          <A2UIViewRenderer view={lastResp.a2ui_view} onAction={onViewAction} />
+        </div>
+      )}
+      {lastResp.raw_a2ui_form ? (
+        <div className="sub-card step-panel" data-testid="sim-a2ui-form">
+          <A2UIFormPanel
+            form={lastResp.raw_a2ui_form}
+            busy={busy}
+            debounceMs={200}
+            onPatchDraft={onPatchDraft}
+            onPatchRows={onPatchRows}
+            onFinishDraft={onFinishDraft}
+          />
+        </div>
+      ) : lastResp.a2ui_form ? (
         <div className="sub-card step-panel" data-testid="sim-a2ui-form">
           <div className="inline-header">
             <strong className="small">A2UI 合表预览：{lastResp.a2ui_form.title}</strong>
-            <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={onFinishDraft}>完成填写</button>
+            <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={() => void onFinishDraft()}>完成填写</button>
           </div>
           {lastResp.a2ui_form.sections.map((sec) => (
             <div key={sec.aspect} className="bound-box small">
@@ -70,7 +98,7 @@ function SimPreviewPanel({ lastResp, busy, onFinishDraft, onConfirmExecute }: Si
             </div>
           ))}
         </div>
-      )}
+      ) : null}
       {lastResp.confirm && (
         <div className="sub-card single-write-card step-panel" data-testid="sim-confirm-card">
           <div className="inline-header">
@@ -107,8 +135,11 @@ interface SimChatColumnProps {
   onInputChange: (v: string) => void;
   onSend: (e: FormEvent) => void;
   onQuickPrompt: (message: string, label: string) => void;
-  onFinishDraft: () => void;
+  onPatchDraft: (expectedRevision: number, sectionAspect: string, values: Record<string, unknown>) => Promise<number | void>;
+  onPatchRows: (expectedRevision: number, patches: DraftRowPatch[]) => Promise<number | void>;
+  onFinishDraft: () => Promise<void> | void;
   onConfirmExecute: (token: string) => void;
+  onViewAction: (payload: A2UIViewActionPayload) => void;
 }
 
 function SimChatColumn(p: SimChatColumnProps) {
@@ -133,7 +164,15 @@ function SimChatColumn(p: SimChatColumnProps) {
         <input type="text" placeholder="输入运营指令，例如：把该商品的 VIP 价调为 99..." value={p.input} onChange={(e) => p.onInputChange(e.target.value)} />
         <button type="submit" className="btn-sm" disabled={p.busy || !p.input.trim()}>发送</button>
       </form>
-      <SimPreviewPanel lastResp={p.lastResp} busy={p.busy} onFinishDraft={p.onFinishDraft} onConfirmExecute={p.onConfirmExecute} />
+      <SimPreviewPanel
+        lastResp={p.lastResp}
+        busy={p.busy}
+        onPatchDraft={p.onPatchDraft}
+        onPatchRows={p.onPatchRows}
+        onFinishDraft={p.onFinishDraft}
+        onConfirmExecute={p.onConfirmExecute}
+        onViewAction={p.onViewAction}
+      />
     </div>
   );
 }
@@ -149,16 +188,21 @@ export function OpsSimulatorDrawer({
   const [trace, setTrace] = useState<SimTraceStep[]>([]);
   const [busy, setBusy] = useState(false);
 
-  async function runTurn(reqPatch: Partial<SimulateTurnRequest>, userLabel?: string) {
+  const [msgSeq, setMsgSeq] = useState(0);
+
+  async function runTurn(reqPatch: Partial<SimulateTurnRequest>, userLabel?: string): Promise<SimulateTurnResponse> {
     setBusy(true);
-    if (userLabel) setMessages((prev) => [...prev, { id: `u_${Date.now()}`, role: 'ops', text: userLabel }]);
+    const seq = msgSeq + 1;
+    setMsgSeq(seq + 1);
+    if (userLabel) setMessages((prev) => [...prev, { id: `u_${Date.now()}_${seq}`, role: 'ops', text: userLabel }]);
     try {
       const resp = await onSimulateTurn({
         pack_dir: packDir, session_id: sessionId, message: reqPatch.message ?? '',
         base_url: localEnv.baseUrl || undefined, context_params: localEnv.contextDefaults, ...reqPatch,
       });
       setSessionId(resp.session_id); setLastResp(resp); setTrace(resp.trace);
-      setMessages((prev) => [...prev, { id: `a_${Date.now()}`, role: 'agent', text: resp.reply }]);
+      setMessages((prev) => [...prev, { id: `a_${Date.now()}_${seq + 1}`, role: 'agent', text: resp.reply }]);
+      return resp;
     } finally { setBusy(false); }
   }
 
@@ -170,13 +214,26 @@ export function OpsSimulatorDrawer({
     void runTurn({ message: text }, text);
   }
 
+  const handlePatchDraft = async (_rev: number, sectionAspect: string, values: Record<string, unknown>) => {
+    const resp = await runTurn({ draft_patch: { section_aspect: sectionAspect, values } });
+    return resp.raw_a2ui_form?.revision;
+  };
+
+  const handlePatchRows = async (_rev: number, patches: DraftRowPatch[]) => {
+    const resp = await runTurn({ draft_patch: { patches } });
+    return resp.raw_a2ui_form?.revision;
+  };
+
   const chatCol = (
     <SimChatColumn
       messages={messages} input={input} busy={busy} lastResp={lastResp}
       onInputChange={setInput} onSend={handleSend}
       onQuickPrompt={(msg, label) => void runTurn({ message: msg }, label)}
-      onFinishDraft={() => void runTurn({ message: '完成填写', finish_draft: true }, '完成表单填写')}
+      onPatchDraft={handlePatchDraft}
+      onPatchRows={handlePatchRows}
+      onFinishDraft={async () => { await runTurn({ message: '完成填写', finish_draft: true }, '完成表单填写'); }}
       onConfirmExecute={(token) => void runTurn({ message: lastResp?.confirm?.title || '确认保存', confirm_token: token }, '点击确认保存')}
+      onViewAction={(payload) => void runTurn({ message: `${payload.label} (${payload.opId})` }, payload.label)}
     />
   );
 

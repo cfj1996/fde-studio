@@ -178,10 +178,10 @@ func normalizeAppConfig(cfg *AppConfig) {
 		cfg.Env = "dev"
 	}
 	if strings.TrimSpace(cfg.ListenAddr) == "" {
-		cfg.ListenAddr = ":8080"
+		cfg.ListenAddr = ":8090"
 	}
 	if strings.TrimSpace(cfg.BaseURL) == "" {
-		cfg.BaseURL = "http://localhost:8080"
+		cfg.BaseURL = "http://localhost:8090"
 	}
 	cfg.BaseURL = strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	if strings.TrimSpace(cfg.ResourceURI) == "" {
@@ -196,18 +196,31 @@ func normalizeAppConfig(cfg *AppConfig) {
 	}
 }
 
-// ValidateHubStartupConfig refuses silent in-memory fallback in non-demo staging/prod environments.
+// ValidateHubStartupConfig refuses silent in-memory fallback or ephemeral keys in non-demo staging/prod environments.
 func ValidateHubStartupConfig(cfg AppConfig, demoMode bool) error {
 	mode := strings.ToLower(strings.TrimSpace(cfg.Env))
 	if demoMode || mode == "dev" || mode == "test" {
 		return nil
 	}
-	return storage.ValidateProductionStorageConfig(storage.ProductionStorageConfig{
+	if err := storage.ValidateProductionStorageConfig(storage.ProductionStorageConfig{
 		Mode:           cfg.Env,
 		PostgresDSN:    cfg.DatabaseURL,
 		RedisAddr:      cfg.RedisURL,
 		SigningKeyPath: cfg.AuthEd25519KeyHex,
-	})
+	}); err != nil {
+		return err
+	}
+	var missing []string
+	if len(cfg.KEK) != 32 {
+		missing = append(missing, "HUB_KEK_BASE64 (32-byte AES-256 key)")
+	}
+	if len(strings.TrimSpace(cfg.SigningSecret)) < 32 {
+		missing = append(missing, "HUB_SIGNING_SECRET (>= 32 chars)")
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("hub: production startup blocked, missing or invalid %s", strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 func randomHexString(nBytes int) string {

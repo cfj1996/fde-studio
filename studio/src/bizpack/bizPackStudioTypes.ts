@@ -135,6 +135,23 @@ export interface McpServerConfig {
   enabled: boolean;
 }
 
+export interface BizUISectionDraft {
+  id: string;
+  forOperation: string;
+  extends?: string;
+  title: string;
+  preferredSurface: string;
+  overrides: Record<string, unknown>;
+}
+
+export interface BizUIViewDraft {
+  id: string;
+  forOperation: string;
+  title: string;
+  preferredSurface: string;
+  blocks: Array<Record<string, unknown>>;
+}
+
 export type StudioAiActionKind =
   | 'upsert_environment'
   | 'set_env_vars'
@@ -143,6 +160,8 @@ export type StudioAiActionKind =
   | 'update_scope'
   | 'create_object'
   | 'propose_rule'
+  | 'upsert_ui_section'
+  | 'upsert_ui_view'
   | 'open_import'
   | 'run_validation';
 
@@ -170,6 +189,8 @@ export interface BizPackWorkspaceSnapshot {
   requests: BizRequestDraft[]; operations: BizOperationDraft[]; conflicts: ConflictRecord[];
   evidence: EvidenceItem[]; localEnv: LocalEnvView; environments?: ProjectEnvironmentProfile[];
   activeEnvId?: string; materials: ReferenceMaterial[]; proposals: DiffProposal[];
+  uiSections?: BizUISectionDraft[];
+  uiViews?: BizUIViewDraft[];
 }
 
 export interface ImportDraftBundle {
@@ -217,13 +238,19 @@ export interface SimTraceStep {
 export interface SimulateTurnRequest {
   pack_dir: string; session_id?: string; message: string; base_url?: string;
   permission_keys?: string[]; context_params?: Record<string, string>;
-  draft_patch?: { section_aspect: string; values: Record<string, unknown> };
+  draft_patch?: {
+    section_aspect?: string;
+    values?: Record<string, unknown>;
+    patches?: import('@fde/a2ui-kit').DraftRowPatch[];
+  };
   finish_draft?: boolean; confirm_token?: string;
 }
 
 export interface SimulateTurnResponse {
   session_id: string; reply: string;
   a2ui_form?: { draft_id?: string; preferred_surface?: string; title: string; sections: Array<{ aspect: string; title: string; fields: string[] }> };
+  raw_a2ui_form?: import('@fde/a2ui-kit').A2UIForm;
+  a2ui_view?: import('@fde/a2ui-kit').A2UIView;
   confirm?: { confirm_token: string; title: string; diffs: Array<{ field: string; before: string; after: string }> };
   execution_report?: { status: 'succeeded' | 'failed'; http_calls: string[]; readback_ok: boolean };
   trace: SimTraceStep[];
@@ -237,6 +264,8 @@ export interface BizPackStudioClient {
   saveScope(packDir: string, scopes: ScopeItem[]): Promise<ScopeItem[]>;
   saveObject(packDir: string, object: BizObjectDraft): Promise<BizObjectDraft>;
   saveOperation(packDir: string, operation: BizOperationDraft): Promise<BizOperationDraft>;
+  saveUISection?(packDir: string, section: BizUISectionDraft): Promise<BizUISectionDraft>;
+  saveUIView?(packDir: string, view: BizUIViewDraft): Promise<BizUIViewDraft>;
   resolveConflict(packDir: string, conflictId: string, decision: ConflictDecision, resolvedBy: string, note: string): Promise<ConflictRecord>;
   setLocalEnv(packDir: string, baseUrl: string, contextDefaults: Record<string, string>, tokenOpt?: string): Promise<LocalEnvView>;
   saveEnvironments(packDir: string, environments: ProjectEnvironmentProfile[], activeEnvId?: string): Promise<ProjectEnvironmentProfile[]>;

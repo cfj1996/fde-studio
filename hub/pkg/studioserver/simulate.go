@@ -318,6 +318,32 @@ func handleMessageTurn(
 			Trace:     trace,
 		}
 	}
+	if len(allowed) == 1 {
+		if op := findPackOp(sess.pack, allowed[0]); op != nil && !sess.exec.Catalog().IsWrite(op.ID) && op.Commit == nil {
+			prepOut, prepErr := engine.RunPrepare(ctx, sess.pack, sess.exec.Requests(), nil, sess.principal, op, map[string]any{}, sess.sessCtx)
+			if prepErr == nil && prepOut != nil {
+				var data any = prepOut.Steps
+				if len(prepOut.Vars) > 0 {
+					data = prepOut.Vars
+				}
+				view, _ := sess.exec.Drafts().ProjectA2UIView(ctx, op.ID, data)
+				if view != nil {
+					trace = append(trace, TraceStep{
+						Stage:   "a2ui_view",
+						Status:  "ok",
+						Summary: fmt.Sprintf("已投影只读视图 %s（%d 个展示块）", view.ViewID, len(view.Blocks)),
+						Detail:  map[string]any{"view_id": view.ViewID, "blocks": len(view.Blocks)},
+					})
+					return &SimulateTurnResponse{
+						SessionID: sess.id,
+						Reply:     fmt.Sprintf("已为你渲染只读视图「%s」。", view.Title),
+						A2UIView:  view,
+						Trace:     trace,
+					}
+				}
+			}
+		}
+	}
 	draft, err := sess.exec.Drafts().OpenDraftWithPermissions(ctx, sess.principal, permKeys, sess.sessCtx, allowed, nil)
 	if err != nil {
 		msg := redactSecret(err.Error(), localToken)
@@ -344,4 +370,16 @@ func handleMessageTurn(
 		A2UIForm:  form,
 		Trace:     trace,
 	}
+}
+
+func findPackOp(pack *bizpack.Pack, opID string) *bizpack.Operation {
+	if pack == nil {
+		return nil
+	}
+	for i := range pack.Operations {
+		if pack.Operations[i].ID == opID {
+			return &pack.Operations[i]
+		}
+	}
+	return nil
 }

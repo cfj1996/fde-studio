@@ -38,18 +38,21 @@ func NewRuntimeHandler(runtime *RuntimeService, oauth *OAuthService, auth Employ
 	}
 }
 
-// RegisterRoutes mounts all 10 /api/v2/bizruntime/* endpoints onto mux.
+// RegisterRoutes mounts all /api/v2/bizruntime/* endpoints onto mux.
 func (h *RuntimeHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/v2/bizruntime/oauth/{packId}/start", h.withEmployee(h.handleOAuthStart))
 	mux.Handle("POST /api/v2/bizruntime/oauth/{packId}/exchange", h.withEmployee(h.handleOAuthExchange))
 	mux.Handle("GET /api/v2/bizruntime/oauth/{packId}/status", h.withEmployee(h.handleOAuthStatus))
 	mux.Handle("POST /api/v2/bizruntime/oauth/{packId}/disconnect", h.withEmployee(h.handleOAuthDisconnect))
+	mux.Handle("GET /api/v2/bizruntime/packs", h.withEmployee(h.handleListPacks))
 	mux.Handle("GET /api/v2/bizruntime/packs/{packId}/capabilities", h.withEmployee(h.handleCapabilities))
 	mux.Handle("POST /api/v2/bizruntime/packs/{packId}/read", h.withEmployee(h.handleReadOp))
 	mux.Handle("POST /api/v2/bizruntime/packs/{packId}/drafts", h.withEmployee(h.handleOpenDraft))
 	mux.Handle("PATCH /api/v2/bizruntime/packs/{packId}/drafts/{draftId}", h.withEmployee(h.handlePatchDraft))
 	mux.Handle("POST /api/v2/bizruntime/packs/{packId}/drafts/{draftId}/confirm-request", h.withEmployee(h.handleConfirmRequest))
 	mux.Handle("POST /api/v2/bizruntime/packs/{packId}/drafts/{draftId}/execute", h.withEmployee(h.handleExecuteDraft))
+	mux.Handle("GET /api/v2/bizruntime/packs/{packId}/value-sets/{valueSetId}", h.withEmployee(h.handleQueryValueSet))
+	mux.Handle("POST /api/v2/bizruntime/packs/{packId}/uploads/{channelId}", h.withEmployee(h.handleUploadAsset))
 }
 
 func (h *RuntimeHandler) withEmployee(next runtimeAuthedFunc) http.Handler {
@@ -125,6 +128,15 @@ func (h *RuntimeHandler) handleOAuthDisconnect(w http.ResponseWriter, r *http.Re
 		return
 	}
 	writeControlJSON(w, http.StatusOK, map[string]any{"disconnected": true})
+}
+
+func (h *RuntimeHandler) handleListPacks(w http.ResponseWriter, r *http.Request, tenantID, userID string) {
+	packs, err := h.runtime.ListAccessiblePacks(r.Context(), tenantID, userID)
+	if err != nil {
+		writeRuntimeDomainError(w, err)
+		return
+	}
+	writeControlJSON(w, http.StatusOK, map[string]any{"packs": packs})
 }
 
 func (h *RuntimeHandler) handleCapabilities(w http.ResponseWriter, r *http.Request, tenantID, userID string) {

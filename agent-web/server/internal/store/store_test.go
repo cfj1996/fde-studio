@@ -315,6 +315,8 @@ func TestPostgresSchemaContainsAllAgentDBTables(t *testing.T) {
 		"CREATE TABLE IF NOT EXISTS automation_runs",
 		"CREATE TABLE IF NOT EXISTS inbox_items",
 		"CREATE TABLE IF NOT EXISTS im_channel_configs",
+		"CREATE TABLE IF NOT EXISTS bff_sessions",
+		"CREATE TABLE IF NOT EXISTS biz_sessions",
 		"'wecom_ws', 'dingtalk_stream', 'feishu_ws'",
 	}
 	for _, needle := range required {
