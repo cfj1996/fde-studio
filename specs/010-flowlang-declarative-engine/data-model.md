@@ -16,7 +16,7 @@
 
 **跨语言 JSON Wire 序列化铁律（Go / Rust / Node 共享）**：
 - 所有枚举必须使用稳定小写字符串（禁止依赖语言特定数字枚举 `iota`）；
-- 所有 `Decimal` 在 `FlowIR`、协议入参/出参与 Conformance 夹具中**一律以十进制字符串表示**（如 `{"$dec": "10.00"}` 或 Schema 标注下的 `"10.00"`），严禁经由 JSON 二进制浮点数传递；
+- 所有 `Decimal` 在跨语言协议中采用**单一确定编码**：在 `FlowIR` 字面量节点固定为 `{"kind":"decimal","value":"10.00"}`；在跨语言动态 `Value` Wire JSON（`HandleProtocolJSON` 与 `conformance/`）固定为显式标签对象 `{"$dec":"10.00"}`，严禁经由 JSON 二进制浮点数传递；
 - 规范化 `FlowIR` 与 Closure 摘要严格遵循 **RFC 8785 (JCS)** + SHA-256，保证 Go、Rust、Node 三端对同一输入产出**逐比特一致**的 `IRDigest`。
 
 ---

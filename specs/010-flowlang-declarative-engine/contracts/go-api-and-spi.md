@@ -24,9 +24,16 @@ func BuildCatalog(files ...*APIFile) (EndpointCatalog, []Diagnostic)
 type CheckOptions struct {
     Catalog      EndpointCatalog    // 必填（或由 SourceLoader 解析 import 合并）
     SourceLoader SourceLoader       // 解析 import 路径（内核绝不直接调 os.ReadFile）
-    Policy       CheckPolicy        // 可配置平台检查策略（未填字段采用安全非零默认）
+    Policy       *CheckPolicy       // nil 时自动使用 DefaultCheckPolicy()；非 nil 时调用 Validate() 严拒 <=0 上限
     Builtins     BuiltinRegistry    // 可选：宿主注册扩展纯函数
     Annotations  AnnotationRegistry // 可选：宿主注册扩展注解白名单
+}
+
+type StaticEnv map[string]*Type
+
+type ExprCheckOptions struct {
+    Policy   *CheckPolicy    // nil 时自动使用 DefaultCheckPolicy()
+    Builtins BuiltinRegistry // 可选：宿主扩展纯函数
 }
 
 func CheckFlow(file *FlowFile, opts CheckOptions) (*CheckedFlow, []Diagnostic)
@@ -57,7 +64,7 @@ func CompileExpr(filename, src string, env StaticEnv, expected *Type, opts ExprC
 func (c *CompiledFlow) Plan() *ExecutionPlan
 func (c *CompiledFlow) MarshalJCS() ([]byte, error)
 func (c *CompiledFlow) Digest() string
-func LoadCompiledIR(irJSON []byte, catalog EndpointCatalog, policy CheckPolicy) (*CompiledFlow, error)
+func LoadCompiledIR(irJSON []byte, catalog EndpointCatalog, policy *CheckPolicy) (*CompiledFlow, error)
 ```
 
 ---
@@ -65,6 +72,19 @@ func LoadCompiledIR(irJSON []byte, catalog EndpointCatalog, policy CheckPolicy) 
 ## 5. 运行时执行 API（Run / DryRun / EvalExpr）
 
 ```go
+type Principal struct {
+    TenantID  string
+    UserID    string
+    SessionID string
+    Extra     map[string]any
+}
+
+type RunRequest struct {
+    Principal Principal
+    Inputs    map[string]any
+    Meta      map[string]any // 如宿主确认令牌等不透明透传给 CommitGate
+}
+
 func NewRuntime(cfg RuntimeConfig) (*Runtime, error)
 
 // 完整执行（DAG 并行、paginate、for_each_batch、rules 全量校验、CommitGate 放行后 commit）
@@ -95,29 +115,38 @@ const (
 )
 
 type CheckPolicy struct {
-    MaxReadCalls     int          // 默认 30（<=0 拒绝）
-    MaxWriteCalls    int          // 默认 1（<=0 拒绝）
-    MaxASTNodes      int          // 默认 2000
-    MaxExprDepth     int          // 默认 64
-    MaxFnCallDepth   int          // 默认 8
-    DecimalDivScale  int32        // 默认 8
+    MaxReadCalls     int          // 默认 30；Validate() 严拒 <=0
+    MaxWriteCalls    int          // 默认 1；Validate() 严拒 <=0
+    MaxASTNodes      int          // 默认 2000；Validate() 严拒 <=0
+    MaxExprDepth     int          // 默认 64；Validate() 严拒 <=0
+    MaxFnCallDepth   int          // 默认 8；Validate() 严拒 <=0
+    DecimalDivScale  int32        // 默认 8；Validate() 严拒 <1 或 >34
     DecimalRounding  RoundingMode // 默认 RoundHalfUp
     TaintPolicy      TaintMode    // 默认 TaintBlock
     RequireDocs      bool         // 默认 false（公开环境可开启要求 /// 文档）
 }
 func DefaultCheckPolicy() CheckPolicy
+func (p CheckPolicy) Validate() error
+
+// RuntimeLimits 全部资源上限由指针承载：RuntimeConfig.Limits == nil 时采用 DefaultRuntimeLimits()；
+// 非 nil 时 Validate() 严拒任何 <=0 上限，彻底消除 Go 零值二义性。
+type RuntimeLimits struct {
+    MaxRowsPerStage       int           // 默认 5000
+    MaxAttachFanoutPerRow int           // 默认 200
+    MaxMemoryBytes        int64         // 默认 16 MiB
+    MaxEvalSteps          int64         // 默认 100000
+    MaxWallTime           time.Duration // 默认 30s
+    MaxExprWallTime       time.Duration // 默认 50ms
+}
+func DefaultRuntimeLimits() RuntimeLimits
+func (l RuntimeLimits) Validate() error
 
 type RuntimeConfig struct {
-    Transport              Transport       // 必填（除纯 EvalExpr 模式）
-    CommitGate             CommitGate      // 未注入时对任意 commit 默认 fail-closed 硬拒绝
-    AuditSink              AuditSink       // 可选；写提交若配置且落盘失败则 fail-closed
-    Builtins               BuiltinRegistry // 可选：宿主受控纯函数扩展
-    MaxRowsPerStage        int             // 默认 5000
-    MaxAttachFanoutPerRow  int             // 默认 200
-    MaxMemoryBytes         int64           // 默认 16 MiB
-    MaxEvalSteps           int64           // 默认 100000
-    MaxWallTime            time.Duration   // 默认 30s
-    MaxExprWallTime        time.Duration   // 默认 50ms
+    Transport  Transport       // 非纯 EvalExpr 模式下必填（Run/DryRun 缺省时 Fail-Fast）
+    CommitGate CommitGate      // 未注入时对任意 commit 默认 fail-closed 硬拒绝
+    AuditSink  AuditSink       // 可选；写提交若配置且落盘失败则 fail-closed
+    Builtins   BuiltinRegistry // 可选：宿主受控纯函数扩展
+    Limits     *RuntimeLimits  // nil 时自动用 DefaultRuntimeLimits()；非 nil 严拒 <=0
 }
 func DefaultRuntimeConfig() RuntimeConfig
 ```
@@ -136,13 +165,49 @@ type EndpointCatalog interface {
     LookupType(name string) (*ObjectType, bool)
 }
 
+type TransportRequest struct {
+    Principal  Principal
+    Endpoint   *EndpointSpec
+    Params     map[string]Value
+    Page       int    // >= 1（分页请求）
+    PageSize   int
+    Cursor     string
+}
+
+type TransportResponse struct {
+    Data       Value  // 解码后的领域值（列表或对象）
+    Total      *int64 // 可选总条数（分页）
+    HasMore    bool
+    NextCursor string
+}
+
 type Transport interface {
     Invoke(ctx context.Context, req TransportRequest) (*TransportResponse, error)
+}
+
+type CommitGateRequest struct {
+    Principal  Principal
+    FlowName   string
+    IRDigest   string
+    EndpointID string
+    Payload    map[string]Value
+    Meta       map[string]any
 }
 
 type CommitGate interface {
     // 返回 nil 放行；返回非 nil 错误则硬阻断且零写请求发出
     AuthorizeCommit(ctx context.Context, req CommitGateRequest) error
+}
+
+type AuditEvent struct {
+    Phase      string           // "write_intent" | "write_result"
+    Principal  Principal
+    FlowName   string
+    IRDigest   string
+    EndpointID string
+    Status     string           // "pending" | "succeeded" | "failed" | "denied"
+    Error      string
+    Timestamp  time.Time
 }
 
 type AuditSink interface {

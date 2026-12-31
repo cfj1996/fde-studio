@@ -76,7 +76,7 @@ FlowSection   = InputsBlock
 InputsBlock   = "inputs" "{" { FieldDecl } "}" ;
 
 FetchDecl     = MetaPrefix "fetch" Ident "=" QualifiedIdent "{" { FetchAttr } "}" ;
-FetchAttr     = "with" ObjectLit
+FetchAttr     = "with" [ ":" ] ObjectLit
               | "when" ":" Expr
               | "on_error" ":" ( "fail" | "null" )
               | "paginate" "{" "max_pages" ":" IntLit "}"
@@ -84,7 +84,7 @@ FetchAttr     = "with" ObjectLit
               | "transform" "{" { Clause } "}" ;
 
 BatchAttr     = "from" ":" Ident
-              | "pick" ":" Ident
+              | "pick" ":" FieldPath
               | "distinct" ":" BoolLit
               | "batch_size" ":" IntLit
               | "max_batches" ":" IntLit
@@ -104,9 +104,13 @@ OutputDecl    = "output" Ident "{" { Clause } "}"
 
 CommitDecl    = MetaPrefix "commit" "{" { CommitAttr } "}" ;
 CommitAttr    = "call" ":" QualifiedIdent
-              | "with" ":" ObjectLit
+              | "with" [ ":" ] ObjectLit
               | "when" ":" Expr ;
 ```
+
+> **作用域与注解约定（消除二义性）**：
+> - `fetch` / `view` 名称直接绑定到流顶层作用域（如 `orders`、`orders.total`、`stores`），在 `from:`、`attach`、`view`、`output`、`rules`、`with` 中均可直接引用；当行内字段与 `fetch` 名称冲突时，可用 `fetch.<name>` 与 `row.<field>` 显式消歧（`input`、`fetch`、`batch`、`row` 为保留命名空间）。
+> - `FieldDecl` 前置与后置注解合并归属该字段；同一字段不得重复声明相同注解，且不得同时标注互斥敏感级（如同时 `@pii` 与 `@confidential`，编译期报 `E_ANN_TYPE`）。
 
 ---
 
