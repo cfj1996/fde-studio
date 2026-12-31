@@ -1,4 +1,5 @@
 pub mod archive_preview;
+pub mod bizpack_studio;
 pub mod code_graph;
 pub mod diff_engine;
 pub mod editor_open;
@@ -436,7 +437,19 @@ pub fn run() {
             workspace_store::release_checkout_fork,
             llm::code_graph_get_call_chain,
             llm::map_create_manual_node,
-            editor_open::open_in_editor
+            editor_open::open_in_editor,
+            bizpack_studio::commands::bizpack_create_project,
+            bizpack_studio::commands::bizpack_load_workspace,
+            bizpack_studio::commands::bizpack_save_scope,
+            bizpack_studio::commands::bizpack_save_object,
+            bizpack_studio::commands::bizpack_save_operation,
+            bizpack_studio::commands::bizpack_resolve_conflict,
+            bizpack_studio::commands::bizpack_set_local_env,
+            bizpack_studio::commands::bizpack_import_routes,
+            bizpack_studio::commands::bizpack_import_openapi,
+            bizpack_studio::commands::bizpack_import_har_or_curl,
+            bizpack_studio::commands::bizpack_rescan_evidence,
+            bizpack_studio::commands::bizpack_upload_to_hub
         ])
         .run(tauri::generate_context!())
         .expect("error while running FDE Studio Tauri application");
