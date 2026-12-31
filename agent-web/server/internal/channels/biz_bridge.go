@@ -2,6 +2,7 @@ package channels
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -39,6 +40,7 @@ type InboundBizReply struct {
 type BizBridgeConfig struct {
 	Orchestrator  *bizsession.Orchestrator
 	Client        bizsession.RuntimeClient
+	BindingStore  IMUserBindingStore
 	H5BaseURL     string
 	DefaultPackID string
 	ResolveCaller func(ctx context.Context, imUserID string) (*bizsession.CallerIdentity, error)
@@ -48,6 +50,7 @@ type BizBridgeConfig struct {
 type BizBridge struct {
 	orch          *bizsession.Orchestrator
 	client        bizsession.RuntimeClient
+	bindingStore  IMUserBindingStore
 	h5BaseURL     string
 	defaultPackID string
 	resolveCaller func(ctx context.Context, imUserID string) (*bizsession.CallerIdentity, error)
@@ -68,6 +71,7 @@ func NewBizBridge(cfg BizBridgeConfig) *BizBridge {
 	return &BizBridge{
 		orch:          cfg.Orchestrator,
 		client:        cfg.Client,
+		bindingStore:  cfg.BindingStore,
 		h5BaseURL:     h5,
 		defaultPackID: strings.TrimSpace(cfg.DefaultPackID),
 		resolveCaller: cfg.ResolveCaller,
@@ -82,6 +86,15 @@ func (b *BizBridge) BuildH5SessionURL(sessionID string) string {
 		return b.h5BaseURL + "/"
 	}
 	return fmt.Sprintf("%s/?session_id=%s", b.h5BaseURL, url.QueryEscape(sid))
+}
+
+// BuildH5BindURL constructs the Hosted H5 deep-link guiding an unbound IM user to log in and bind their account.
+func (b *BizBridge) BuildH5BindURL(channelType store.IMChannelType, externalUserID string) string {
+	return fmt.Sprintf("%s/?bind_im_channel=%s&bind_im_user=%s",
+		b.h5BaseURL,
+		url.QueryEscape(strings.TrimSpace(string(channelType))),
+		url.QueryEscape(strings.TrimSpace(externalUserID)),
+	)
 }
 
 // HandleInbound routes an IM message into the user's active v2 BizPack session, auto-creating
@@ -99,8 +112,15 @@ func (b *BizBridge) HandleInbound(ctx context.Context, req InboundBizRequest) (*
 		userID = "im_user"
 	}
 
-	caller, err := b.lookupCaller(ctx, userID)
+	caller, err := b.lookupCaller(ctx, req.ChannelType, userID)
 	if err != nil {
+		if errors.Is(err, bizsession.ErrUnauthorized) {
+			bindURL := b.BuildH5BindURL(req.ChannelType, userID)
+			return &InboundBizReply{
+				H5URL: bindURL,
+				Text:  fmt.Sprintf("🔗 您的 IM 账号尚未绑定 FDE 员工身份，请先打开链接登录并完成绑定：\n%s", bindURL),
+			}, nil
+		}
 		return nil, err
 	}
 
@@ -166,17 +186,50 @@ func (b *BizBridge) HandleInbound(ctx context.Context, req InboundBizRequest) (*
 	}, nil
 }
 
-func (b *BizBridge) lookupCaller(ctx context.Context, userID string) (*bizsession.CallerIdentity, error) {
+func (b *BizBridge) lookupCaller(ctx context.Context, channelType store.IMChannelType, externalUserID string) (*bizsession.CallerIdentity, error) {
+	resolvedUserID := externalUserID
+	var bound *IMUserBinding
+	if b.bindingStore != nil && channelType != "" {
+		binding, found, err := b.bindingStore.GetBinding(ctx, channelType, externalUserID)
+		if err != nil {
+			return nil, err
+		}
+		if found && binding != nil && strings.TrimSpace(binding.FDEUserID) != "" {
+			bound = binding
+			resolvedUserID = strings.TrimSpace(binding.FDEUserID)
+		}
+	}
 	if b.resolveCaller != nil {
-		c, err := b.resolveCaller(ctx, userID)
+		c, err := b.resolveCaller(ctx, resolvedUserID)
 		if err != nil {
 			return nil, err
 		}
 		if c != nil && strings.TrimSpace(c.UserID) != "" {
-			return c, nil
+			cp := *c
+			if bound != nil {
+				cp.UserID = resolvedUserID
+				if strings.TrimSpace(bound.TenantID) != "" && (strings.TrimSpace(cp.TenantID) == "" || strings.TrimSpace(cp.TenantID) == "default") {
+					cp.TenantID = strings.TrimSpace(bound.TenantID)
+				}
+				if strings.TrimSpace(bound.DisplayName) != "" && strings.TrimSpace(cp.DisplayName) == "" {
+					cp.DisplayName = strings.TrimSpace(bound.DisplayName)
+				}
+			}
+			return &cp, nil
 		}
 	}
-	return &bizsession.CallerIdentity{UserID: userID, TenantID: "default"}, nil
+	if bound != nil {
+		tenantID := strings.TrimSpace(bound.TenantID)
+		if tenantID == "" {
+			tenantID = "default"
+		}
+		return &bizsession.CallerIdentity{
+			UserID:      resolvedUserID,
+			TenantID:    tenantID,
+			DisplayName: strings.TrimSpace(bound.DisplayName),
+		}, nil
+	}
+	return &bizsession.CallerIdentity{UserID: externalUserID, TenantID: "default"}, nil
 }
 
 func (b *BizBridge) resolvePackID(ctx context.Context, hubToken, explicit string) (string, error) {

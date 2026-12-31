@@ -17,6 +17,7 @@ import (
 
 	"github.com/cfj1996/fde-studio/hub/internal/auth"
 	"github.com/cfj1996/fde-studio/hub/internal/control"
+	"github.com/cfj1996/fde-studio/hub/internal/notify"
 	"github.com/cfj1996/fde-studio/hub/internal/security"
 	"github.com/cfj1996/fde-studio/hub/internal/storage"
 	"github.com/redis/go-redis/v9"
@@ -62,20 +63,24 @@ type AppConfig struct {
 
 // App holds all wired unified Enterprise Hub subsystems.
 type App struct {
-	Config         AppConfig
-	Logger         *slog.Logger
-	Sanitizer      *security.Sanitizer
-	EnvelopeCipher *security.EnvelopeCipher
-	AuthStore      auth.AuthStore
-	AccountService *auth.AccountService
-	SessionManager *auth.SessionManager
-	AuthHTTP       *auth.AuthHTTPHandler
-	Verifier       *auth.Verifier
-	ControlAPI     *control.API
-	BizRuntime     *hubBizRuntime
-	Postgres       *storage.PostgresStores
-	RedisClient    redis.UniversalClient
-	handler        http.Handler
+	Config           AppConfig
+	Logger           *slog.Logger
+	Sanitizer        *security.Sanitizer
+	EnvelopeCipher   *security.EnvelopeCipher
+	AuthStore        auth.AuthStore
+	AccountService   *auth.AccountService
+	SessionManager   *auth.SessionManager
+	AuthHTTP         *auth.AuthHTTPHandler
+	Verifier         *auth.Verifier
+	ControlAPI       *control.API
+	BizRuntime       *hubBizRuntime
+	NotifyScheduler  *notify.Scheduler
+	NotifyTriggers   *hubPackTriggerLookup
+	NotifyDispatcher *hubNotifyDispatcher
+	adminAuth        control.AdminAuthenticator
+	Postgres         *storage.PostgresStores
+	RedisClient      redis.UniversalClient
+	handler          http.Handler
 }
 
 // Close releases background resources such as PostgreSQL and Redis pools.
@@ -153,21 +158,29 @@ func BuildApp(cfg AppConfig) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	notifySched, notifyTriggers, notifyDisp, err := initHubNotifyScheduler(cfg, logger, redisClient, httpClient, bizRt)
+	if err != nil {
+		return nil, err
+	}
 
 	app := &App{
-		Config:         cfg,
-		Logger:         logger,
-		Sanitizer:      sanitizer,
-		EnvelopeCipher: envelopeCipher,
-		AuthStore:      authStore,
-		AccountService: accountSvc,
-		SessionManager: sessionMgr,
-		AuthHTTP:       authHTTP,
-		Verifier:       verifier,
-		ControlAPI:     controlAPI,
-		BizRuntime:     bizRt,
-		Postgres:       pgStores,
-		RedisClient:    redisClient,
+		Config:           cfg,
+		Logger:           logger,
+		Sanitizer:        sanitizer,
+		EnvelopeCipher:   envelopeCipher,
+		AuthStore:        authStore,
+		AccountService:   accountSvc,
+		SessionManager:   sessionMgr,
+		AuthHTTP:         authHTTP,
+		Verifier:         verifier,
+		ControlAPI:       controlAPI,
+		BizRuntime:       bizRt,
+		NotifyScheduler:  notifySched,
+		NotifyTriggers:   notifyTriggers,
+		NotifyDispatcher: notifyDisp,
+		adminAuth:        compositeAuth,
+		Postgres:         pgStores,
+		RedisClient:      redisClient,
 	}
 	app.handler = withStudioCORS(app.buildMux())
 	return app, nil

@@ -27,6 +27,9 @@ func (a *App) buildMux() http.Handler {
 	if a.BizRuntime != nil {
 		a.BizRuntime.RegisterRoutes(mux)
 	}
+	if a.NotifyScheduler != nil {
+		mux.HandleFunc("POST /api/v2/bizruntime/triggers/{packId}/{triggerId}/evaluate", a.handleEvaluateNotifyTrigger)
+	}
 
 	if adminDir := strings.TrimSpace(a.Config.StaticAdminDir); adminDir != "" {
 		mux.Handle("/admin/", http.StripPrefix("/admin/", spaFileServer(adminDir)))

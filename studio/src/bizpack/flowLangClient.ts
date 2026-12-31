@@ -1,3 +1,5 @@
+import { resolveStudioServerUrl } from './client/studioTransport';
+
 export interface FlowLangSpan {
   file: string;
   line: number;
@@ -126,7 +128,8 @@ flow orders_with_store {
 
 function detectStudioBaseUrl(): string {
   const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-  return (env?.VITE_STUDIO_ENGINE_URL || '').replace(/\/$/, '');
+  const legacyUrl = (env?.VITE_STUDIO_ENGINE_URL || '').trim().replace(/\/$/, '');
+  return resolveStudioServerUrl() || legacyUrl;
 }
 
 function offlineCompilePreview(apiSrc: string, flowSrc: string): FlowLangCompileResponse {

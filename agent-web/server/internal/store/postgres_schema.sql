@@ -207,4 +207,16 @@ CREATE TABLE IF NOT EXISTS distributed_locks (
 CREATE INDEX IF NOT EXISTS idx_distributed_locks_expires_at
     ON distributed_locks (expires_at);
 
+CREATE TABLE IF NOT EXISTS im_user_bindings (
+    channel_type     TEXT NOT NULL,
+    external_user_id TEXT NOT NULL,
+    tenant_id        TEXT NOT NULL DEFAULT 'default',
+    fde_user_id      TEXT NOT NULL,
+    display_name     TEXT NOT NULL DEFAULT '',
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (channel_type, external_user_id)
+);
 
+CREATE INDEX IF NOT EXISTS idx_im_user_bindings_fde_user
+    ON im_user_bindings (tenant_id, fde_user_id);

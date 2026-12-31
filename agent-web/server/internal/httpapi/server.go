@@ -27,8 +27,9 @@ type ServerConfig struct {
 	Store         store.Store
 	Assistant     *brain.Assistant
 	Scheduler     *automation.Scheduler
-	Channels      *channels.Manager
-	BizSession    *bizsession.Handler
+	Channels        *channels.Manager
+	IMBindings      channels.IMUserBindingStore
+	BizSession      *bizsession.Handler
 	Sessions        *SessionStore
 	HubAuth         *HubAuthClient
 	SessionTTL      time.Duration
@@ -44,6 +45,7 @@ type Server struct {
 	assistant       *brain.Assistant
 	scheduler       *automation.Scheduler
 	channels        *channels.Manager
+	imBindings      channels.IMUserBindingStore
 	bizSession      *bizsession.Handler
 	sessions        *SessionStore
 	hubAuth         *HubAuthClient
@@ -83,6 +85,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		assistant:       cfg.Assistant,
 		scheduler:       cfg.Scheduler,
 		channels:        cfg.Channels,
+		imBindings:      cfg.IMBindings,
 		bizSession:      cfg.BizSession,
 		sessions:        sess,
 		hubAuth:         cfg.HubAuth,
@@ -140,6 +143,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/channels/test", s.requireAuth(s.handleTestChannel))
 	s.mux.HandleFunc("POST /api/v1/channels/{id}/test", s.requireAuth(s.handleTestChannel))
 	s.mux.HandleFunc("POST /api/v1/im/channels/{id}/test", s.requireAuth(s.handleTestChannel))
+	s.mux.HandleFunc("POST /api/v1/im/bindings", s.requireAuth(s.handleBindIMUser))
 
 	// Optional BizPack v0.2 session-first & A2UI routes (/api/v2/agent/*)
 	if s.bizSession != nil {

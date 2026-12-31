@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/cfj1996/fde-studio/agent-web/server/internal/brain"
-	"github.com/cfj1996/fde-studio/agent-web/server/internal/mcpclient"
 	"github.com/cfj1996/fde-studio/agent-web/server/internal/store"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -31,6 +30,7 @@ type DingTalkStreamConfig struct {
 	ProactiveSendURL   string // Optional proactive message HTTP endpoint
 	WebBaseURL         string
 	Assistant          *brain.Assistant
+	BizBridge          *BizBridge
 	HTTPClient         *http.Client
 	ReconnectBaseDelay time.Duration
 	ReconnectMaxDelay  time.Duration
@@ -135,7 +135,7 @@ func NewDingTalkStreamDriver(cfg DingTalkStreamConfig) (*DingTalkStreamDriver, e
 	if strings.TrimSpace(cfg.ClientSecret) == "" {
 		return nil, fmt.Errorf("%w: dingtalk_stream client_secret is required", ErrInvalidChannelConfig)
 	}
-	if cfg.Assistant == nil {
+	if cfg.Assistant == nil && cfg.BizBridge == nil {
 		return nil, fmt.Errorf("%w: dingtalk_stream Assistant is required", ErrInvalidChannelConfig)
 	}
 	if strings.TrimSpace(cfg.ChannelID) == "" {
@@ -239,56 +239,6 @@ func (d *DingTalkStreamDriver) Status() ChannelStatus {
 	st.ConnectedAt = cloneTimePtr(st.ConnectedAt)
 	st.LastMessageAt = cloneTimePtr(st.LastMessageAt)
 	return st
-}
-
-// SendProactiveBriefing delivers a proactive briefing (e.g. Cloud Automation triage alert) via DingTalk.
-func (d *DingTalkStreamDriver) SendProactiveBriefing(ctx context.Context, userID, title, body, workspaceURL string) error {
-	d.mu.RLock()
-	conn := d.conn
-	state := d.status.State
-	d.mu.RUnlock()
-
-	if state != StateConnected && strings.TrimSpace(d.cfg.ProactiveSendURL) == "" {
-		return fmt.Errorf("%w: channel=%s", ErrDriverNotConnected, d.cfg.ChannelID)
-	}
-
-	payload := map[string]any{
-		"userId":       strings.TrimSpace(userID),
-		"msgtype":      "actionCard",
-		"title":        strings.TrimSpace(title),
-		"text":         strings.TrimSpace(body),
-		"workspaceUrl": strings.TrimSpace(workspaceURL),
-		"actionCard": map[string]any{
-			"title":          strings.TrimSpace(title),
-			"text":           formatDingTalkMarkdown(title, body, workspaceURL),
-			"singleTitle":    "打开协同工作区",
-			"singleURL":      strings.TrimSpace(workspaceURL),
-			"btnOrientation": "0",
-		},
-	}
-
-	if target := strings.TrimSpace(d.cfg.ProactiveSendURL); target != "" {
-		return d.postJSON(ctx, target, payload)
-	}
-	if conn == nil {
-		return fmt.Errorf("%w: channel=%s", ErrDriverNotConnected, d.cfg.ChannelID)
-	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	wCtx, cancel := context.WithTimeout(ctx, DefaultProactiveTimeout)
-	defer cancel()
-	return conn.writeJSON(wCtx, dingtalkStreamFrame{
-		SpecVersion: "1.0",
-		Type:        "PROACTIVE",
-		Headers: dingtalkStreamHeaders{
-			AppID:       d.cfg.ClientID,
-			ContentType: "application/json",
-			Topic:       "/v1.0/im/bot/messages/proactive",
-		},
-		Data: string(raw),
-	})
 }
 
 func (d *DingTalkStreamDriver) runLoop(ctx context.Context) {
@@ -420,281 +370,6 @@ func (d *DingTalkStreamDriver) connectAndServe(ctx context.Context) (bool, bool,
 	}
 }
 
-func (d *DingTalkStreamDriver) handleFrame(ctx context.Context, conn *dingtalkActiveConn, frame dingtalkStreamFrame) bool {
-	frameType := strings.ToUpper(strings.TrimSpace(frame.Type))
-	topic := strings.TrimSpace(frame.Headers.Topic)
-
-	switch frameType {
-	case "SYSTEM":
-		switch strings.ToLower(topic) {
-		case "ping":
-			started := d.now()
-			// Echo opaque payload back verbatim in JSON data string.
-			echoData := echoOpaqueJSON(frame.Data)
-			ack := dingtalkStreamAck{
-				Code: 200,
-				Headers: dingtalkStreamHeaders{
-					ContentType: "application/json",
-					MessageID:   frame.Headers.MessageID,
-				},
-				Message: "OK",
-				Data:    echoData,
-			}
-			wCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			_ = conn.writeJSON(wCtx, ack)
-			cancel()
-			latency := d.now().Sub(started).Milliseconds()
-			if latency < 0 {
-				latency = 0
-			}
-			d.mu.Lock()
-			d.status.HeartbeatLatencyMs = latency
-			d.mu.Unlock()
-			return false
-		case "disconnect":
-			ack := dingtalkStreamAck{
-				Code: 200,
-				Headers: dingtalkStreamHeaders{
-					ContentType: "application/json",
-					MessageID:   frame.Headers.MessageID,
-				},
-				Message: "OK",
-				Data:    `{"response":"reconnecting"}`,
-			}
-			wCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			_ = conn.writeJSON(wCtx, ack)
-			cancel()
-			return true
-		}
-	case "CALLBACK":
-		// ACK CALLBACK frame immediately so DingTalk does not retry.
-		ack := dingtalkStreamAck{
-			Code: 200,
-			Headers: dingtalkStreamHeaders{
-				ContentType: "application/json",
-				MessageID:   frame.Headers.MessageID,
-			},
-			Message: "OK",
-			Data:    `{"response":null}`,
-		}
-		wCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		_ = conn.writeJSON(wCtx, ack)
-		cancel()
-
-		if topic != "" && topic != "/v1.0/im/bot/messages/get" {
-			return false
-		}
-
-		var msg dingtalkCallbackMsg
-		if err := json.Unmarshal([]byte(frame.Data), &msg); err != nil {
-			return false
-		}
-
-		dedupKey := strings.TrimSpace(frame.Headers.MessageID)
-		if dedupKey == "" {
-			dedupKey = strings.TrimSpace(msg.MsgID)
-		}
-		if dedupKey != "" && d.dedup.SeenOrAdd(dedupKey) {
-			return false
-		}
-
-		chatType := "dm"
-		if strings.TrimSpace(msg.ConversationType) == "2" {
-			chatType = "group"
-		}
-		text := strings.TrimSpace(msg.Text.Content)
-		if chatType == "group" {
-			text = stripBotMentions(text)
-		}
-		if text == "" {
-			return false
-		}
-
-		senderID := strings.TrimSpace(msg.SenderStaffID)
-		if senderID == "" {
-			senderID = strings.TrimSpace(msg.SenderID)
-		}
-		if senderID == "" {
-			senderID = "dingtalk_user"
-		}
-		chatID := strings.TrimSpace(msg.ConversationID)
-		if chatID == "" {
-			chatID = senderID
-		}
-
-		now := d.now().UTC()
-		d.mu.Lock()
-		d.status.LastMessageAt = &now
-		d.mu.Unlock()
-
-		inbound := InboundMessage{
-			ChannelID:   d.cfg.ChannelID,
-			ChannelType: store.IMChannelDingTalkStream,
-			MessageID:   dedupKey,
-			ChatID:      chatID,
-			ChatType:    chatType,
-			SenderID:    senderID,
-			Text:        text,
-			WorkspaceID: strings.TrimSpace(msg.WorkspaceID),
-			RawMeta: map[string]any{
-				"conversation_type": msg.ConversationType,
-				"session_webhook":   msg.SessionWebhook,
-				"is_in_at_list":     msg.IsInAtList,
-			},
-		}
-
-		sessionWebhook := strings.TrimSpace(msg.SessionWebhook)
-		d.workers.Add(1)
-		go func() {
-			defer d.workers.Done()
-			d.handleInbound(ctx, sessionWebhook, inbound)
-		}()
-	}
-	return false
-}
-
-func (d *DingTalkStreamDriver) handleInbound(ctx context.Context, sessionWebhook string, msg InboundMessage) {
-	runCtx, cancel := context.WithTimeout(ctx, DefaultInboundRunTimeout)
-	defer cancel()
-
-	var (
-		streamMu    sync.Mutex
-		cumulative  strings.Builder
-		workspaceID = msg.WorkspaceID
-		sentFinal   bool
-	)
-
-	cardUpdateURL := strings.TrimSpace(d.cfg.CardUpdateURL)
-
-	postCardUpdate := func(finish bool, content, wsID string) {
-		if cardUpdateURL == "" {
-			return
-		}
-		wsURL := formatWorkspaceURL(d.cfg.WebBaseURL, wsID)
-		_ = d.postJSON(runCtx, cardUpdateURL, map[string]any{
-			"messageId":    msg.MessageID,
-			"chatId":       msg.ChatID,
-			"senderId":     msg.SenderID,
-			"content":      content,
-			"finish":       finish,
-			"streaming":    d.streamingEnabled,
-			"workspaceUrl": wsURL,
-		})
-	}
-
-	postFinalReply := func(content, wsID string) {
-		wsURL := formatWorkspaceURL(d.cfg.WebBaseURL, wsID)
-		if cardUpdateURL != "" {
-			postCardUpdate(true, content, wsID)
-		}
-		if sessionWebhook == "" {
-			return
-		}
-		md := content
-		if wsURL != "" && !strings.Contains(md, wsURL) {
-			if md != "" {
-				md += "\n\n"
-			}
-			md += fmt.Sprintf("[打开协同工作区](%s)", wsURL)
-		}
-		replyPayload := map[string]any{
-			"msgtype": "markdown",
-			"markdown": map[string]string{
-				"title": "FDE 智能助手回复",
-				"text":  md,
-			},
-			"chatType":     msg.ChatType,
-			"replyToMsgId": msg.MessageID,
-			"workspaceUrl": wsURL,
-		}
-		_ = d.postJSON(runCtx, sessionWebhook, replyPayload)
-	}
-
-	handle, err := d.cfg.Assistant.StartRun(runCtx, brain.AskRequest{
-		UserID:      msg.SenderID,
-		WorkspaceID: msg.WorkspaceID,
-		Text:        msg.Text,
-		Media:       msg.Media,
-		Channel:     string(store.IMChannelDingTalkStream),
-		HostLevel:   mcpclient.HostLevelL2IM,
-		Scopes:      mcpclient.DefaultScopes(),
-		OnDelta: func(evt store.StreamEvent) {
-			streamMu.Lock()
-			defer streamMu.Unlock()
-			if evt.WorkspaceID != "" {
-				workspaceID = evt.WorkspaceID
-			}
-			switch evt.Type {
-			case store.StreamEventDelta:
-				cumulative.WriteString(evt.Delta)
-				if d.streamingEnabled && cardUpdateURL != "" {
-					postCardUpdate(false, cumulative.String(), workspaceID)
-				}
-			case store.StreamEventDone:
-				if !sentFinal {
-					sentFinal = true
-					postFinalReply(cumulative.String(), workspaceID)
-				}
-			case store.StreamEventError:
-				if !sentFinal {
-					sentFinal = true
-					text := cumulative.String()
-					if text == "" {
-						text = "处理失败：" + evt.Error
-					}
-					postFinalReply(text, workspaceID)
-				}
-			}
-		},
-	})
-	if err != nil {
-		postFinalReply("请求处理失败："+err.Error(), workspaceID)
-		return
-	}
-
-	res, waitErr := handle.Wait(runCtx)
-	streamMu.Lock()
-	defer streamMu.Unlock()
-	if !sentFinal {
-		sentFinal = true
-		content := cumulative.String()
-		if content == "" && res != nil && res.AssistantMessage != nil {
-			content = res.AssistantMessage.Content
-		}
-		if content == "" && waitErr != nil {
-			content = "请求处理失败：" + waitErr.Error()
-		}
-		if res != nil && res.WorkspaceID != "" {
-			workspaceID = res.WorkspaceID
-		}
-		postFinalReply(content, workspaceID)
-	}
-}
-
-func (d *DingTalkStreamDriver) postJSON(ctx context.Context, targetURL string, payload any) error {
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, DefaultProactiveTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, targetURL, bytes.NewReader(raw))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := d.httpClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		b, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("dingtalk HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
-	}
-	return nil
-}
-
 func (d *DingTalkStreamDriver) setState(state ConnectionState, lastErr string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -721,29 +396,4 @@ func appendQueryParam(rawURL, key, val string) (string, error) {
 	q.Set(key, val)
 	u.RawQuery = q.Encode()
 	return u.String(), nil
-}
-
-func echoOpaqueJSON(raw string) string {
-	var parsed map[string]any
-	if err := json.Unmarshal([]byte(raw), &parsed); err == nil {
-		if opaque, ok := parsed["opaque"]; ok {
-			b, err := json.Marshal(map[string]any{"opaque": opaque})
-			if err == nil {
-				return string(b)
-			}
-		}
-	}
-	trimmed := strings.TrimSpace(raw)
-	if trimmed != "" {
-		return trimmed
-	}
-	return `{"opaque":""}`
-}
-
-func formatDingTalkMarkdown(title, body, workspaceURL string) string {
-	md := fmt.Sprintf("### %s\n\n%s", strings.TrimSpace(title), strings.TrimSpace(body))
-	if strings.TrimSpace(workspaceURL) != "" {
-		md += fmt.Sprintf("\n\n[查看协同工作区](%s)", strings.TrimSpace(workspaceURL))
-	}
-	return md
 }

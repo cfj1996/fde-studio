@@ -25,6 +25,7 @@ func (m *Manager) defaultDriverFactory(cfg *store.IMChannelConfig) (LongConnDriv
 			WSEndpoint:       strings.TrimSpace(cfg.WSEndpoint),
 			WebBaseURL:       m.webBaseURL,
 			Assistant:        m.assistant,
+			BizBridge:        m.bizBridge,
 			StreamingEnabled: &streaming,
 			Now:              m.now,
 		})
@@ -38,6 +39,7 @@ func (m *Manager) defaultDriverFactory(cfg *store.IMChannelConfig) (LongConnDriv
 			ProactiveSendURL:  stringOption(cfg.Options, "proactive_send_url"),
 			WebBaseURL:        m.webBaseURL,
 			Assistant:         m.assistant,
+			BizBridge:         m.bizBridge,
 			HTTPClient:        m.httpClient,
 			StreamingEnabled:  &streaming,
 			Now:               m.now,
@@ -51,6 +53,7 @@ func (m *Manager) defaultDriverFactory(cfg *store.IMChannelConfig) (LongConnDriv
 			EndpointURL:      strings.TrimSpace(cfg.WSEndpoint),
 			WebBaseURL:       m.webBaseURL,
 			Assistant:        m.assistant,
+			BizBridge:        m.bizBridge,
 			HTTPClient:       m.httpClient,
 			StreamingEnabled: &streaming,
 			Now:              m.now,

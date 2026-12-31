@@ -215,22 +215,32 @@ func BuildApp(cfg Config, llm brain.LLMProvider) (*App, error) {
 		leaderLock = pgLocks.AcquireKey
 	}
 
+	var imBindings channels.IMUserBindingStore
+	if pgPool != nil {
+		imBindings = channels.NewPostgresIMUserBindingStore(pgPool)
+	} else {
+		imBindings = channels.NewMemoryIMUserBindingStore()
+	}
+
+	resolveCaller := func(_ context.Context, userID string) (*bizsession.CallerIdentity, error) {
+		if u, ok := sessStore.FindLatestByUser(userID); ok {
+			return &bizsession.CallerIdentity{
+				UserID: u.UserID, TenantID: u.TenantID, DisplayName: u.DisplayName, HubToken: u.HubToken,
+			}, nil
+		}
+		if isProductionEnv(cfg.Env) {
+			return nil, bizsession.ErrUnauthorized
+		}
+		return &bizsession.CallerIdentity{UserID: userID, TenantID: "default", HubToken: cfg.HubToken}, nil
+	}
+
 	bizBridge := channels.NewBizBridge(channels.BizBridgeConfig{
 		Orchestrator:  bizOrch,
 		Client:        bizHubClient,
+		BindingStore:  imBindings,
 		H5BaseURL:     cfg.H5BaseURL,
 		DefaultPackID: cfg.DefaultBizPackID,
-		ResolveCaller: func(_ context.Context, imUserID string) (*bizsession.CallerIdentity, error) {
-			if u, ok := sessStore.FindLatestByUser(imUserID); ok {
-				return &bizsession.CallerIdentity{
-					UserID: u.UserID, TenantID: u.TenantID, DisplayName: u.DisplayName, HubToken: u.HubToken,
-				}, nil
-			}
-			if isProductionEnv(cfg.Env) {
-				return nil, bizsession.ErrUnauthorized
-			}
-			return &bizsession.CallerIdentity{UserID: imUserID, TenantID: "default", HubToken: cfg.HubToken}, nil
-		},
+		ResolveCaller: resolveCaller,
 	})
 
 	chMgr := channels.NewManager(channels.ManagerConfig{
@@ -244,10 +254,16 @@ func BuildApp(cfg Config, llm brain.LLMProvider) (*App, error) {
 
 	checker := automation.NewStaticUserActiveChecker()
 	sched, err := automation.NewScheduler(automation.SchedulerConfig{
-		Store:         st,
-		Locks:         autoLocks,
-		UserChecker:   checker,
-		Runner:        &automation.BrainAutomationRunner{Assistant: asst},
+		Store:       st,
+		Locks:       autoLocks,
+		UserChecker: checker,
+		Runner: &automation.BizAutomationRunner{
+			Orchestrator:  bizOrch,
+			Client:        bizHubClient,
+			H5BaseURL:     cfg.H5BaseURL,
+			ResolveCaller: resolveCaller,
+			Fallback:      &automation.BrainAutomationRunner{Assistant: asst},
+		},
 		Notifier:      chMgr,
 		AllowedScopes: mcpclient.DefaultScopes(),
 	})
@@ -260,6 +276,7 @@ func BuildApp(cfg Config, llm brain.LLMProvider) (*App, error) {
 		Assistant:       asst,
 		Scheduler:       sched,
 		Channels:        chMgr,
+		IMBindings:      imBindings,
 		BizSession:      bizHandler,
 		Sessions:        sessStore,
 		HubAuth:         hubAuth,

@@ -21,6 +21,10 @@ import {
   normalizeSimulateTurnResponse, parseHarOrCurlFallback, parseOpenApiFallback,
   parseRoutesFallback, type RawSimResponse,
 } from './client/importFallbacks';
+import {
+  createStudioTransport, isTauriRuntime, resolveTauriInvoke,
+  type BizPackTauriInvoke,
+} from './client/studioTransport';
 import type {
   BizOperationDraft, BizPackProjectSummary, BizPackStudioClient,
   BizPackWorkspaceSnapshot, ConflictDecision, ConflictRecord,
@@ -30,7 +34,7 @@ import type {
 } from './bizPackStudioTypes';
 
 export { normalizeSimulateTurnResponse };
-export type BizPackTauriInvoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+export type { BizPackTauriInvoke };
 
 export interface BizPackClientOptions {
   studioServerUrl?: string;
@@ -38,19 +42,6 @@ export interface BizPackClientOptions {
   fetchImpl?: typeof fetch;
   seedDemo?: boolean;
   persistProjects?: boolean;
-}
-
-const isTauriRuntime = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-
-async function resolveTauriInvoke(override?: BizPackTauriInvoke): Promise<BizPackTauriInvoke | null> {
-  if (override) return override;
-  if (!isTauriRuntime()) return null;
-  try {
-    const mod = await import('@tauri-apps/api/core');
-    return mod.invoke;
-  } catch {
-    return null;
-  }
 }
 
 interface ClientStore {
@@ -175,35 +166,7 @@ function createClientStore(options: BizPackClientOptions): ClientStore {
   return { projects, workspaces, environments, memoryTokens, localBaseUrls, getWs, getEnvs, setEnvs, syncSummary, saveProjects, getBaseUrl };
 }
 
-function createTransport(options: BizPackClientOptions, memoryTokens: Map<string, string>) {
-  const fetchFn = options.fetchImpl ?? globalThis.fetch?.bind(globalThis);
-  const serverBase = options.studioServerUrl?.replace(/\/$/, '') || '';
-  async function callTauri<T>(cmd: string, args: Record<string, unknown>, fallback: () => T): Promise<T> {
-    const inv = await resolveTauriInvoke(options.tauriInvoke);
-    if (!inv) return fallback();
-    try {
-      return await inv<T>(cmd, args);
-    } catch (err) {
-      if (args.packDir === KP_MALL_PACK_DIR) return fallback();
-      throw err;
-    }
-  }
-  async function callServer<T>(path: string, body: unknown, packDir: string, fallback: () => T | Promise<T>): Promise<T> {
-    if (!serverBase || !fetchFn) return fallback();
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    const token = memoryTokens.get(packDir);
-    if (token) headers['X-Studio-Local-Token'] = token;
-    const res = await fetchFn(`${serverBase}${path}`, { method: 'POST', headers, body: JSON.stringify(body) });
-    if (!res.ok) {
-      const errBody = await res.json().catch(() => ({ error: { message: `HTTP ${res.status}` } }));
-      throw new Error(errBody?.error?.message || `Studio engine error (${res.status})`);
-    }
-    return (await res.json()) as T;
-  }
-  return { callTauri, callServer };
-}
-
-function createWorkspaceMethods(store: ClientStore, callTauri: ReturnType<typeof createTransport>['callTauri']) {
+function createWorkspaceMethods(store: ClientStore, callTauri: ReturnType<typeof createStudioTransport>['callTauri']) {
   const setLocalEnv = async (packDir: string, baseUrl: string, contextDefaults: Record<string, string>, tokenOpt?: string) => {
     const res = await callTauri('bizpack_set_local_env', { packDir, baseUrl, contextDefaults, tokenOpt }, () => {
       const ws = store.getWs(packDir);
@@ -326,8 +289,8 @@ function createWorkspaceMethods(store: ClientStore, callTauri: ReturnType<typeof
 
 function createEngineMethods(
   store: ClientStore,
-  callTauri: ReturnType<typeof createTransport>['callTauri'],
-  callServer: ReturnType<typeof createTransport>['callServer'],
+  callTauri: ReturnType<typeof createStudioTransport>['callTauri'],
+  callServer: ReturnType<typeof createStudioTransport>['callServer'],
 ) {
   return {
     importRoutes: (content: string, format: string) => callTauri('bizpack_import_routes', { content, format }, () => parseRoutesFallback(content)),
@@ -378,6 +341,6 @@ function createEngineMethods(
 
 export function createBizPackStudioClient(options: BizPackClientOptions = {}): BizPackStudioClient {
   const store = createClientStore(options);
-  const { callTauri, callServer } = createTransport(options, store.memoryTokens);
+  const { callTauri, callServer } = createStudioTransport(options, store.memoryTokens);
   return { ...createWorkspaceMethods(store, callTauri), ...createEngineMethods(store, callTauri, callServer) };
 }
