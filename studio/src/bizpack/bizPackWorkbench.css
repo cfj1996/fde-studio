@@ -1,0 +1,105 @@
+/* BizPack v0.2 Studio Desktop Workbench layout & bottom drawer styles */
+
+.bp-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.bp-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  z-index: 30;
+}
+
+.bp-main {
+  flex: 1;
+  padding: 16px 20px;
+  width: 100%;
+  max-width: 1600px;
+  margin: 0 auto;
+}
+
+.bp-three-pane {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr) 360px;
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 1180px) {
+  .bp-three-pane {
+    grid-template-columns: 1fr;
+  }
+}
+
+.bp-left-sidebar,
+.bp-center-pane,
+.bp-right-pane {
+  min-width: 0;
+}
+
+.bp-project-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bp-metric-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bp-modal-sm {
+  max-width: 540px;
+}
+
+.bp-drawer {
+  position: sticky;
+  bottom: 0;
+  z-index: 40;
+  background: var(--surface);
+  border-top: 2px solid var(--primary);
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.bp-drawer-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 20px;
+  background: var(--surface-alt);
+}
+
+.bp-drawer-body {
+  padding: 14px 20px;
+  max-height: 44vh;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+
+.bp-drawer-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: flex;
+  flex-direction: column;
+}
+
+.bp-drawer-fullscreen .bp-drawer-body {
+  flex: 1;
+  max-height: none;
+}
