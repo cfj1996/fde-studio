@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -70,8 +71,10 @@ type AppConfig struct {
 	StudioPolicyStore   control.StudioPolicyStore
 	CronLockStore       notify.CronLockStore
 	Dispatcher          notify.ChannelDispatcher
-	Logger              *slog.Logger
-	Now                 func() time.Time
+	BizPackTrustedKeys      map[string]ed25519.PublicKey
+	BizPackMinSecurityEpoch int
+	Logger                  *slog.Logger
+	Now                     func() time.Time
 }
 
 // App holds all wired Enterprise Hub subsystems sharing a single pack registry, secret resolver, and stores.
@@ -99,6 +102,7 @@ type App struct {
 	BlobStore      asset.ObjectBlobStore
 	MCPServer      *mcp.Server
 	ControlAPI     *control.API
+	BizRuntime     *hubBizRuntime
 	Scheduler      *notify.Scheduler
 	Postgres       *storage.PostgresStores
 	RedisClient    redis.UniversalClient
@@ -340,6 +344,11 @@ func BuildApp(cfg AppConfig) (*App, error) {
 		return cleanupOnErr(fmt.Errorf("hub: init notify scheduler: %w", err))
 	}
 
+	bizRT, err := initHubBizRuntime(cfg, pgStores, envelopeCipher, compositeAuth, sessionMgr)
+	if err != nil {
+		return cleanupOnErr(err)
+	}
+
 	app := &App{
 		Config:         cfg,
 		Logger:         logger,
@@ -364,6 +373,7 @@ func BuildApp(cfg AppConfig) (*App, error) {
 		BlobStore:      blobStore,
 		MCPServer:      mcpServer,
 		ControlAPI:     controlAPI,
+		BizRuntime:     bizRT,
 		Scheduler:      scheduler,
 		Postgres:       pgStores,
 		RedisClient:    redisClient,
