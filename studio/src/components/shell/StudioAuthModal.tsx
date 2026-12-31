@@ -90,74 +90,45 @@ export const StudioAuthModal: React.FC<StudioAuthModalProps> = ({
     }
   };
 
-  const containerStyle: React.CSSProperties = isPage
-    ? {
-        minHeight: '100vh',
-        width: '100%',
-        display: 'grid',
-        placeItems: 'center',
-        padding: 24,
-        background:
-          'radial-gradient(circle at 18% 18%, #1e3a8a 0%, #0f172a 58%, #020617 100%)',
-      }
-    : {
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(2, 6, 23, 0.72)',
-        display: 'grid',
-        placeItems: 'center',
-        zIndex: 100,
-        padding: 20,
-      };
-
   return (
     <div
       role={isPage ? 'main' : 'dialog'}
       aria-modal={isPage ? undefined : true}
       aria-label="登录 FDE Studio"
       data-testid={isPage ? 'studio-login-page' : 'studio-auth-modal'}
-      style={containerStyle}
+      className={isPage ? 'studio-auth-page' : 'studio-auth-backdrop'}
     >
-      <div
-        className="card"
-        style={{
-          width: '100%',
-          maxWidth: 440,
-          padding: 28,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 16,
-          boxShadow: isPage ? '0 24px 64px rgba(0, 0, 0, 0.48)' : undefined,
-        }}
-      >
-        <div className="card-header-row" style={{ marginBottom: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+      <div className="studio-auth-card">
+        <div className="studio-auth-head">
+          <div className="studio-auth-brand">
             <img
               src={`${import.meta.env.BASE_URL}icon.svg`}
               alt="FDE Studio"
               width={40}
               height={40}
-              style={{ borderRadius: 10, display: 'block', flexShrink: 0 }}
+              className="studio-auth-logo"
             />
             <div>
-              <h1 style={{ margin: 0, fontSize: 18 }}>FDE 研发台 · Studio</h1>
-              <p className="muted small" style={{ margin: '2px 0 0 0' }}>
+              <h1 className="studio-auth-title">FDE 研发台 · Studio</h1>
+              <p className="studio-auth-subtitle">
                 请先登录 FDE 中台（仅限开发者或主管理员）
               </p>
             </div>
           </div>
           {!isPage && (
-            <button type="button" className="btn-secondary btn-sm" onClick={onClose}>
+            <button type="button" className="btn-ghost btn-sm" onClick={onClose}>
               关闭
             </button>
           )}
         </div>
 
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className="studio-auth-tabs" role="tablist" aria-label="登录方式">
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === 'password'}
             data-testid="studio-auth-tab-password"
-            className={tab === 'password' ? 'btn-sm' : 'btn-secondary btn-sm'}
+            className={`studio-auth-tab ${tab === 'password' ? 'active' : ''}`}
             onClick={() => {
               setTab('password');
               setError(null);
@@ -167,8 +138,10 @@ export const StudioAuthModal: React.FC<StudioAuthModalProps> = ({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === 'token'}
             data-testid="studio-auth-tab-token"
-            className={tab === 'token' ? 'btn-sm' : 'btn-secondary btn-sm'}
+            className={`studio-auth-tab ${tab === 'token' ? 'active' : ''}`}
             onClick={() => {
               setTab('token');
               setError(null);
@@ -179,19 +152,15 @@ export const StudioAuthModal: React.FC<StudioAuthModalProps> = ({
         </div>
 
         {error && (
-          <div
-            className="pill pill-danger"
-            role="alert"
-            style={{ borderRadius: 8, padding: '8px 12px' }}
-          >
+          <div className="studio-auth-error" role="alert">
             {error}
           </div>
         )}
 
         {tab === 'password' ? (
           <form
+            className="studio-auth-form"
             onSubmit={(e) => void handlePasswordSubmit(e)}
-            style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
           >
             <label>
               <span>FDE 统一入口地址（默认本地 Nginx 127.0.0.1）</span>
@@ -239,6 +208,7 @@ export const StudioAuthModal: React.FC<StudioAuthModalProps> = ({
             </label>
             <button
               type="submit"
+              className="studio-auth-submit"
               data-testid="studio-auth-submit-btn"
               disabled={submitting}
             >
@@ -246,10 +216,7 @@ export const StudioAuthModal: React.FC<StudioAuthModalProps> = ({
             </button>
           </form>
         ) : (
-          <form
-            onSubmit={handleTokenSubmit}
-            style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-          >
+          <form className="studio-auth-form" onSubmit={handleTokenSubmit}>
             <label>
               <span>FDE 统一入口地址（默认本地 Nginx 127.0.0.1）</span>
               <input
@@ -272,7 +239,11 @@ export const StudioAuthModal: React.FC<StudioAuthModalProps> = ({
                 required
               />
             </label>
-            <button type="submit" data-testid="studio-auth-token-connect-btn">
+            <button
+              type="submit"
+              className="studio-auth-submit"
+              data-testid="studio-auth-token-connect-btn"
+            >
               使用令牌连接并进入
             </button>
           </form>
@@ -281,10 +252,9 @@ export const StudioAuthModal: React.FC<StudioAuthModalProps> = ({
         {isPage && onSkipOffline && (
           <button
             type="button"
-            className="btn-secondary btn-sm"
+            className="studio-auth-skip"
             data-testid="studio-skip-offline-btn"
             onClick={onSkipOffline}
-            style={{ alignSelf: 'center', border: 'none', background: 'transparent' }}
           >
             暂不登录，离线打开本地项目
           </button>

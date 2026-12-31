@@ -80,7 +80,9 @@ textarea:focus-visible {
 .wb-shell {
   display: grid;
   grid-template-columns: 232px minmax(0, 1fr);
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
   background: var(--bg);
 }
 
@@ -91,9 +93,9 @@ textarea:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  position: sticky;
-  top: 0;
-  height: 100vh;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .wb-brand {
@@ -200,7 +202,9 @@ textarea:focus-visible {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 100vh;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
 }
 
 .wb-topbar {
@@ -211,8 +215,7 @@ textarea:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  position: sticky;
-  top: 0;
+  flex-shrink: 0;
   z-index: 20;
 }
 
@@ -227,6 +230,15 @@ textarea:focus-visible {
   padding: 20px 22px 28px;
   flex: 1;
   min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.wb-content.is-fullbleed {
+  padding: 0;
+  overflow: hidden;
 }
 
 /* Primitives */
@@ -722,8 +734,18 @@ textarea:focus-visible {
 
 @media (max-width: 767px) {
   .wb-shell {
-    grid-template-columns: 1fr;
-    padding-bottom: 66px;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+    padding-bottom: calc(58px + env(safe-area-inset-bottom));
+  }
+
+  .wb-main {
+    flex: 1;
+    min-height: 0;
+    height: auto;
   }
 
   .wb-rail {
@@ -738,6 +760,7 @@ textarea:focus-visible {
     border-top: 1px solid var(--border);
     padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
     flex-direction: row;
+    overflow: visible;
   }
 
   .wb-brand,
@@ -765,7 +788,12 @@ textarea:focus-visible {
   }
 
   .wb-content {
-    padding: 12px 12px 76px;
+    padding: 12px 12px 20px;
+  }
+
+  .wb-content.is-fullbleed {
+    padding: 0;
+    overflow: hidden;
   }
 
   .wb-topbar {

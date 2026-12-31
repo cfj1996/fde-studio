@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AgentApiClient, createAgentClient } from './api/agentClient';
 import type { BizSessionClient } from './api/bizSessionClient';
-import { AgentNavRail, AgentTopBar, resolveInitialView } from './components/AgentViewRouter';
+import {
+  AgentNavRail,
+  AgentTopBar,
+  AgentUtilityControls,
+  resolveInitialView,
+} from './components/AgentViewRouter';
 import { AgentLoginPanel } from './components/auth/AgentLoginPanel';
 import { useEmployeeAuthGate } from './components/auth/useEmployeeAuthGate';
 import { createInitialDemoSnapshot } from './data/demoData';
@@ -144,6 +149,16 @@ function AppInner({
     : snapshot;
   const connectedImCount = effectiveSnapshot.imChannels.filter((c) => c.connectionStatus === 'CONNECTED').length;
 
+  const isBizAgentView = activeView === 'biz-agent';
+  const utilityControls = (
+    <AgentUtilityControls
+      backendMode={ctrl.backendMode}
+      authUser={auth.authUser}
+      loggingOut={auth.loggingOut}
+      onLogout={() => void auth.handleLogout()}
+    />
+  );
+
   return (
     <div className="wb-shell">
       <AgentNavRail
@@ -153,18 +168,21 @@ function AppInner({
         onSelectView={setActiveView}
       />
       <div className="wb-main">
-        <AgentTopBar
-          activeView={activeView}
-          backendMode={ctrl.backendMode}
-          authUser={auth.authUser}
-          loggingOut={auth.loggingOut}
-          onLogout={() => void auth.handleLogout()}
-        />
-        <main className="wb-content">
-          {activeView === 'biz-agent' && (
+        {!isBizAgentView && (
+          <AgentTopBar
+            activeView={activeView}
+            backendMode={ctrl.backendMode}
+            authUser={auth.authUser}
+            loggingOut={auth.loggingOut}
+            onLogout={() => void auth.handleLogout()}
+          />
+        )}
+        <main className={`wb-content${isBizAgentView ? ' is-fullbleed' : ''}`}>
+          {isBizAgentView && (
             <BizAgentView
               key={auth.authRevision}
               client={bizClient}
+              utilitySlot={utilityControls}
               onUnauthorized={auth.handleUnauthorized}
             />
           )}

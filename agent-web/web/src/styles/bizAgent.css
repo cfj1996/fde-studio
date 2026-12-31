@@ -1,15 +1,22 @@
-/* BizPack v0.2 Session-First + A2UI Responsive PWA Styles */
+/* BizPack v0.2 Session-First + A2UI Responsive Styles */
 
 .biz-agent-shell {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 110px);
-  min-height: 520px;
+  flex: 1;
+  height: 100%;
+  min-height: 0;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   overflow: hidden;
   box-shadow: var(--shadow-sm);
+}
+
+.wb-content.is-fullbleed .biz-agent-shell {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .biz-topbar {
@@ -18,9 +25,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px 16px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--border);
-  background: var(--surface-subtle);
+  background: var(--surface);
+  flex-shrink: 0;
 }
 
 .biz-topbar-left,
@@ -29,6 +37,13 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.biz-topbar-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--border);
+  margin: 0 2px;
 }
 
 .biz-pack-name {
@@ -313,7 +328,8 @@
 .a2ui-media-thumb img { width: 100%; height: 72px; object-fit: cover; border-radius: 4px; }
 
 @media (max-width: 768px) {
-  .biz-agent-shell { height: calc(100vh - 132px); }
+  .biz-topbar { padding: 8px 12px; }
+  .biz-topbar-divider { display: none; }
   .biz-form-drawer.is-sheet {
     position: absolute;
     inset: 0;

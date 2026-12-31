@@ -80,20 +80,22 @@ export const App: React.FC<AppProps> = ({
       {topView === 'knowledge' ? (
         <div className="bp-shell" data-testid="studio-global-kb-shell">
           <header className="bp-topbar">
-            <div className="button-strip">
-              <img src={`${import.meta.env.BASE_URL}icon.svg`} alt="FDE Studio" width={28} height={28} style={{ borderRadius: 6 }} />
-              <strong>FDE Studio · 公司知识库</strong>
-              <button type="button" className="btn-secondary btn-sm" onClick={() => setTopView('workbench')}>
+            <div className="bp-topbar-left">
+              <img src={`${import.meta.env.BASE_URL}icon.svg`} alt="FDE Studio" width={24} height={24} style={{ borderRadius: 6 }} />
+              <span className="bp-topbar-title">FDE Studio</span>
+              <span className="bp-brand-divider" aria-hidden="true" />
+              <span className="muted small">公司知识库</span>
+              <button type="button" className="btn-ghost btn-sm" onClick={() => setTopView('workbench')}>
                 返回业务工作台
               </button>
             </div>
-            <div className="button-strip">
-              <button type="button" className="btn-secondary btn-sm" onClick={() => setAuthModalOpen(true)}>
+            <div className="bp-topbar-right">
+              <button type="button" className="btn-ghost btn-sm" onClick={() => setAuthModalOpen(true)}>
                 {authLabel}
               </button>
             </div>
           </header>
-          <main className="bp-main" style={{ padding: 16, overflow: 'auto' }}>
+          <main style={{ flex: 1, minHeight: 0, padding: '20px 24px', overflowY: 'auto' }}>
             <GlobalKnowledgePage
               tenant={activeTenant}
               docs={kb.currentGlobalDocs}

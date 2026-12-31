@@ -43,7 +43,10 @@ function FieldsMappingTab({ object, showProtocol, onAddField }: FieldsTabProps) 
     e.preventDefault();
     if (!name.trim() || !title.trim()) return;
     onAddField({ name: name.trim(), title: title.trim(), type, wire: wire.trim() || name.trim() });
-    setName(''); setTitle(''); setWire(''); setAdding(false);
+    setName('');
+    setTitle('');
+    setWire('');
+    setAdding(false);
   }
 
   return (
@@ -55,32 +58,39 @@ function FieldsMappingTab({ object, showProtocol, onAddField }: FieldsTabProps) 
         </span>
         <button type="button" className="btn-secondary btn-sm" onClick={() => setAdding((v) => !v)}>+ 手动新增字段</button>
       </div>
+
       {adding && (
-        <form onSubmit={handleSubmit} className="sub-card form-grid-4">
+        <form onSubmit={handleSubmit} className="bp-action-row-card form-grid-4">
           <input type="text" placeholder="字段名 (如 subtitle)" value={name} onChange={(e) => setName(e.target.value)} />
           <input type="text" placeholder="中文标题 (如 副标题)" value={title} onChange={(e) => setTitle(e.target.value)} />
           <input type="text" placeholder="Wire 字段 (如 sub_ttl)" value={wire} onChange={(e) => setWire(e.target.value)} />
           <div className="button-strip">
             <select aria-label="字段类型" value={type} onChange={(e) => setType(e.target.value)} style={{ width: 'auto' }}>
-              <option value="string">string</option><option value="Money">Money</option><option value="integer">integer</option><option value="boolean">boolean</option>
+              <option value="string">string</option>
+              <option value="Money">Money</option>
+              <option value="integer">integer</option>
+              <option value="boolean">boolean</option>
             </select>
             <button type="submit" className="btn-sm">保存字段</button>
           </div>
         </form>
       )}
-      <div className="action-list">
+
+      <div className="bp-field-table">
         {object.fields.map((f) => (
-          <div key={f.name} className="sub-card catalog-item small">
-            <div>
-              <strong>{f.title}</strong> <code className="mono muted">{f.name}</code>
-              {f.required && <span className="pill pill-info" style={{ marginLeft: 6 }}>必填</span>}
-              {f.sensitivity === 'confidential' && <span className="pill pill-warn" style={{ marginLeft: 6 }}>敏感</span>}
-              {showProtocol && f.opaqueToLlm && <span className="pill" style={{ marginLeft: 6 }}>对 LLM 不可见</span>}
-            </div>
-            <div className="muted mono">
+          <div key={f.name} className="bp-field-row small">
+            <strong>{f.title}</strong>
+            <code className="mono muted">{f.name}</code>
+            <span className="muted mono">{f.ref || f.type}</span>
+            <span className="muted mono">
               {showProtocol
-                ? `${f.ref || f.type} → wire: ${f.wire || f.name}${f.codec ? ` (${f.codec})` : ''}`
-                : f.type}
+                ? `wire: ${f.wire || f.name}${f.codec ? ` (${f.codec})` : ''}`
+                : (f.wire && f.wire !== f.name ? f.wire : '—')}
+            </span>
+            <div className="bp-status-row" style={{ justifyContent: 'flex-end', gap: 4 }}>
+              {f.required && <span className="pill pill-info">必填</span>}
+              {f.sensitivity === 'confidential' && <span className="pill pill-warn">敏感</span>}
+              {showProtocol && f.opaqueToLlm && <span className="pill">对 LLM 不可见</span>}
             </div>
           </div>
         ))}
@@ -106,7 +116,9 @@ function OperationsRulesTab({ operations, showProtocol, envKeys, onSaveOperation
     if (!ruleExpr.trim() || !ruleMsg.trim()) return;
     const nextRule: BizRuleDraft = { id: `r_custom_${op.rules.length + 1}`, expr: ruleExpr.trim(), message: ruleMsg.trim(), evidence: [] };
     onSaveOperation({ ...op, rules: [...op.rules, nextRule] });
-    setRuleExpr(''); setRuleMsg(''); setEditingOpId(null);
+    setRuleExpr('');
+    setRuleMsg('');
+    setEditingOpId(null);
   }
 
   return (
@@ -116,32 +128,42 @@ function OperationsRulesTab({ operations, showProtocol, envKeys, onSaveOperation
         <button type="button" className="btn-secondary btn-sm" onClick={onOpenImportModal}>+ 手动 / 导入操作</button>
       </div>
       {operations.map((op) => (
-        <div key={op.id} className="sub-card step-panel" data-testid={`op-card-${op.id}`}>
-          <div className="inline-header">
-            <div>
+        <div key={op.id} className="bp-op-card" data-testid={`op-card-${op.id}`}>
+          <div className="inline-header" style={{ marginBottom: 0 }}>
+            <div className="bp-status-row" style={{ flexWrap: 'wrap' }}>
               <span className="op-badge">{op.role}</span>
-              <strong>{op.title}</strong> <code className="mono muted small">{op.id}</code>
+              <strong>{op.title}</strong>
+              <code className="mono muted small">{op.id}</code>
             </div>
             <div className="button-strip">
               {showProtocol && <span className="pill">{op.commitMode}</span>}
               {op.confirm === 'required' && <span className="pill pill-warn">强制真人确认</span>}
-              <button type="button" className="btn-secondary btn-sm" onClick={() => setEditingOpId(editingOpId === op.id ? null : op.id)}>+ 添加规则</button>
+              <button type="button" className="btn-ghost btn-sm" onClick={() => setEditingOpId(editingOpId === op.id ? null : op.id)}>
+                + 添加规则
+              </button>
             </div>
           </div>
+
           <div className="muted small">
             {op.whenToUse} · 权限：<code className="mono">{op.permissionKeys.join(', ') || '无'}</code>
             {showProtocol && <> · 请求：<code className="mono">{op.commitCall}</code></>}
           </div>
-          {op.rules.map((r) => (
-            <div key={r.id} className="cel-trace-box">
-              <div><strong>{r.id}</strong>：{r.message}</div>
-              {showProtocol && <code className="mono small">{r.expr}</code>}
+
+          {op.rules.length > 0 && (
+            <div className="action-list">
+              {op.rules.map((r) => (
+                <div key={r.id} className="bp-rule-item small">
+                  <div><strong>{r.id}</strong>：{r.message}</div>
+                  {showProtocol && <code className="mono muted">{r.expr}</code>}
+                </div>
+              ))}
             </div>
-          ))}
+          )}
+
           {editingOpId === op.id && (
             <div className="step-panel">
               {envKeys.length > 0 && (
-                <div className="tag-list">
+                <div className="bp-chip-row">
                   <span className="muted small">插入环境变量：</span>
                   {envKeys.map((k) => (
                     <button key={k} type="button" className="bp-env-chip mono" onClick={() => setRuleExpr((p) => `${p}${p ? ' ' : ''}env.${k}`)}>
@@ -181,40 +203,79 @@ export function ObjectWorkbenchPane({
 
   return (
     <section className="step-panel" aria-label="业务对象编辑工作台">
-      <div className="inline-header">
-        <div className="button-strip">
-          <h2 style={{ margin: 0 }}>{object.title}</h2>
-          <span className="muted small mono">{object.id}</span>
-          <span className={`pill ${structureOk ? 'pill-ok' : 'pill-danger'}`}>{structureOk ? '结构 ✓' : '结构 ✕'}</span>
-          <span className={`pill ${evidenceOk ? 'pill-ok' : 'pill-warn'}`}>{evidenceOk ? '证据 ✓' : '证据 !'}</span>
-          <span className={`pill ${testedOk ? 'pill-ok' : 'pill-warn'}`}>{testedOk ? '实测 ✓' : '实测 待测'}</span>
+      <div className="bp-section-head">
+        <div>
+          <div className="bp-status-row">
+            <h2 style={{ margin: 0 }}>{object.title}</h2>
+            <span className="bp-version-tag mono">{object.id}</span>
+          </div>
+          <div className="bp-status-row small muted" style={{ marginTop: 6, gap: 14 }}>
+            <span className="bp-status-row">
+              <span className={`bp-status-dot ${structureOk ? 'ok' : 'danger'}`} aria-hidden="true" />
+              {structureOk ? '结构已校验' : '结构待修'}
+            </span>
+            <span className="bp-status-row">
+              <span className={`bp-status-dot ${evidenceOk ? 'ok' : 'warn'}`} aria-hidden="true" />
+              {evidenceOk ? '证据完整' : '待补证据'}
+            </span>
+            <span className="bp-status-row">
+              <span className={`bp-status-dot ${testedOk ? 'ok' : 'warn'}`} aria-hidden="true" />
+              {testedOk ? '实测通过' : '待实测'}
+            </span>
+          </div>
         </div>
+        <button type="button" className="btn-ghost btn-sm" onClick={onOpenImportModal}>补充接口</button>
       </div>
 
       {issues.length > 0 && <div className="notice-warn small">门禁提示：{issues.join('；')}</div>}
 
-      <div className="bp-tab-strip" role="tablist" style={{ borderBottom: '1px solid var(--border)' }}>
-        <button type="button" role="tab" aria-selected={tab === 'fields'} className={`bp-tab-btn ${tab === 'fields' ? 'active' : ''}`} onClick={() => setTab('fields')}>字段与映射</button>
-        <button type="button" role="tab" aria-selected={tab === 'operations'} className={`bp-tab-btn ${tab === 'operations' ? 'active' : ''}`} onClick={() => setTab('operations')}>操作与规则 ({objOps.length})</button>
-        <button type="button" role="tab" aria-selected={tab === 'relations'} className={`bp-tab-btn ${tab === 'relations' ? 'active' : ''}`} onClick={() => setTab('relations')}>关联关系 ({object.relations.length})</button>
-        <button type="button" role="tab" aria-selected={tab === 'a2ui'} className={`bp-tab-btn ${tab === 'a2ui' ? 'active' : ''}`} onClick={() => setTab('a2ui')}>A2UI 表单块预览</button>
+      <div className="bp-subtabs" role="tablist">
+        <button type="button" role="tab" aria-selected={tab === 'fields'} className={`bp-tab ${tab === 'fields' ? 'active' : ''}`} onClick={() => setTab('fields')}>
+          字段与映射
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'operations'} className={`bp-tab ${tab === 'operations' ? 'active' : ''}`} onClick={() => setTab('operations')}>
+          操作与规则 ({objOps.length})
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'relations'} className={`bp-tab ${tab === 'relations' ? 'active' : ''}`} onClick={() => setTab('relations')}>
+          关联关系 ({object.relations.length})
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'a2ui'} className={`bp-tab ${tab === 'a2ui' ? 'active' : ''}`} onClick={() => setTab('a2ui')}>
+          A2UI 视图设计
+        </button>
       </div>
 
       {tab === 'fields' && <FieldsMappingTab object={object} showProtocol={showProtocol} onAddField={handleAddField} />}
       {tab === 'relations' && (
-        <div className="action-list">
-          {object.relations.map((rel) => (
-            <div key={rel.name} className="sub-card catalog-item small">
-              <div>
-                <strong>{rel.name}</strong> → <code className="mono">{rel.to}</code> ({rel.cardinality})
-                {rel.outOfScope && <span className="pill pill-warn" style={{ marginLeft: 8 }}>范围外</span>}
+        object.relations.length === 0 ? (
+          <div className="bp-empty-state">
+            <p className="muted small">当前对象暂未声明关联关系。</p>
+          </div>
+        ) : (
+          <div className="bp-field-table">
+            {object.relations.map((rel) => (
+              <div key={rel.name} className="bp-field-row small" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <div className="bp-status-row">
+                  <strong>{rel.name}</strong>
+                  <span className="muted">→</span>
+                  <code className="mono">{rel.to}</code>
+                  <span className="muted">({rel.cardinality})</span>
+                  {rel.outOfScope && <span className="pill pill-warn">范围外</span>}
+                </div>
+                <div className="muted">{rel.outOfScope ? `${rel.fallbackHint} (${rel.legacyPagePath})` : `加载请求：${rel.loadRequest || '内联'}`}</div>
               </div>
-              <div className="muted">{rel.outOfScope ? `${rel.fallbackHint} (${rel.legacyPagePath})` : `加载请求：${rel.loadRequest || '内联'}`}</div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )
       )}
-      {tab === 'operations' && <OperationsRulesTab operations={objOps} showProtocol={showProtocol} envKeys={envKeys} onSaveOperation={onSaveOperation} onOpenImportModal={onOpenImportModal} />}
+      {tab === 'operations' && (
+        <OperationsRulesTab
+          operations={objOps}
+          showProtocol={showProtocol}
+          envKeys={envKeys}
+          onSaveOperation={onSaveOperation}
+          onOpenImportModal={onOpenImportModal}
+        />
+      )}
       {tab === 'a2ui' && (
         <UiDesignerPane
           object={object}

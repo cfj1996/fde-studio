@@ -14,6 +14,7 @@ import type {
   BizUISectionDraft,
   BizUIViewDraft,
 } from '../bizPackStudioTypes';
+import { IconCode, IconMessage, IconMonitor, IconPhone } from './StudioIcons';
 
 export interface UiDesignerPaneProps {
   object: BizObjectDraft;
@@ -202,23 +203,42 @@ export function UiDesignerPane({
     }
   };
 
+  const deviceClass =
+    viewport === 'mobile'
+      ? 'bp-preview-device-mobile'
+      : viewport === 'degraded'
+        ? 'bp-preview-device-degraded'
+        : 'bp-preview-device-desktop';
+
   return (
     <div className="step-panel" data-testid="a2ui-designer-pane" aria-label="A2UI 声明式设计器">
       <div className="inline-header">
-        <div className="button-strip">
-          <button type="button" className={kind === 'ui_section' ? 'btn-sm' : 'btn-secondary btn-sm'} onClick={() => setKind('ui_section')}>
+        <div className="bp-segmented-tabs">
+          <button type="button" className={`bp-tab ${kind === 'ui_section' ? 'active' : ''}`} onClick={() => setKind('ui_section')}>
             表单覆盖 (ui_section · {uiSections.length})
           </button>
-          <button type="button" className={kind === 'ui_view' ? 'btn-sm' : 'btn-secondary btn-sm'} onClick={() => setKind('ui_view')}>
+          <button type="button" className={`bp-tab ${kind === 'ui_view' ? 'active' : ''}`} onClick={() => setKind('ui_view')}>
             只读视图 (ui_view · {uiViews.length})
           </button>
         </div>
         <div className="button-strip">
-          <button type="button" className={viewport === 'desktop' ? 'btn-sm' : 'btn-secondary btn-sm'} onClick={() => setViewport('desktop')}>桌面端</button>
-          <button type="button" className={viewport === 'mobile' ? 'btn-sm' : 'btn-secondary btn-sm'} onClick={() => setViewport('mobile')}>移动端 375px</button>
-          <button type="button" className={viewport === 'degraded' ? 'btn-sm' : 'btn-secondary btn-sm'} onClick={() => setViewport('degraded')}>纯对话降级</button>
-          <button type="button" className="btn-secondary btn-sm" onClick={() => setShowYaml((v) => !v)}>
-            {showYaml ? '隐藏配置 JSON' : '查看配置'}
+          <div className="bp-segmented-tabs">
+            <button type="button" className={`bp-tab ${viewport === 'desktop' ? 'active' : ''}`} onClick={() => setViewport('desktop')}>
+              <IconMonitor size={13} />
+              <span>桌面端</span>
+            </button>
+            <button type="button" className={`bp-tab ${viewport === 'mobile' ? 'active' : ''}`} onClick={() => setViewport('mobile')}>
+              <IconPhone size={13} />
+              <span>移动端 375px</span>
+            </button>
+            <button type="button" className={`bp-tab ${viewport === 'degraded' ? 'active' : ''}`} onClick={() => setViewport('degraded')}>
+              <IconMessage size={13} />
+              <span>纯对话降级</span>
+            </button>
+          </div>
+          <button type="button" className="btn-ghost btn-sm" onClick={() => setShowYaml((v) => !v)}>
+            <IconCode size={13} />
+            <span>{showYaml ? '隐藏配置' : '查看配置'}</span>
           </button>
           <button type="button" className="btn-sm" onClick={() => void handleSave()}>保存至 ui/*.yaml</button>
         </div>
@@ -226,8 +246,8 @@ export function UiDesignerPane({
 
       {savedNotice && <div className="notice-ok small">{savedNotice}</div>}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(260px, 1fr) minmax(300px, 1.3fr)', gap: 12 }}>
-        <div className="sub-card step-panel">
+      <div className="bp-designer-grid">
+        <div className="bp-designer-controls">
           <label className="small">
             关联操作
             <select className="a2ui-select" aria-label="关联操作" value={selectedOpId} onChange={(e) => setSelectedOpId(e.target.value)}>
@@ -236,6 +256,7 @@ export function UiDesignerPane({
               )) : <option value={`${object.id}.create`}>{object.id}.create</option>}
             </select>
           </label>
+
           <label className="small">
             推荐展示形态 (preferred_surface)
             <select className="a2ui-select" aria-label="推荐展示形态" value={surface} onChange={(e) => setSurface(e.target.value)}>
@@ -246,27 +267,30 @@ export function UiDesignerPane({
           </label>
 
           {kind === 'ui_section' ? (
-            <div className="action-list">
+            <div className="step-panel">
               <strong className="small">字段组件覆盖（core-v1 标准目录）</strong>
-              {object.fields.map((f) => (
-                <div key={f.name} className="catalog-item small">
-                  <span>{f.title} <code className="mono muted">{f.name}</code></span>
-                  <select
-                    aria-label={`组件 ${f.name}`}
-                    value={widgetMap[f.name] ?? inferDefaultWidget(f.type)}
-                    onChange={(e) => setWidgetMap((prev) => ({ ...prev, [f.name]: e.target.value }))}
-                  >
-                    {INPUT_WIDGETS.map((w) => (
-                      <option key={w.id} value={w.id}>{w.id}</option>
-                    ))}
-                  </select>
-                </div>
-              ))}
+              <div className="bp-field-table">
+                {object.fields.map((f) => (
+                  <div key={f.name} className="bp-field-row small" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>{f.title} <code className="mono muted">{f.name}</code></span>
+                    <select
+                      aria-label={`组件 ${f.name}`}
+                      value={widgetMap[f.name] ?? inferDefaultWidget(f.type)}
+                      onChange={(e) => setWidgetMap((prev) => ({ ...prev, [f.name]: e.target.value }))}
+                      style={{ width: 'auto' }}
+                    >
+                      {INPUT_WIDGETS.map((w) => (
+                        <option key={w.id} value={w.id}>{w.id}</option>
+                      ))}
+                    </select>
+                  </div>
+                ))}
+              </div>
             </div>
           ) : (
-            <div className="action-list">
+            <div className="step-panel">
               <strong className="small">只读展示块（点击增删）</strong>
-              <div className="tag-list">
+              <div className="bp-chip-row">
                 {VIEW_BLOCKS.map((b) => {
                   const active = viewBlockTypes.includes(b.id);
                   return (
@@ -290,38 +314,35 @@ export function UiDesignerPane({
           )}
 
           {showYaml && (
-            <pre className="mono small" style={{ maxHeight: 200, overflow: 'auto', margin: 0 }}>
+            <pre className="preview-code mono small" style={{ maxHeight: 200, overflow: 'auto', margin: 0 }}>
               {JSON.stringify(kind === 'ui_section' ? sectionDraft : viewDraft, null, 2)}
             </pre>
           )}
         </div>
 
-        <div
-          className="sub-card step-panel"
-          style={{ maxWidth: viewport === 'mobile' ? 375 : '100%' }}
-          data-testid="a2ui-live-preview"
-          data-viewport={viewport}
-        >
-          <div className="inline-header small">
-            <strong>实时 A2UI 预览（@fde/a2ui-kit）</strong>
-            <span className="pill">{viewport}</span>
-          </div>
-          {viewport === 'degraded' ? (
-            <div className="bound-box small">
-              <strong>纯对话降级预览：</strong>
-              {object.fields.map((f, idx) => (
-                <div key={f.name}>第 {idx + 1} 轮追问：请输入「{f.title}」</div>
-              ))}
+        <div className="bp-preview-stage">
+          <div className={deviceClass} data-testid="a2ui-live-preview" data-viewport={viewport}>
+            <div className="inline-header small" style={{ marginBottom: 10 }}>
+              <span className="muted">实时 A2UI 预览（@fde/a2ui-kit）</span>
+              <span className="bp-version-tag">{viewport}</span>
             </div>
-          ) : kind === 'ui_section' ? (
-            <A2UIFormPanel
-              form={previewForm}
-              onPatchDraft={() => {}}
-              onFinishDraft={() => {}}
-            />
-          ) : (
-            <A2UIViewRenderer view={previewView} />
-          )}
+            {viewport === 'degraded' ? (
+              <div className="bp-action-row-card small">
+                <strong>纯对话降级预览：</strong>
+                {object.fields.map((f, idx) => (
+                  <div key={f.name} className="muted">第 {idx + 1} 轮追问：请输入「{f.title}」</div>
+                ))}
+              </div>
+            ) : kind === 'ui_section' ? (
+              <A2UIFormPanel
+                form={previewForm}
+                onPatchDraft={() => {}}
+                onFinishDraft={() => {}}
+              />
+            ) : (
+              <A2UIViewRenderer view={previewView} />
+            )}
+          </div>
         </div>
       </div>
     </div>

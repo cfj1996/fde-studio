@@ -4,6 +4,8 @@ import type {
   BizOperationDraft,
   BizPackStudioClient,
   BizPackWorkspaceSnapshot,
+  BizUISectionDraft,
+  BizUIViewDraft,
   ConflictDecision,
   ScopeItem,
 } from '../bizPackStudioTypes';
@@ -12,6 +14,7 @@ import { FlowLangEditorPane } from './FlowLangEditorPane';
 import { ObjectWorkbenchPane } from './ObjectWorkbenchPane';
 import { OpsSimulatorDrawer } from './OpsSimulatorDrawer';
 import { ScopeAndObjectsSidebar } from './ScopeAndObjectsSidebar';
+import { IconCode, IconImport, IconPanelLeft } from './StudioIcons';
 
 export type RightWorkbenchTab = 'blueprint' | 'conflicts' | 'simulator' | 'flowlang';
 
@@ -28,8 +31,8 @@ export interface RightWorkbenchPaneProps {
   onSaveScopes: (scopes: ScopeItem[]) => void;
   onSaveObject: (obj: BizObjectDraft) => void;
   onSaveOperation: (op: BizOperationDraft) => void;
-  onSaveUISection?: (sec: import('../bizPackStudioTypes').BizUISectionDraft) => void | Promise<void>;
-  onSaveUIView?: (view: import('../bizPackStudioTypes').BizUIViewDraft) => void | Promise<void>;
+  onSaveUISection?: (sec: BizUISectionDraft) => void | Promise<void>;
+  onSaveUIView?: (view: BizUIViewDraft) => void | Promise<void>;
   onResolveConflict: (conflictId: string, decision: ConflictDecision, note: string) => void;
   onCreateObject: (title: string, scopeRef: string) => void;
   onOpenImportModal: () => void;
@@ -46,18 +49,15 @@ function EmptyBlueprintCanvas({
   onCreateQuickObject: () => void;
 }) {
   return (
-    <div className="bp-empty-canvas" data-testid="right-empty-blueprint">
+    <div className="bp-empty-state" data-testid="right-empty-blueprint">
       <h3>业务蓝图将在此实时呈现</h3>
       <p className="muted small">
         在左侧向 AI 助手挂载资料并描述接入需求，识别出的对象、字段、操作规则与冲突会直接落盘并显示在此处。
       </p>
-      <div className="sub-card step-panel" style={{ width: '100%' }}>
-        <div className="muted small">或者随时以手动方式接入（不依赖 AI）：</div>
-        <div className="button-strip" style={{ justifyContent: 'center' }}>
-          <button type="button" className="btn-secondary btn-sm" onClick={onCreateQuickObject}>+ 手动新建对象</button>
-          <button type="button" className="btn-secondary btn-sm" onClick={onOpenImportModal}>手动 / OpenAPI / HAR / curl</button>
-          <button type="button" className="btn-secondary btn-sm" onClick={onOpenDir}>导入前端路由 / 范围树</button>
-        </div>
+      <div className="button-strip" style={{ justifyContent: 'center' }}>
+        <button type="button" className="btn-secondary btn-sm" onClick={onCreateQuickObject}>+ 手动新建对象</button>
+        <button type="button" className="btn-secondary btn-sm" onClick={onOpenImportModal}>导入 OpenAPI / HAR / curl</button>
+        <button type="button" className="btn-secondary btn-sm" onClick={onOpenDir}>导入前端路由 / 范围树</button>
       </div>
     </div>
   );
@@ -73,45 +73,86 @@ export function RightWorkbenchPane({
   const openConflicts = ws.conflicts.filter((c) => c.status === 'open').length;
 
   return (
-    <section className="bp-right-workbench" aria-label="右侧业务工作台">
+    <section className="bp-right-pane" aria-label="右侧业务工作台">
       <div className="bp-right-toolbar">
-        <div className="bp-tab-strip" role="tablist" aria-label="工作台视图切换">
-          <button type="button" className="btn-secondary btn-sm" onClick={onToggleDir} style={{ marginRight: 6 }}>
-            ◧ 目录 · {activeObject ? activeObject.title : `对象(${ws.objects.length})`}
+        <div className="bp-topbar-left">
+          <button
+            type="button"
+            className={`btn-ghost btn-sm ${dirOpen ? 'active' : ''}`}
+            onClick={onToggleDir}
+            title="展开或收起范围树与对象目录"
+          >
+            <IconPanelLeft size={14} />
+            <span>{activeObject ? activeObject.title : `目录 (${ws.objects.length})`}</span>
           </button>
-          <button type="button" role="tab" aria-selected={activeTab === 'blueprint'} className={`bp-tab-btn ${activeTab === 'blueprint' ? 'active' : ''}`} onClick={() => onTabChange('blueprint')}>
-            业务蓝图
-          </button>
-          <button type="button" role="tab" aria-selected={activeTab === 'conflicts'} className={`bp-tab-btn ${activeTab === 'conflicts' ? 'active' : ''}`} onClick={() => onTabChange('conflicts')}>
-            待决冲突 {openConflicts > 0 ? `(${openConflicts})` : '✓'}
-          </button>
-          <button type="button" role="tab" aria-selected={activeTab === 'simulator'} className={`bp-tab-btn ${activeTab === 'simulator' ? 'active' : ''}`} onClick={() => onTabChange('simulator')}>
-            试跑验证
-          </button>
-          <button type="button" role="tab" aria-selected={activeTab === 'flowlang'} className={`bp-tab-btn ${activeTab === 'flowlang' ? 'active' : ''}`} onClick={() => onTabChange('flowlang')}>
-            FlowLang 编排
-          </button>
+
+          <div className="bp-segmented-tabs" role="tablist" aria-label="工作台视图切换">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'blueprint'}
+              className={`bp-tab ${activeTab === 'blueprint' ? 'active' : ''}`}
+              onClick={() => onTabChange('blueprint')}
+            >
+              业务蓝图
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'conflicts'}
+              className={`bp-tab ${activeTab === 'conflicts' ? 'active' : ''}`}
+              onClick={() => onTabChange('conflicts')}
+            >
+              待决冲突 {openConflicts > 0 ? `(${openConflicts})` : '✓'}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'simulator'}
+              className={`bp-tab ${activeTab === 'simulator' ? 'active' : ''}`}
+              onClick={() => onTabChange('simulator')}
+            >
+              试跑验证
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'flowlang'}
+              className={`bp-tab ${activeTab === 'flowlang' ? 'active' : ''}`}
+              onClick={() => onTabChange('flowlang')}
+            >
+              FlowLang 编排
+            </button>
+          </div>
         </div>
 
-        <div className="button-strip">
+        <div className="bp-topbar-right">
           {activeTab === 'blueprint' && activeObject && (
             <button
               type="button"
-              className={showProtocol ? 'btn-sm' : 'btn-secondary btn-sm'}
+              className={showProtocol ? 'btn-secondary btn-sm' : 'btn-ghost btn-sm'}
               onClick={() => setShowProtocol((v) => !v)}
             >
-              {showProtocol ? '✓ 协议详情' : '协议详情'}
+              <IconCode size={13} />
+              <span>{showProtocol ? '协议详情 ✓' : '协议详情'}</span>
             </button>
           )}
-          <button type="button" className="btn-secondary btn-sm" onClick={onOpenImportModal}>
-            手动 / OpenAPI / HAR / curl
+          <button
+            type="button"
+            className="btn-secondary btn-sm"
+            aria-label="手动 / OpenAPI / HAR / curl"
+            title="手动 / OpenAPI / HAR / curl 导入接口"
+            onClick={onOpenImportModal}
+          >
+            <IconImport size={13} />
+            <span>+ 导入接口</span>
           </button>
         </div>
       </div>
 
       <div className="bp-right-body">
         {dirOpen && (
-          <div className="bp-dir-drawer">
+          <div className="bp-catalog-drawer">
             <ScopeAndObjectsSidebar
               scopes={ws.scopes}
               objects={ws.objects}

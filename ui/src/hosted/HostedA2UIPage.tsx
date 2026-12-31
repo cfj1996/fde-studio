@@ -8,6 +8,7 @@ import {
 import '@fde/a2ui-kit/styles.css';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { HostedConfirmCard } from './HostedConfirmCard';
+import { HostedHistoryList } from './HostedHistoryList';
 import {
   HostedDisambiguateCard,
   HostedExecutionBanner,
@@ -104,6 +105,19 @@ function HostedSessionBody({
   const latestConfirmMsg = findLatestMessage(messages, 'confirm_diff');
   const latestReportMsg = findLatestMessage(messages, 'execution_report');
   const latestDisambiguateMsg = findLatestMessage(messages, 'disambiguate');
+  const lastMsg = messages[messages.length - 1] ?? null;
+  const activeConfirmMsg =
+    latestConfirmMsg &&
+    ((!latestConfirmMsg.confirm_executed && !latestConfirmMsg.confirm_superseded) ||
+      lastMsg?.id === latestConfirmMsg.id)
+      ? latestConfirmMsg
+      : null;
+
+  const activeIds = new Set<string>(
+    [latestViewMsg?.id, activeConfirmMsg?.id, latestReportMsg?.id, latestDisambiguateMsg?.id].filter(
+      (id): id is string => Boolean(id),
+    ),
+  );
 
   const handleViewAction = (payload: A2UIViewActionPayload) => {
     void onSendAction({
@@ -151,15 +165,16 @@ function HostedSessionBody({
           />
         </section>
       )}
-      {latestConfirmMsg?.confirm && (
+      {activeConfirmMsg?.confirm && (
         <HostedConfirmCard
-          confirm={latestConfirmMsg.confirm}
-          superseded={latestConfirmMsg.confirm_superseded}
-          executed={latestConfirmMsg.confirm_executed}
-          confirming={confirmingToken === latestConfirmMsg.confirm.confirm_token}
+          confirm={activeConfirmMsg.confirm}
+          superseded={activeConfirmMsg.confirm_superseded}
+          executed={activeConfirmMsg.confirm_executed}
+          confirming={confirmingToken === activeConfirmMsg.confirm.confirm_token}
           onConfirm={onConfirmToken}
         />
       )}
+      <HostedHistoryList messages={messages} excludeIds={activeIds} />
     </>
   );
 }

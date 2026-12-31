@@ -1,7 +1,29 @@
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { CheckCircle2, KeyRound, Layers, Send, ShieldCheck } from 'lucide-react';
-import type { AvailablePack, BizSessionState, OAuthStatus } from '../../api/bizSessionTypes';
+import type { AvailablePack, BizSessionState, OAuthStatus, PackCapabilities } from '../../api/bizSessionTypes';
 import '../../styles/agentAuth.css';
+
+export const DEFAULT_QUICK_PROMPTS: readonly string[] = [
+  '查询数据',
+  '发起业务操作',
+  '查看待审批任务',
+];
+
+export function deriveQuickPrompts(capabilities: PackCapabilities | null): string[] {
+  if (!capabilities?.operations?.length) {
+    return [...DEFAULT_QUICK_PROMPTS];
+  }
+  const seen = new Set<string>();
+  const prompts: string[] = [];
+  for (const op of capabilities.operations) {
+    const title = op.title?.trim();
+    if (!title || seen.has(title)) continue;
+    seen.add(title);
+    prompts.push(title);
+    if (prompts.length >= 3) break;
+  }
+  return prompts.length > 0 ? prompts : [...DEFAULT_QUICK_PROMPTS];
+}
 
 export interface BizAgentTopBarProps {
   session: BizSessionState | null;
@@ -9,6 +31,7 @@ export interface BizAgentTopBarProps {
   packId: string;
   availablePacks: AvailablePack[];
   mobile: boolean;
+  utilitySlot?: ReactNode;
   onSelectPack: (packId: string) => void;
   onToggleDegraded: (nextDegraded: boolean) => void;
   onStartOAuth: () => void;
@@ -21,6 +44,7 @@ export function BizAgentTopBar({
   packId,
   availablePacks,
   mobile,
+  utilitySlot,
   onSelectPack,
   onToggleDegraded,
   onStartOAuth,
@@ -39,7 +63,7 @@ export function BizAgentTopBar({
       : availablePacks;
 
   return (
-    <header className="biz-topbar">
+    <header className="biz-topbar" data-testid="biz-agent-topbar">
       <div className="biz-topbar-left">
         {packOptions.length > 0 ? (
           <select
@@ -75,7 +99,7 @@ export function BizAgentTopBar({
         ) : (
           <span className="biz-pill is-success">
             <ShieldCheck size={13} aria-hidden="true" />
-            OAuth 已连接
+            平台已授权
           </span>
         )}
       </div>
@@ -102,6 +126,12 @@ export function BizAgentTopBar({
             打开草稿表单
           </button>
         )}
+        {utilitySlot && (
+          <>
+            <span className="biz-topbar-divider" aria-hidden="true" />
+            {utilitySlot}
+          </>
+        )}
       </div>
     </header>
   );
@@ -111,6 +141,7 @@ export interface ComposerBarProps {
   draftInput: string;
   busy: boolean;
   showDegradedFinish: boolean;
+  quickPrompts?: readonly string[];
   onChange: (val: string) => void;
   onSubmit: (e: FormEvent) => void;
   onQuickPrompt: (text: string) => void;
@@ -121,15 +152,17 @@ export function ComposerBar({
   draftInput,
   busy,
   showDegradedFinish,
+  quickPrompts = DEFAULT_QUICK_PROMPTS,
   onChange,
   onSubmit,
   onQuickPrompt,
   onFinishDraft,
 }: ComposerBarProps) {
+  const prompts = quickPrompts.length > 0 ? quickPrompts : DEFAULT_QUICK_PROMPTS;
   return (
     <div className="biz-composer-wrap">
-      <div className="biz-quick-starters">
-        {['创建商品并带等级价格', '配置等级价格', '春季外套同名消歧'].map((prompt) => (
+      <div className="biz-quick-starters" data-testid="biz-quick-prompts">
+        {prompts.map((prompt) => (
           <button
             key={prompt}
             type="button"
@@ -152,7 +185,7 @@ export function ComposerBar({
           type="text"
           value={draftInput}
           disabled={busy}
-          placeholder="输入业务指令（如：创建商品并带等级价格 / 把黑卡价改成 158）..."
+          placeholder="输入业务指令，例如查询数据或发起业务操作..."
           onChange={(e) => onChange(e.target.value)}
         />
         <button type="submit" className="biz-btn-primary" disabled={busy || !draftInput.trim()}>

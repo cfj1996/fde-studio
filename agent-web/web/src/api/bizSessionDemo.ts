@@ -181,6 +181,17 @@ export class BizSessionDemoEngine {
   getCapabilities(packId: string): PackCapabilities {
     const st = this.getOAuthStatus(packId);
     if (!st.connected) throw new BizApiError(401, 'oauth_reconnect_required', '业务平台 OAuth 授权已失效，请重新授权');
+    if (packId === 'erp-po') {
+      return {
+        pack_id: packId, version: '0.1.4', slot: 'prod', upstream_user_id: st.upstream_user_id ?? 'erp_emp_007',
+        permission_keys: ['erp:po:read', 'erp:po:write'],
+        operations: [
+          { id: 'erp.po.list', object: 'purchase_order', role: 'read', aspect: 'basic', title: '查询采购单', effect: 'read', read_only: true },
+          { id: 'erp.po.create_draft', object: 'purchase_order', role: 'create', aspect: 'basic', title: '起草采购补货单', effect: 'write' },
+          { id: 'erp.supplier.quote', object: 'supplier', role: 'read', aspect: 'quote', title: '核对供应商报价', effect: 'read', read_only: true },
+        ],
+      };
+    }
     return {
       pack_id: packId, version: '0.2.1', slot: 'candidate', upstream_user_id: st.upstream_user_id ?? 'kp_emp_007',
       permission_keys: ['mall:product:read', 'mall:product:write', 'mall:price:write'],

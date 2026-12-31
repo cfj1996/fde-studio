@@ -411,11 +411,113 @@
   font-size: 14px;
 }
 
+.h5-history-card {
+  gap: 8px;
+}
+
+.h5-history-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: inherit;
+  text-align: left;
+}
+
+.h5-history-chevron {
+  display: inline-flex;
+  align-items: center;
+  color: #64748b;
+}
+
+.h5-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 8px 0 0;
+  border-top: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.h5-history-item {
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.h5-history-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.h5-history-time {
+  font-size: 11px;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+}
+
+.h5-history-summary {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #334155;
+  word-break: break-word;
+}
+
+@media (max-width: 640px) {
+  .h5-shell {
+    padding-bottom: calc(24px + env(safe-area-inset-bottom));
+  }
+
+  .h5-shell .a2ui-form-footer,
+  .h5-shell .h5-confirm-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    margin: 0 -14px -14px;
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    background: rgba(255, 255, 255, 0.95);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border-top: 1px solid #e2e8f0;
+    border-radius: 0 0 12px 12px;
+    box-shadow: 0 -4px 12px rgba(15, 23, 42, 0.06);
+  }
+
+  .h5-shell .a2ui-form-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .h5-shell .a2ui-form-footer .a2ui-btn-primary {
+    width: 100%;
+    min-height: 44px;
+    font-size: 15px;
+    border-radius: 10px;
+  }
+}
+
 @media (max-width: 480px) {
   .h5-container {
     padding: 10px;
   }
   .h5-card {
     padding: 12px;
+  }
+  .h5-shell .a2ui-form-footer,
+  .h5-shell .h5-confirm-footer {
+    margin: 0 -12px -12px;
   }
 }

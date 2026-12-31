@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { A2UIFormPanel, type A2UIViewActionPayload } from '@fde/a2ui-kit';
 import '@fde/a2ui-kit/styles.css';
 import { AlertTriangle, SlidersHorizontal } from 'lucide-react';
 import { BizSessionClient, createBizSessionClient } from '../api/bizSessionClient';
-import type { AvailablePack, BizSessionState, OAuthStatus } from '../api/bizSessionTypes';
-import { BizAgentTopBar, ComposerBar } from '../components/biz/BizAgentBars';
+import type { AvailablePack, BizSessionState, OAuthStatus, PackCapabilities } from '../api/bizSessionTypes';
+import { BizAgentTopBar, ComposerBar, deriveQuickPrompts } from '../components/biz/BizAgentBars';
 import { MessageCardList } from '../components/chat/MessageCardList';
 import { createBizSessionActions, isEmployeeUnauthorized } from './useBizSessionActions';
 import '../styles/bizAgent.css';
@@ -15,6 +15,7 @@ export interface BizAgentViewProps {
   client?: BizSessionClient;
   packId?: string;
   mobileMode?: boolean;
+  utilitySlot?: ReactNode;
   onUnauthorized?: () => void;
 }
 
@@ -76,6 +77,7 @@ function useBizSessionBootstrap(
   packId: string,
   setSession: (s: BizSessionState | null) => void,
   setOAuthStatus: (o: OAuthStatus | null) => void,
+  setCapabilities: (c: PackCapabilities | null) => void,
   setAlertMsg: (msg: string | null) => void,
   onUnauthorized?: () => void,
 ) {
@@ -97,12 +99,14 @@ function useBizSessionBootstrap(
         }
       }
       try {
-        const [status, created] = await Promise.all([
+        const [status, caps, created] = await Promise.all([
           client.getOAuthStatus(packId).catch(() => null),
+          client.getCapabilities(packId).catch(() => null),
           client.createSession({ pack_id: packId }),
         ]);
         if (!active) return;
         if (status) setOAuthStatus(status);
+        setCapabilities(caps);
         setSession(created);
       } catch (err) {
         if (!active) return;
@@ -115,22 +119,31 @@ function useBizSessionBootstrap(
     };
     void run();
     return () => { active = false; };
-  }, [client, packId, setAlertMsg, setOAuthStatus, setSession, onUnauthorized]);
+  }, [client, packId, setAlertMsg, setCapabilities, setOAuthStatus, setSession, onUnauthorized]);
 }
 
-export function BizAgentView({ client: providedClient, packId, mobileMode, onUnauthorized }: BizAgentViewProps) {
+export function BizAgentView({
+  client: providedClient,
+  packId,
+  mobileMode,
+  utilitySlot,
+  onUnauthorized,
+}: BizAgentViewProps) {
   const client = useMemo(() => providedClient ?? createBizSessionClient({ mode: 'auto' }), [providedClient]);
   const mobile = useMobileViewport(mobileMode);
   const { availablePacks, selectedPackId, setSelectedPackId } = useAvailablePacks(client, packId, onUnauthorized);
   const [session, setSession] = useState<BizSessionState | null>(null);
   const [oauthStatus, setOAuthStatus] = useState<OAuthStatus | null>(null);
+  const [capabilities, setCapabilities] = useState<PackCapabilities | null>(null);
   const [draftInput, setDraftInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirmingToken, setConfirmingToken] = useState<string | null>(null);
   const [alertMsg, setAlertMsg] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(true);
 
-  useBizSessionBootstrap(client, selectedPackId, setSession, setOAuthStatus, setAlertMsg, onUnauthorized);
+  useBizSessionBootstrap(
+    client, selectedPackId, setSession, setOAuthStatus, setCapabilities, setAlertMsg, onUnauthorized,
+  );
   const actions = createBizSessionActions({
     client, packId: selectedPackId, session, setSession, setOAuthStatus,
     setAlertMsg, setBusy, setConfirmingToken, setSheetOpen, onUnauthorized,
@@ -141,9 +154,11 @@ export function BizAgentView({ client: providedClient, packId, mobileMode, onUna
     setAlertMsg(null);
     setSession(null);
     setOAuthStatus(null);
+    setCapabilities(null);
     setSelectedPackId(nextPackId);
   };
 
+  const quickPrompts = useMemo(() => deriveQuickPrompts(capabilities), [capabilities]);
   const activeForm = !session?.degraded ? (session?.a2ui_form ?? null) : null;
   const surface = activeForm?.preferred_surface || 'side_panel';
   const showInlineForm = Boolean(activeForm && !mobile && surface === 'inline_card');
@@ -171,7 +186,7 @@ export function BizAgentView({ client: providedClient, packId, mobileMode, onUna
     >
       <BizAgentTopBar
         session={session} oauthStatus={oauthStatus} packId={selectedPackId || FALLBACK_PACK_ID}
-        availablePacks={availablePacks} mobile={mobile}
+        availablePacks={availablePacks} mobile={mobile} utilitySlot={utilitySlot}
         onSelectPack={handleSelectPack}
         onToggleDegraded={(d) => void actions.toggleDegraded(d)}
         onStartOAuth={() => void actions.startOAuth()}
@@ -196,6 +211,7 @@ export function BizAgentView({ client: providedClient, packId, mobileMode, onUna
           </div>
           <ComposerBar
             draftInput={draftInput} busy={busy} showDegradedFinish={showDegradedFinish}
+            quickPrompts={quickPrompts}
             onChange={setDraftInput} onQuickPrompt={(txt) => void actions.runTurn({ content: txt })}
             onFinishDraft={() => void actions.finishDraft()}
             onSubmit={(e) => {

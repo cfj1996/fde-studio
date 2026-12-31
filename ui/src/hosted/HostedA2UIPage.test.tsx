@@ -421,4 +421,90 @@ describe('HostedA2UIPage & HostedSessionApi', () => {
     expect(screen.getByRole('button', { name: '去授权' })).toBeInTheDocument();
     expect(window.location.search).toBe('?pack_id=kp-mall');
   });
+
+  it('collapses earlier session execution records by default and expands them in reverse chronological order on tap', async () => {
+    const user = userEvent.setup();
+    const historySession: HostedSessionState = {
+      session_id: 's-hist',
+      pack_id: 'kp-mall',
+      pack_version: '0.2.1',
+      slot: 'prod',
+      degraded: false,
+      oauth_required: false,
+      messages: [
+        {
+          id: 'msg-c1',
+          role: 'assistant',
+          kind: 'confirm_diff',
+          content: '确认首次创建草稿',
+          created_at: '2026-12-31T09:10:00Z',
+          confirm_executed: true,
+          confirm: {
+            draft_id: 'draft-0',
+            draft_revision: 1,
+            confirm_token: 'tok-old-1',
+            expires_at: '2026-12-31T09:20:00Z',
+            summary_title: '首次创建商品草稿',
+            has_high_risk: false,
+            rows: [],
+          },
+        },
+        {
+          id: 'msg-r1',
+          role: 'assistant',
+          kind: 'execution_report',
+          content: '首次创建商品已入库',
+          created_at: '2026-12-31T09:12:00Z',
+          execution_report: {
+            draft_id: 'draft-0',
+            status: 'succeeded',
+            readback_verified: true,
+            steps: [{ aspect: 'base', op_id: 'product.create', status: 'succeeded', readback_verified: true }],
+          },
+        },
+        {
+          id: 'msg-r2',
+          role: 'assistant',
+          kind: 'execution_report',
+          content: '二次会员价调整完成',
+          created_at: '2026-12-31T10:05:00Z',
+          execution_report: {
+            draft_id: 'draft-1',
+            status: 'succeeded',
+            readback_verified: true,
+            steps: [{ aspect: 'pricing', op_id: 'product.price.batch', status: 'succeeded', readback_verified: true }],
+          },
+        },
+      ],
+    };
+
+    const fetchMock = vi.fn(async () => jsonResponse(historySession));
+    window.history.replaceState({}, '', '/h5/?session_id=s-hist');
+    const api = new HostedSessionApi({ fetchImpl: fetchMock as unknown as typeof fetch });
+
+    render(<HostedA2UIPage api={api} />);
+
+    // Latest execution report is displayed prominently
+    expect(await screen.findByTestId('hosted-execution-report')).toBeInTheDocument();
+    expect(screen.getByText('product.price.batch')).toBeInTheDocument();
+
+    // Earlier history is collapsed by default without cluttering the viewport
+    const toggle = screen.getByTestId('hosted-history-toggle');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('hosted-history-list')).not.toBeInTheDocument();
+    expect(screen.queryByText('首次创建商品已入库')).not.toBeInTheDocument();
+
+    // Expanding shows earlier records in reverse chronological order
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const list = screen.getByTestId('hosted-history-list');
+    const items = list.querySelectorAll('li');
+    expect(items).toHaveLength(2);
+    expect(items[0].textContent).toContain('首次创建商品已入库');
+    expect(items[1].textContent).toContain('首次创建商品草稿');
+
+    // Tapping again collapses cleanly
+    await user.click(toggle);
+    expect(screen.queryByTestId('hosted-history-list')).not.toBeInTheDocument();
+  });
 });

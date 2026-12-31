@@ -218,4 +218,53 @@ describe('BizAgentView dynamic pack list & Agent Web HttpOnly cookie employee au
     const logoutCall = authFetchCalls.find((c) => c.url.endsWith('/auth/logout'));
     expect(logoutCall).toEqual({ url: '/api/v1/auth/logout', method: 'POST', credentials: 'include' });
   });
+
+  it('renders a single unified topbar on biz-agent view with zero PWA badge and i18n nav copy', async () => {
+    const user = userEvent.setup();
+    const workbenchClient = createAgentClient({ mode: 'demo', demoStreamDelayMs: 0 });
+    const bizClient = createBizSessionClient({ mode: 'demo' });
+
+    render(<App client={workbenchClient} bizClient={bizClient} initialView="biz-agent" authMode="demo" />);
+
+    expect(await screen.findByTestId('biz-agent-topbar')).toBeInTheDocument();
+    expect(screen.queryByTestId('agent-topbar')).not.toBeInTheDocument();
+    expect(screen.getByTestId('backend-mode-badge')).toBeInTheDocument();
+    expect(screen.queryByText(/PWA/)).not.toBeInTheDocument();
+
+    // Switching language updates nav label via i18n (no hardcoded Chinese-only copy)
+    expect(screen.getByTestId('nav-biz-agent')).toHaveTextContent('业务对话');
+    await user.click(screen.getByTestId('lang-en-US'));
+    expect(screen.getByTestId('nav-biz-agent')).toHaveTextContent('Business Chat');
+  });
+
+  it('derives quick prompts dynamically from pack capabilities and falls back to neutral generic prompts when unavailable', async () => {
+    const client = createBizSessionClient({ mode: 'demo' });
+    render(<BizAgentView client={client} mobileMode={false} />);
+
+    // kp-mall capabilities -> dynamic prompts (no hardcoded demo phrase)
+    const promptBar = await screen.findByTestId('biz-quick-prompts');
+    await waitFor(() => {
+      expect(promptBar).toHaveTextContent('创建商品');
+      expect(promptBar).toHaveTextContent('配置等级价格');
+    });
+    expect(promptBar).not.toHaveTextContent('春季外套同名消歧');
+
+    // Switch to erp-po -> quick prompts update to erp-po capabilities
+    const switcher = screen.getByLabelText('切换业务能力包') as HTMLSelectElement;
+    fireEvent.change(switcher, { target: { value: 'erp-po' } });
+    await waitFor(() => {
+      expect(promptBar).toHaveTextContent('查询采购单');
+      expect(promptBar).toHaveTextContent('起草采购补货单');
+    });
+
+    // When capabilities are unavailable (e.g., OAuth disconnected), fallback to neutral generic prompts
+    const client2 = createBizSessionClient({ mode: 'demo' });
+    client2.getDemoEngine().simulateOAuth401(true);
+    const { container } = render(<BizAgentView client={client2} packId="kp-mall" mobileMode={false} />);
+    await waitFor(() => {
+      expect(container.textContent).toContain('查询数据');
+      expect(container.textContent).toContain('发起业务操作');
+      expect(container.textContent).toContain('查看待审批任务');
+    });
+  });
 });

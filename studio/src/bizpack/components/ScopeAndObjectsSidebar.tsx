@@ -33,19 +33,19 @@ function RouteImportBox({ onImport, onClose }: RouteImportBoxProps) {
   }
 
   return (
-    <div className="sub-card bp-route-import" aria-label="导入前端路由">
-      <div className="inline-header">
+    <div className="bp-action-row-card" aria-label="导入前端路由">
+      <div className="inline-header" style={{ marginBottom: 0 }}>
         <strong className="small">导入老后台前端路由</strong>
-        <select aria-label="路由格式" value={format} onChange={(e) => setFormat(e.target.value)} style={{ width: 'auto' }}>
+        <select aria-label="路由格式" value={format} onChange={(e) => setFormat(e.target.value)} style={{ width: 'auto', fontSize: 11.5 }}>
           <option value="json">JSON 路由</option>
           <option value="vue">Vue Router</option>
           <option value="react">React Router</option>
         </select>
       </div>
       <textarea rows={3} className="mono" aria-label="路由配置内容" value={content} onChange={(e) => setContent(e.target.value)} />
-      <div className="button-strip top-gap">
+      <div className="button-strip">
         <button type="button" className="btn-sm" disabled={busy} onClick={handleRun}>{busy ? '解析中...' : '解析并写入菜单树'}</button>
-        <button type="button" className="btn-secondary btn-sm" onClick={onClose}>取消</button>
+        <button type="button" className="btn-ghost btn-sm" onClick={onClose}>取消</button>
       </div>
     </div>
   );
@@ -60,23 +60,26 @@ interface ScopeRowProps {
 function ScopeRow({ item, onToggleStatus, onUpdateFallback }: ScopeRowProps) {
   const isIn = item.status === 'in_scope';
   return (
-    <div className="sub-card bp-scope-row" data-testid={`scope-item-${item.id}`}>
-      <div className="inline-header">
-        <div>
-          <strong className="small">{item.menu}</strong>
-          {item.path && <div className="muted small mono">{item.path}</div>}
+    <div className="bp-dir-item" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }} data-testid={`scope-item-${item.id}`}>
+      <div className="inline-header" style={{ marginBottom: 0 }}>
+        <div className="bp-status-row" style={{ minWidth: 0 }}>
+          <span className={`bp-status-dot ${isIn ? 'ok' : 'neutral'}`} aria-hidden="true" />
+          <div style={{ minWidth: 0 }}>
+            <div className="small" style={{ fontWeight: 500 }}>{item.menu}</div>
+            {item.path && <div className="muted small mono" style={{ fontSize: 11 }}>{item.path}</div>}
+          </div>
         </div>
         <button
           type="button"
-          className={`btn-sm ${isIn ? 'btn-secondary' : ''}`}
+          className="btn-ghost btn-sm"
           onClick={() => onToggleStatus(item.id, isIn ? 'out_of_scope' : 'in_scope')}
         >
           {isIn ? '已纳入' : '范围外'}
         </button>
       </div>
       {!isIn && (
-        <label className="small">
-          范围外替代声明
+        <label className="small muted" style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+          <span>范围外替代声明</span>
           <input
             type="text"
             aria-label={`${item.menu} 替代声明`}
@@ -112,18 +115,18 @@ function ObjectListBox({ objects, operations, scopes, selectedObjectId, onSelect
   }
 
   return (
-    <div className="card bp-objects-box">
-      <div className="inline-header">
-        <h3>业务对象（{objects.length}）</h3>
-        <button type="button" className="btn-secondary btn-sm" onClick={() => setAdding((v) => !v)}>+ 新建对象</button>
+    <div className="bp-dir-section">
+      <div className="bp-dir-section-head">
+        <span>业务对象 ({objects.length})</span>
+        <button type="button" className="btn-ghost btn-sm" onClick={() => setAdding((v) => !v)}>+ 新建对象</button>
       </div>
       {adding && (
-        <div className="input-row top-gap">
+        <div className="input-row" style={{ marginBottom: 8 }}>
           <input type="text" placeholder="对象中文名，如：订单" value={title} onChange={(e) => setTitle(e.target.value)} />
           <button type="button" className="btn-sm" onClick={submitObject}>保存</button>
         </div>
       )}
-      <div className="action-list top-gap">
+      <div className="bp-dir-list">
         {objects.map((obj) => {
           const opCount = operations.filter((o) => o.object === obj.id).length;
           const allOk = obj.validation.structureOk && obj.validation.evidenceOk && obj.validation.testedOk;
@@ -131,14 +134,17 @@ function ObjectListBox({ objects, operations, scopes, selectedObjectId, onSelect
             <button
               key={obj.id}
               type="button"
-              className={`stepper-btn ${selectedObjectId === obj.id ? 'active' : ''}`}
+              className={`bp-dir-item ${selectedObjectId === obj.id ? 'active' : ''}`}
               onClick={() => onSelectObject(obj.id)}
             >
-              <div className="inline-header" style={{ width: '100%', marginBottom: 0 }}>
-                <strong>{obj.title}</strong>
-                <span className={`pill ${allOk ? 'pill-ok' : 'pill-warn'}`}>{allOk ? '就绪 ✓' : '待完善'}</span>
+              <div style={{ minWidth: 0, textAlign: 'left' }}>
+                <div className="bp-status-row">
+                  <span className={`bp-status-dot ${allOk ? 'ok' : 'warn'}`} aria-hidden="true" />
+                  <strong className="small">{obj.title}</strong>
+                </div>
+                <div className="muted small mono" style={{ fontSize: 11, marginTop: 2 }}>{obj.id} · {opCount} 操作</div>
               </div>
-              <span className="muted small mono">{obj.id} · {opCount} 操作</span>
+              <span className="muted small" style={{ fontSize: 11 }}>{allOk ? '就绪' : '待完善'}</span>
             </button>
           );
         })}
@@ -180,30 +186,7 @@ export function ScopeAndObjectsSidebar({
   }
 
   return (
-    <aside className="step-panel bp-left-sidebar" aria-label="菜单范围树与业务对象">
-      <div className="card">
-        <div className="inline-header">
-          <h3>老后台菜单范围树</h3>
-          <span className="pill pill-info">已接入 {inCount}/{scopes.length}</span>
-        </div>
-        <div className="button-strip">
-          <button type="button" className="btn-secondary btn-sm" onClick={() => setShowImport((v) => !v)}>导入路由</button>
-          <button type="button" className="btn-secondary btn-sm" onClick={() => setShowManual((v) => !v)}>+ 手动添加</button>
-        </div>
-        {showImport && <RouteImportBox onImport={handleRouteImport} onClose={() => setShowImport(false)} />}
-        {showManual && (
-          <div className="input-row top-gap">
-            <input type="text" placeholder="菜单路径，如：商品管理/分类" value={newMenu} onChange={(e) => setNewMenu(e.target.value)} />
-            <button type="button" className="btn-sm" onClick={handleManualAdd}>添加</button>
-          </div>
-        )}
-        <div className="action-list top-gap">
-          {scopes.map((item) => (
-            <ScopeRow key={item.id} item={item} onToggleStatus={handleToggleStatus} onUpdateFallback={handleUpdateFallback} />
-          ))}
-        </div>
-      </div>
-
+    <aside className="step-panel" aria-label="菜单范围树与业务对象">
       <ObjectListBox
         objects={objects}
         operations={operations}
@@ -212,6 +195,28 @@ export function ScopeAndObjectsSidebar({
         onSelectObject={onSelectObject}
         onCreateObject={onCreateObject}
       />
+
+      <div className="bp-dir-section">
+        <div className="bp-dir-section-head">
+          <span>老后台菜单范围 ({inCount}/{scopes.length})</span>
+          <div className="button-strip" style={{ gap: 2 }}>
+            <button type="button" className="btn-ghost btn-sm" onClick={() => setShowImport((v) => !v)}>导入路由</button>
+            <button type="button" className="btn-ghost btn-sm" onClick={() => setShowManual((v) => !v)}>+ 添加</button>
+          </div>
+        </div>
+        {showImport && <RouteImportBox onImport={handleRouteImport} onClose={() => setShowImport(false)} />}
+        {showManual && (
+          <div className="input-row" style={{ marginBottom: 8 }}>
+            <input type="text" placeholder="菜单路径，如：商品管理/分类" value={newMenu} onChange={(e) => setNewMenu(e.target.value)} />
+            <button type="button" className="btn-sm" onClick={handleManualAdd}>添加</button>
+          </div>
+        )}
+        <div className="bp-dir-list">
+          {scopes.map((item) => (
+            <ScopeRow key={item.id} item={item} onToggleStatus={handleToggleStatus} onUpdateFallback={handleUpdateFallback} />
+          ))}
+        </div>
+      </div>
     </aside>
   );
 }

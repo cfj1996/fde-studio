@@ -18,12 +18,15 @@ export interface AgentNavRailProps {
   onSelectView: (view: WorkbenchViewId) => void;
 }
 
-export interface AgentTopBarProps {
-  activeView: WorkbenchViewId;
+export interface AgentUtilityControlsProps {
   backendMode: 'live' | 'demo';
   authUser?: AgentAuthUser | null;
   loggingOut?: boolean;
   onLogout?: () => void;
+}
+
+export interface AgentTopBarProps extends AgentUtilityControlsProps {
+  activeView: WorkbenchViewId;
 }
 
 export function resolveInitialView(explicit?: WorkbenchViewId): WorkbenchViewId {
@@ -74,7 +77,7 @@ export function AgentNavRail({
           onClick={() => onSelectView('biz-agent')}
           data-testid="nav-biz-agent"
         >
-          <span className="wb-nav-label"><MessageSquareText size={16} />业务对话</span>
+          <span className="wb-nav-label"><MessageSquareText size={16} />{t('shell.nav.bizAgent')}</span>
         </button>
 
         <button
@@ -114,6 +117,50 @@ export function AgentNavRail({
   );
 }
 
+export function AgentUtilityControls({
+  backendMode,
+  authUser,
+  loggingOut = false,
+  onLogout,
+}: AgentUtilityControlsProps) {
+  const { locale, setLocale, t } = useI18n();
+  return (
+    <div className="wb-row">
+      {authUser && (
+        <div className="wb-auth-bar" data-testid="auth-topbar-controls">
+          <span className="wb-badge wb-badge-success" data-testid="auth-user-badge">
+            <UserCheck size={12} aria-hidden="true" />
+            {authUser.display_name}
+          </span>
+          {onLogout && (
+            <button
+              type="button"
+              className="wb-logout-btn"
+              disabled={loggingOut}
+              onClick={onLogout}
+              data-testid="auth-logout-btn"
+            >
+              <LogOut size={12} aria-hidden="true" />
+              <span>{loggingOut ? t('shell.auth.loggingOut') : t('shell.auth.logout')}</span>
+            </button>
+          )}
+        </div>
+      )}
+      <span className="wb-badge wb-badge-neutral" data-testid="backend-mode-badge">
+        {backendMode === 'live' ? t('shell.backendLive') : t('shell.backendDemo')}
+      </span>
+      <div className="wb-lang-switch" role="group" aria-label={t('common.switchLanguage')} data-testid="lang-switcher">
+        <button type="button" className="wb-lang-btn" aria-pressed={locale === 'zh-CN'} onClick={() => setLocale('zh-CN')} data-testid="lang-zh-CN">
+          {t('common.langZh')}
+        </button>
+        <button type="button" className="wb-lang-btn" aria-pressed={locale === 'en-US'} onClick={() => setLocale('en-US')} data-testid="lang-en-US">
+          {t('common.langEn')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function AgentTopBar({
   activeView,
   backendMode,
@@ -121,54 +168,26 @@ export function AgentTopBar({
   loggingOut = false,
   onLogout,
 }: AgentTopBarProps) {
-  const { locale, setLocale, t } = useI18n();
+  const { t } = useI18n();
   const headerInfo =
     activeView === 'biz-agent'
-      ? { title: '业务对话', subtitle: '会话主线 · A2UI 多块合表 · 确认门禁与 OAuth 授权' }
+      ? { title: t('view.bizAgent.title'), subtitle: t('view.bizAgent.subtitle') }
       : activeView === 'automations'
         ? { title: t('view.automations.title'), subtitle: t('view.automations.subtitle') }
         : { title: t('view.imChannels.title'), subtitle: t('view.imChannels.subtitle') };
 
   return (
-    <header className="wb-topbar">
+    <header className="wb-topbar" data-testid="agent-topbar">
       <div>
         <h1 className="wb-topbar-title">{headerInfo.title}</h1>
         <div className="wb-muted">{headerInfo.subtitle}</div>
       </div>
-      <div className="wb-row">
-        {authUser && (
-          <div className="wb-auth-bar" data-testid="auth-topbar-controls">
-            <span className="wb-badge wb-badge-success" data-testid="auth-user-badge">
-              <UserCheck size={12} aria-hidden="true" />
-              {authUser.display_name}
-            </span>
-            {onLogout && (
-              <button
-                type="button"
-                className="wb-logout-btn"
-                disabled={loggingOut}
-                onClick={onLogout}
-                data-testid="auth-logout-btn"
-              >
-                <LogOut size={12} aria-hidden="true" />
-                <span>{loggingOut ? '退出中...' : '退出登录'}</span>
-              </button>
-            )}
-          </div>
-        )}
-        <span className="wb-badge wb-badge-neutral" data-testid="backend-mode-badge">
-          {backendMode === 'live' ? t('shell.backendLive') : t('shell.backendDemo')}
-        </span>
-        <span className="wb-badge wb-badge-info">{t('shell.pwaBadge')}</span>
-        <div className="wb-lang-switch" role="group" aria-label={t('common.switchLanguage')} data-testid="lang-switcher">
-          <button type="button" className="wb-lang-btn" aria-pressed={locale === 'zh-CN'} onClick={() => setLocale('zh-CN')} data-testid="lang-zh-CN">
-            {t('common.langZh')}
-          </button>
-          <button type="button" className="wb-lang-btn" aria-pressed={locale === 'en-US'} onClick={() => setLocale('en-US')} data-testid="lang-en-US">
-            {t('common.langEn')}
-          </button>
-        </div>
-      </div>
+      <AgentUtilityControls
+        backendMode={backendMode}
+        authUser={authUser}
+        loggingOut={loggingOut}
+        onLogout={onLogout}
+      />
     </header>
   );
 }
