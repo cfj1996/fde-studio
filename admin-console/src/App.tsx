@@ -1,58 +1,28 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Activity, PowerOff, Server } from 'lucide-react';
 import {
-  Activity,
-  BookOpen,
-  Cable,
-  ClipboardCheck,
-  PackageCheck,
-  PowerOff,
-  Server,
-  UserPlus,
-  Users,
-} from 'lucide-react';
+  createBizRuntimeClient,
+  type BizRuntimeClient,
+} from './api/bizRuntimeClient';
 import {
   createControlClient,
   type ControlPlaneClient,
 } from './api/controlClient';
 import type { HubStatusSummaryDTO } from './api/types';
+import {
+  HubSidebarNav,
+  HubWorkspaceContent,
+  readHubTabFromHash,
+  type WorkspaceTab,
+} from './components/HubTabRouter';
 import { EnvBadge } from './components/StatusBadges';
 import { LanguageSwitcher, useI18n } from './i18n';
-import { ConnectorsPage } from './pages/ConnectorsPage';
-import { PacksPage } from './pages/PacksPage';
-import { IdentityOpsPage } from './pages/IdentityOpsPage';
-import { AuditKillSwitchPage } from './pages/AuditKillSwitchPage';
-import { SubmissionsReviewPage } from './pages/SubmissionsReviewPage';
-import { KnowledgeBasePage } from './pages/KnowledgeBasePage';
-import { AccountsPage } from './pages/AccountsPage';
 import { AcceptInvitePage } from './pages/AcceptInvitePage';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 
-export type WorkspaceTab =
-  | 'connectors'
-  | 'submissions'
-  | 'packs'
-  | 'knowledge'
-  | 'identity'
-  | 'accounts'
-  | 'audit';
-
-const VALID_HUB_TABS: WorkspaceTab[] = [
-  'connectors',
-  'submissions',
-  'packs',
-  'knowledge',
-  'identity',
-  'accounts',
-  'audit',
-];
-
-function readHubTabFromHash(fallback: WorkspaceTab): WorkspaceTab {
-  if (typeof window === 'undefined') return fallback;
-  const raw = window.location.hash.replace(/^#\/?/, '').split('?')[0] as WorkspaceTab;
-  return VALID_HUB_TABS.includes(raw) ? raw : fallback;
-}
+export type { WorkspaceTab };
 
 // Single-flight refresh promise prevents React 19 StrictMode double-mount from triggering RT replay revocation.
 let hubRefreshInFlight: Promise<{ access_token?: string } | null> | null = null;
@@ -74,14 +44,35 @@ function refreshHubSessionOnce() {
   return hubRefreshInFlight;
 }
 
+function parseAuthLinkParams() {
+  if (typeof window === 'undefined') {
+    return { inviteParams: null, regParams: null, resetParams: null };
+  }
+  const sp = new URLSearchParams(window.location.search);
+  const token = sp.get('token');
+  const inviteId = sp.get('invite_id');
+  const regId = sp.get('reg_id');
+  const resetId = sp.get('reset_id');
+  return {
+    inviteParams:
+      inviteId && token
+        ? { inviteId, token, tenantId: sp.get('tenant_id') ?? undefined }
+        : null,
+    regParams: regId && token ? { regId, token } : null,
+    resetParams: resetId && token ? { resetId, token } : null,
+  };
+}
+
 export interface AppProps {
   client?: ControlPlaneClient;
+  bizClient?: BizRuntimeClient;
   initialTab?: WorkspaceTab;
   requireLogin?: boolean;
 }
 
 export function App({
   client: injectedClient,
+  bizClient: injectedBizClient,
   initialTab = 'connectors',
   requireLogin = !injectedClient,
 }: AppProps) {
@@ -100,16 +91,30 @@ export function App({
     email?: string;
   } | null>(null);
   const { t } = useI18n();
+
+  const controlBaseUrl = import.meta.env.VITE_HUB_CONTROL_URL ?? '/hub/api';
+  const defaultMode = import.meta.env.VITE_HUB_CONTROL_MODE === 'live' ? 'live' : 'demo';
+
   const client = useMemo(
     () =>
       injectedClient ??
       createControlClient({
-        baseUrl: import.meta.env.VITE_HUB_CONTROL_URL ?? '/hub/api',
-        mode: import.meta.env.VITE_HUB_CONTROL_MODE === 'live' ? 'live' : 'demo',
+        baseUrl: controlBaseUrl,
+        mode: defaultMode,
         fallbackToDemoOnNetworkError: true,
         initialHubEnv: 'prod',
       }),
-    [injectedClient],
+    [injectedClient, controlBaseUrl, defaultMode],
+  );
+
+  const bizClient = useMemo(
+    () =>
+      injectedBizClient ??
+      createBizRuntimeClient({
+        baseUrl: controlBaseUrl,
+        mode: client.getMode(),
+      }),
+    [injectedBizClient, controlBaseUrl, client],
   );
 
   const [activeTab, setActiveTabState] = useState<WorkspaceTab>(() =>
@@ -128,8 +133,17 @@ export function App({
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, [initialTab]);
+
   const [status, setStatus] = useState<HubStatusSummaryDTO | null>(null);
   const [mode, setMode] = useState<'live' | 'demo'>(client.getMode());
+
+  useEffect(() => {
+    if (injectedBizClient) return;
+    bizClient.configure({
+      mode,
+      accessToken: authToken === 'bypass' ? null : authToken,
+    });
+  }, [bizClient, injectedBizClient, mode, authToken]);
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -152,41 +166,7 @@ export function App({
     void refreshStatus();
   };
 
-  // Detect one-time invite link: ?invite_id=...&token=...
-  const inviteParams = useMemo(() => {
-    if (typeof window === 'undefined') return null;
-    const sp = new URLSearchParams(window.location.search);
-    const inviteId = sp.get('invite_id');
-    const token = sp.get('token');
-    if (inviteId && token) {
-      return { inviteId, token, tenantId: sp.get('tenant_id') ?? undefined };
-    }
-    return null;
-  }, []);
-
-  // Detect one-time enterprise registration link: ?reg_id=...&token=...
-  const regParams = useMemo(() => {
-    if (typeof window === 'undefined') return null;
-    const sp = new URLSearchParams(window.location.search);
-    const regId = sp.get('reg_id');
-    const token = sp.get('token');
-    if (regId && token) {
-      return { regId, token };
-    }
-    return null;
-  }, []);
-
-  // Detect one-time password reset link: ?reset_id=...&token=...
-  const resetParams = useMemo(() => {
-    if (typeof window === 'undefined') return null;
-    const sp = new URLSearchParams(window.location.search);
-    const resetId = sp.get('reset_id');
-    const token = sp.get('token');
-    if (resetId && token) {
-      return { resetId, token };
-    }
-    return null;
-  }, []);
+  const { inviteParams, regParams, resetParams } = useMemo(parseAuthLinkParams, []);
 
   useEffect(() => {
     if (
@@ -214,7 +194,17 @@ export function App({
     return () => {
       cancelled = true;
     };
-  }, [client, requireLogin, inviteParams, inviteDismissed, regParams, regDismissed, resetParams, resetDismissed, showRegister]);
+  }, [
+    client,
+    requireLogin,
+    inviteParams,
+    inviteDismissed,
+    regParams,
+    regDismissed,
+    resetParams,
+    resetDismissed,
+    showRegister,
+  ]);
 
   if (resetParams && !resetDismissed) {
     return (
@@ -223,9 +213,7 @@ export function App({
         token={resetParams.token}
         onDone={(info) => {
           window.history.replaceState({}, '', window.location.pathname);
-          if (info) {
-            setLoginPrefill({ tenantId: info.tenantId, email: info.email });
-          }
+          if (info) setLoginPrefill({ tenantId: info.tenantId, email: info.email });
           setResetDismissed(true);
         }}
       />
@@ -238,9 +226,7 @@ export function App({
         initialRegId={regParams && !regDismissed ? regParams.regId : undefined}
         initialToken={regParams && !regDismissed ? regParams.token : undefined}
         onBackToLogin={() => {
-          if (regParams) {
-            window.history.replaceState({}, '', window.location.pathname);
-          }
+          if (regParams) window.history.replaceState({}, '', window.location.pathname);
           setRegDismissed(true);
           setShowRegister(false);
         }}
@@ -257,10 +243,7 @@ export function App({
         onDone={(activated) => {
           window.history.replaceState({}, '', window.location.pathname);
           if (activated) {
-            setLoginPrefill({
-              tenantId: activated.tenantId,
-              email: activated.email,
-            });
+            setLoginPrefill({ tenantId: activated.tenantId, email: activated.email });
           }
           setInviteDismissed(true);
         }}
@@ -268,9 +251,7 @@ export function App({
     );
   }
 
-  if (requireLogin && !sessionChecked && !isDemoSession) {
-    return null;
-  }
+  if (requireLogin && !sessionChecked && !isDemoSession) return null;
 
   if (requireLogin && !authToken && !isDemoSession) {
     return (
@@ -296,7 +277,6 @@ export function App({
 
   return (
     <div className="console-shell">
-      {/* Left Sidebar Navigation */}
       <aside className="sidebar" aria-label={t('app.nav.aria')}>
         <div className="sidebar-brand">
           <img
@@ -312,92 +292,7 @@ export function App({
           </div>
         </div>
 
-        <nav className="sidebar-nav">
-          <button
-            type="button"
-            className={`nav-item ${activeTab === 'connectors' ? 'active' : ''}`}
-            onClick={() => setActiveTab('connectors')}
-            aria-current={activeTab === 'connectors' ? 'page' : undefined}
-          >
-            <Cable size={16} />
-            <span>{t('app.nav.connectors')}</span>
-            {status && status.openCircuitBreakers > 0 && (
-              <span className="nav-badge danger" title={t('app.nav.connectors.cbTooltip')}>
-                {t('app.nav.connectors.cbBadge', { count: status.openCircuitBreakers })}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            className={`nav-item ${activeTab === 'submissions' ? 'active' : ''}`}
-            onClick={() => setActiveTab('submissions')}
-            aria-current={activeTab === 'submissions' ? 'page' : undefined}
-          >
-            <ClipboardCheck size={16} />
-            <span>{t('app.nav.submissions')}</span>
-            {status && (status.pendingSubmissions ?? 0) > 0 && (
-              <span className="nav-badge warn" title={t('app.nav.submissions.pendingTooltip')}>
-                {status.pendingSubmissions}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            className={`nav-item ${activeTab === 'packs' ? 'active' : ''}`}
-            onClick={() => setActiveTab('packs')}
-            aria-current={activeTab === 'packs' ? 'page' : undefined}
-          >
-            <PackageCheck size={16} />
-            <span>{t('app.nav.packs')}</span>
-          </button>
-
-          <button
-            type="button"
-            className={`nav-item ${activeTab === 'knowledge' ? 'active' : ''}`}
-            onClick={() => setActiveTab('knowledge')}
-            aria-current={activeTab === 'knowledge' ? 'page' : undefined}
-          >
-            <BookOpen size={16} />
-            <span>{t('app.nav.knowledge')}</span>
-          </button>
-
-          <button
-            type="button"
-            className={`nav-item ${activeTab === 'accounts' ? 'active' : ''}`}
-            onClick={() => setActiveTab('accounts')}
-            aria-current={activeTab === 'accounts' ? 'page' : undefined}
-          >
-            <UserPlus size={16} />
-            <span>账号与邀请</span>
-          </button>
-
-          <button
-            type="button"
-            className={`nav-item ${activeTab === 'identity' ? 'active' : ''}`}
-            onClick={() => setActiveTab('identity')}
-            aria-current={activeTab === 'identity' ? 'page' : undefined}
-          >
-            <Users size={16} />
-            <span>{t('app.nav.identity')}</span>
-          </button>
-
-          <button
-            type="button"
-            className={`nav-item ${activeTab === 'audit' ? 'active' : ''}`}
-            onClick={() => setActiveTab('audit')}
-            aria-current={activeTab === 'audit' ? 'page' : undefined}
-          >
-            <PowerOff size={16} />
-            <span>{t('app.nav.audit')}</span>
-            {status && (status.lockedManualReviews > 0 || status.activeKillSwitches > 0) && (
-              <span className="nav-badge danger">
-                {status.lockedManualReviews + status.activeKillSwitches}
-              </span>
-            )}
-          </button>
-        </nav>
+        <HubSidebarNav activeTab={activeTab} status={status} onSelectTab={setActiveTab} />
 
         <div className="sidebar-footer">
           <div>
@@ -412,14 +307,12 @@ export function App({
         </div>
       </aside>
 
-      {/* Main Workspace Area */}
       <div className="main-area">
         <header className="topbar" aria-label={t('app.topbar.aria')}>
           <div className="topbar-left">
             {status ? (
               <>
                 <EnvBadge env={status.hubEnv} labelPrefix={t('app.topbar.envPrefix')} />
-
                 <span
                   className={`badge ${
                     status.healthyPermissionProviders === status.totalPermissionProviders
@@ -434,7 +327,6 @@ export function App({
                     total: status.totalPermissionProviders,
                   })}
                 </span>
-
                 <span
                   className={`badge ${
                     status.openCircuitBreakers > 0 ? 'badge-danger' : 'badge-ok'
@@ -446,7 +338,6 @@ export function App({
                     ? t('app.topbar.cbOpen', { count: status.openCircuitBreakers })
                     : t('app.topbar.cbClosed')}
                 </span>
-
                 {status.activeKillSwitches > 0 && (
                   <span className="badge badge-danger" data-testid="topbar-active-killswitches">
                     <PowerOff size={12} />
@@ -464,42 +355,20 @@ export function App({
             <span className="badge badge-neutral" data-testid="topbar-connection-mode">
               {mode === 'live' ? t('app.topbar.apiLive') : t('app.topbar.apiDemo')}
             </span>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={handleToggleConnectionMode}
-            >
+            <button type="button" className="btn btn-sm" onClick={handleToggleConnectionMode}>
               {mode === 'demo' ? t('app.topbar.switchToLive') : t('app.topbar.switchToDemo')}
             </button>
           </div>
         </header>
 
-        <main className="workspace-body">
-          {activeTab === 'connectors' && (
-            <ConnectorsPage client={client} onDataMutated={refreshStatus} />
-          )}
-          {activeTab === 'submissions' && (
-            <SubmissionsReviewPage client={client} onDataMutated={refreshStatus} />
-          )}
-          {activeTab === 'packs' && (
-            <PacksPage client={client} onDataMutated={refreshStatus} />
-          )}
-          {activeTab === 'knowledge' && (
-            <KnowledgeBasePage client={client} onDataMutated={refreshStatus} />
-          )}
-          {activeTab === 'accounts' && (
-            <AccountsPage
-              accessToken={authToken === 'bypass' ? null : authToken}
-              mode={mode}
-            />
-          )}
-          {activeTab === 'identity' && (
-            <IdentityOpsPage client={client} onDataMutated={refreshStatus} />
-          )}
-          {activeTab === 'audit' && (
-            <AuditKillSwitchPage client={client} onDataMutated={refreshStatus} />
-          )}
-        </main>
+        <HubWorkspaceContent
+          activeTab={activeTab}
+          client={client}
+          bizClient={bizClient}
+          authToken={authToken}
+          mode={mode}
+          onDataMutated={refreshStatus}
+        />
       </div>
     </div>
   );

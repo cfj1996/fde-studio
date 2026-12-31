@@ -61,6 +61,10 @@ func (a *App) buildMux() http.Handler {
 	mux.Handle("/assets/widgets/", controlHandler)
 	mux.Handle("GET /metrics", controlHandler)
 
+	if a.BizRuntime != nil {
+		a.BizRuntime.RegisterRoutes(mux)
+	}
+
 	if adminDir := strings.TrimSpace(a.Config.StaticAdminDir); adminDir != "" {
 		mux.Handle("/admin/", http.StripPrefix("/admin/", spaFileServer(adminDir)))
 		mux.Handle("/hub/", http.StripPrefix("/hub/", spaFileServer(adminDir)))
