@@ -93,6 +93,8 @@ const (
 	TokFlow         TokenKind = "flow"
 	TokInputs       TokenKind = "inputs"
 	TokFetch        TokenKind = "fetch"
+	TokParallel     TokenKind = "parallel"
+	TokLet          TokenKind = "let"
 	TokView         TokenKind = "view"
 	TokRules        TokenKind = "rules"
 	TokOutput       TokenKind = "output"
@@ -117,6 +119,9 @@ const (
 	TokAsc          TokenKind = "asc"
 	TokDesc         TokenKind = "desc"
 	TokTake         TokenKind = "take"
+	TokSkip         TokenKind = "skip"
+	TokGroupBy      TokenKind = "group_by"
+	TokFlatten      TokenKind = "flatten"
 	TokIn           TokenKind = "in"
 	TokTrue         TokenKind = "true"
 	TokFalse        TokenKind = "false"
@@ -140,6 +145,8 @@ var keywords = map[string]TokenKind{
 	"flow":           TokFlow,
 	"inputs":         TokInputs,
 	"fetch":          TokFetch,
+	"parallel":       TokParallel,
+	"let":            TokLet,
 	"view":           TokView,
 	"rules":          TokRules,
 	"output":         TokOutput,
@@ -164,6 +171,9 @@ var keywords = map[string]TokenKind{
 	"asc":            TokAsc,
 	"desc":           TokDesc,
 	"take":           TokTake,
+	"skip":           TokSkip,
+	"group_by":       TokGroupBy,
+	"flatten":        TokFlatten,
 	"in":             TokIn,
 	"true":           TokTrue,
 	"false":          TokFalse,

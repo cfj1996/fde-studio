@@ -122,11 +122,42 @@ type FnDecl struct {
 type FlowDecl struct {
 	Name        string
 	Inputs      []FieldDecl
+	Steps       []FlowStep
 	Fetches     []FetchDecl
 	Views       []ViewDecl
 	Rules       []RuleDecl
 	Output      *OutputDecl
 	Commit      *CommitDecl
+	Doc         string
+	Annotations []AnnotationSpec
+	Span        Span
+}
+
+// FlowStep represents one ordered step in a flow body: fetch, parallel, let, or view.
+type FlowStep struct {
+	Kind     string // "fetch" | "parallel" | "let" | "view"
+	Fetch    *FetchDecl
+	Parallel *ParallelDecl
+	Let      *LetDecl
+	View     *ViewDecl
+}
+
+// ParallelDecl declares an explicit concurrent fetch group with bounded concurrency, timeout, and error mode.
+type ParallelDecl struct {
+	Concurrency int
+	TimeoutMs   int
+	OnError     string // "" | "fail_fast" | "settle"
+	Fetches     []FetchDecl
+	Doc         string
+	Annotations []AnnotationSpec
+	Span        Span
+}
+
+// LetDecl declares an immutable intermediate binding (let x = expr) or sequential scoped summary block (let x { ... }).
+type LetDecl struct {
+	ID          string
+	Expr        Expr
+	Fields      []ObjectField
 	Doc         string
 	Annotations []AnnotationSpec
 	Span        Span
@@ -260,6 +291,23 @@ type TakeClause struct {
 	Span  Span
 }
 
+type SkipClause struct {
+	Count Expr
+	Span  Span
+}
+
+type GroupByClause struct {
+	KeyPath []string
+	Fields  *ObjectLitExpr
+	Span    Span
+}
+
+type FlattenClause struct {
+	FieldPath []string
+	Alias     string
+	Span      Span
+}
+
 func (c *WhereClause) clauseNode()    {}
 func (c *WhereClause) GetSpan() Span  { return c.Span }
 func (c *AttachClause) clauseNode()   {}
@@ -274,10 +322,18 @@ func (c *DistinctClause) clauseNode() {}
 func (c *DistinctClause) GetSpan() Span {
 	return c.Span
 }
-func (c *SortClause) clauseNode()   {}
-func (c *SortClause) GetSpan() Span { return c.Span }
-func (c *TakeClause) clauseNode()   {}
-func (c *TakeClause) GetSpan() Span { return c.Span }
+func (c *SortClause) clauseNode()    {}
+func (c *SortClause) GetSpan() Span  { return c.Span }
+func (c *TakeClause) clauseNode()    {}
+func (c *TakeClause) GetSpan() Span  { return c.Span }
+func (c *SkipClause) clauseNode()    {}
+func (c *SkipClause) GetSpan() Span  { return c.Span }
+func (c *GroupByClause) clauseNode() {}
+func (c *GroupByClause) GetSpan() Span {
+	return c.Span
+}
+func (c *FlattenClause) clauseNode()   {}
+func (c *FlattenClause) GetSpan() Span { return c.Span }
 
 // Expr represents a pure expression AST node (zero I/O, non-Turing-complete).
 type Expr interface {

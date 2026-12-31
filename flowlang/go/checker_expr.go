@@ -333,6 +333,12 @@ func (fc *flowChecker) inferCall(c *CallExpr, scope *exprScope) *Type {
 	}
 	if bf, ok := fc.builtins.Lookup(c.Name); ok {
 		fc.usedFeatures["builtin."+c.Name] = true
+		if bf.Manifest != nil {
+			if fc.usedExternFuncs == nil {
+				fc.usedExternFuncs = make(map[string]FuncManifest)
+			}
+			fc.usedExternFuncs[bf.Name] = *bf.Manifest
+		}
 		if len(argTypes) < bf.MinArgs || (bf.MaxArgs >= 0 && len(argTypes) > bf.MaxArgs) {
 			fc.diags = append(fc.diags, newErrorDiag(CodeTypeMismatch, c.Span, fmt.Sprintf("builtin %s expects %d..%d args, got %d", c.Name, bf.MinArgs, bf.MaxArgs, len(argTypes)), ""))
 			return AnyType()

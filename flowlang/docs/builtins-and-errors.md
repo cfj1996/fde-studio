@@ -16,43 +16,67 @@
 | `bool(x)` | `(any) -> bool` | 转为布尔值 |
 | `coalesce(a, b, ...)` | `(T?, ...) -> T` | 返回首个非 `null` 参数；若存在非空实参则静态收窄返回类型为非空 `T` |
 
-### 1.2 集合与长度检查
+### 1.2 集合聚合与操作
 
 | 函数 | 签名 | 说明 |
 | --- | --- | --- |
 | `size(x)` / `len(x)` | `(string \| list<T> \| map) -> int` | 返回长度（要求接收者非空） |
 | `is_empty(x)` | `(any) -> bool` | 为 `null`、空串、空列表或空对象时返回 `true` |
-| `first(xs)` | `(list<T>) -> T?` | 返回列表首元素，空列表返回 `null` |
+| `first(xs)` / `last(xs)` | `(list<T>) -> T?` | 返回首/尾元素，空列表返回 `null` |
 | `contains(c, item)` | `(string, string) -> bool` 或 `(list<T>, T) -> bool` | 字符串包含子串，或列表包含元素 |
 | `join(xs, sep)` | `(list<string>, string) -> string` | 拼接字符串列表 |
+| `sum(xs)` | `(list<int \| decimal>) -> int \| decimal` | 数值列表求和（空列表返回 `0`；可空元素需先 `compact(xs)`） |
+| `avg(xs)` | `(list<int \| decimal>) -> decimal?` | 精确十进制均值，空列表返回 `null` |
+| `min_of(xs)` / `max_of(xs)` | `(list<int \| decimal \| string>) -> T?` | 列表最小/最大值，空列表返回 `null` |
+| `slice(xs, start, end)` | `(list<T>, int, int) -> list<T>` | 安全区间切片（自动钳位不越界） |
+| `compact(xs)` | `(list<T?>) -> list<T>` | 过滤 `null` 并将元素静态收窄为非空 `T` |
+| `unique(xs)` | `(list<T>) -> list<T>` | 保序去重 |
+| `concat(xs, ys)` | `(list<T>, list<T>) -> list<T>` | 不可变拼接两个列表 |
+| `flatten(xs)` | `(list<list<T>>) -> list<T>` | 一层展平嵌套列表 |
+| `reverse(xs)` | `(list<T>) -> list<T>` | 不可变反转列表 |
 
-### 1.3 字符串处理
+### 1.3 字符串与对象处理
 
 | 函数 | 签名 | 说明 |
 | --- | --- | --- |
-| `trim(s)` | `(string) -> string` | 去除首尾空白 |
-| `lower(s)` | `(string) -> string` | 转小写 |
-| `upper(s)` | `(string) -> string` | 转大写 |
-| `starts_with(s, prefix)` | `(string, string) -> bool` | 前缀判断 |
-| `ends_with(s, suffix)` | `(string, string) -> bool` | 后缀判断 |
+| `trim(s)` / `lower(s)` / `upper(s)` | `(string) -> string` | 去空白 / 转小写 / 转大写 |
+| `starts_with(s, prefix)` / `ends_with(s, suffix)` | `(string, string) -> bool` | 前缀 / 后缀判断 |
 | `split(s, sep)` | `(string, string) -> list<string>` | 按分隔符拆分 |
+| `replace(s, old, new)` | `(string, string, string) -> string` | 全量替换（带 1 MiB 输出上限防内存放大） |
+| `substring(s, start, length)` | `(string, int, int) -> string` | 按 Unicode 字符（rune）安全截取，兼容中文 |
+| `pad_left(s, width, pad)` / `pad_right(s, width, pad)` | `(string, int, string) -> string` | 左/右填充至目标字符宽度（上限 1024） |
+| `keys(obj)` | `(object \| map) -> list<string>` | 返回按字典序确定性排序的键列表 |
+| `values(obj)` | `(object \| map) -> list<any>` | 按排序键顺序返回值列表 |
+| `merge(a, b)` | `(object \| map, object \| map) -> object \| map` | 不可变浅合并（`b` 覆盖 `a`） |
+| `pick(obj, keys)` | `(object \| map, list<string>) -> map<string, any>` | 按键白名单投影子对象 |
+| `get(obj, key, defaultVal)` | `(object? \| map?, string, T) -> T` | 安全动态取键，缺键或 `null` 时返回默认值 |
 
-### 1.4 数值计算
+### 1.4 数值计算与确定性 UTC 日期时间
 
 | 函数 | 签名 | 说明 |
 | --- | --- | --- |
 | `abs(n)` | `(int \| decimal) -> int \| decimal` | 绝对值 |
 | `round(n, scale)` | `(int \| decimal, int) -> decimal` | 按指定小数位四舍五入（遵循 `CheckPolicy.DecimalRounding`） |
-| `min(a, b)` | `(num, num) -> num` | 两数较小值（任一为 `decimal` 则返回 `decimal`） |
-| `max(a, b)` | `(num, num) -> num` | 两数较大值 |
+| `floor(n)` / `ceil(n)` | `(int \| decimal) -> int` | 精确十进制向下/向上取整（兼容负数，零浮点误差） |
+| `min(a, b)` / `max(a, b)` | `(num, num) -> num` | 两数较小/较大值 |
+| `clamp(n, lo, hi)` | `(num, num, num) -> num` | 将数值限制在 `[lo, hi]` 闭区间内 |
+| `date_parse(s)` | `(string) -> string` | 解析 RFC3339 / `YYYY-MM-DD` / `YYYY-MM-DD HH:MM:SS` 为标准 UTC RFC3339 |
+| `date_format(ts, pattern)` | `(string, string) -> string` | 格式化日期（支持 `YYYY`/`MM`/`DD`/`HH`/`mm`/`ss` 或 `"RFC3339"`） |
+| `date_add(ts, amount, unit)` | `(string, int, string) -> string` | UTC 日期加减（`seconds`/`minutes`/`hours`/`days`/`months`/`years`） |
+| `date_diff(a, b, unit)` | `(string, string, string) -> int` | 计算 `a - b` 整差值（`seconds`/`minutes`/`hours`/`days`） |
+| `date_truncate(ts, unit)` | `(string, string) -> string` | 按 UTC 截断至 `hour`/`day`/`month`/`year` 起点 |
+| `date_is_before(a, b)` | `(string, string) -> bool` | 精确比较时间戳 `a < b` |
 
-### 1.5 安全脱敏（清除污点 `ClearsTaint: true`）
+### 1.5 正则校验与安全脱敏（清除污点 `ClearsTaint: true`）
 
 | 函数 | 签名 | 说明 |
 | --- | --- | --- |
-| `mask(s)` | `(string?) -> string` | 通用掩码脱敏，并清除 `@pii` / `@confidential` 污点标记 |
-| `mask_phone(s)` | `(string?) -> string` | 手机号脱敏（如 `138****8000`），清除污点 |
-| `mask_email(s)` | `(string?) -> string` | 邮箱脱敏，清除污点 |
+| `matches(s, pattern)` | `(string, string) -> bool` | RE2 线性时间正则匹配（杜绝 ReDoS，模式上限 256 字符、输入上限 64 KiB） |
+| `mask(s)` | `(string?) -> string` | 通用掩码脱敏，清除 `@pii` / `@confidential` 污点 |
+| `mask_phone(s)` | `(string?) -> string` | 手机号脱敏（`138****8000`），清除污点 |
+| `mask_email(s)` | `(string?) -> string` | 邮箱脱敏（`a***@domain`），清除污点 |
+| `mask_id_card(s)` | `(string?) -> string` | 身份证号脱敏（保留前 3 后 4 位），清除污点 |
+| `mask_bank_card(s)` | `(string?) -> string` | 银行卡号脱敏（`6222 **** **** 1234`），清除污点 |
 
 ### 1.6 特殊语法形式（非普通函数）
 
@@ -62,6 +86,8 @@
   - `xs.exists(item, bool_expr)` → `bool`
   - `xs.filter(item, bool_expr)` → `list<T>`
   - `xs.map(item, expr)` → `list<U>`
+  - `xs.find(item, bool_expr)` → `T?`（命中首条或返回 `null`）
+  - `xs.count(item, bool_expr)` → `int`（统计满足条件的条数）
 
 ---
 

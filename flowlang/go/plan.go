@@ -290,6 +290,10 @@ func visitClauseExprs(cl Clause, fn func(Expr)) {
 		}
 	case *TakeClause:
 		fn(c.Count)
+	case *SkipClause:
+		fn(c.Count)
+	case *GroupByClause:
+		fn(c.Fields)
 	}
 }
 
@@ -325,6 +329,11 @@ func collectCallNames(e Expr, onCall func(string)) {
 		for _, f := range n.Fields {
 			collectCallNames(f.Val, onCall)
 		}
+	case *HasExpr:
+		collectCallNames(n.Target, onCall)
+	case *ListCompExpr:
+		collectCallNames(n.List, onCall)
+		collectCallNames(n.Body, onCall)
 	}
 }
 

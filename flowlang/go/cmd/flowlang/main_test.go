@@ -102,4 +102,44 @@ flow list_orders {
 			t.Fatalf("unexpected protocol output: %s", out.String())
 		}
 	})
+
+	t.Run("check supports .fn library and --extern-funcs manifest", func(t *testing.T) {
+		fnPath := filepath.Join(dir, "math.fn")
+		manifestPath := filepath.Join(dir, "platform-funcs.json")
+		encFlowPath := filepath.Join(dir, "enc.flow")
+
+		if err := os.WriteFile(fnPath, []byte("fn double_fen(fen: int) -> int = fen * 2\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		manifestJSON := `[{"name":"encrypt_id","params":["string"],"return":"string","clears_taint":true,"version":"1.0.0"}]`
+		if err := os.WriteFile(manifestPath, []byte(manifestJSON), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		encFlow := `
+import shop from "./shop.api"
+import math from "./math.fn"
+/// 测试外部平台加密与共享 .fn 函数
+flow enc_orders {
+  fetch orders = shop.orders.list { with {} }
+  output orders {
+    derive {
+      id_cipher: encrypt_id(id)
+      doubled: double_fen(amount_fen)
+    }
+  }
+}
+`
+		if err := os.WriteFile(encFlowPath, []byte(encFlow), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"check", fnPath}, strings.NewReader(""), &out, &errBuf); code != 0 {
+			t.Fatalf("check .fn failed (%d): %s %s", code, out.String(), errBuf.String())
+		}
+		out.Reset()
+		if code := run([]string{"check", "--extern-funcs", manifestPath, encFlowPath}, strings.NewReader(""), &out, &errBuf); code != 0 {
+			t.Fatalf("check --extern-funcs failed (%d): %s %s", code, out.String(), errBuf.String())
+		}
+	})
 }

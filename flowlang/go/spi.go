@@ -129,13 +129,14 @@ type AuditSink interface {
 
 // BuiltinFunc is a pure, deterministic host-extensible function with static signature and cost.
 type BuiltinFunc struct {
-	Name         string
-	MinArgs      int
-	MaxArgs      int // -1 for variadic
-	ClearsTaint  bool
-	CheckTypes   func(argTypes []*Type) (*Type, error)
-	Eval         func(ctx *EvalContext, args []Value) (Value, error)
-	CostPerCall  int64
+	Name        string
+	MinArgs     int
+	MaxArgs     int // -1 for variadic
+	ClearsTaint bool
+	CheckTypes  func(argTypes []*Type) (*Type, error)
+	Eval        func(ctx *EvalContext, args []Value) (Value, error)
+	CostPerCall int64
+	Manifest    *FuncManifest
 }
 
 // BuiltinRegistry looks up built-in or host-registered pure functions.

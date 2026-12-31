@@ -106,13 +106,13 @@ flow <flow_name> {
     <field>[?]: <Type> [= <default>]
   }
 
-  fetch <id> = <endpoint_id> {
+  fetch <id> = <endpoint_id> {           // 默认按书写顺序串行执行（所见即所得）
     with { <param>: <expr>, ... }        // 传给端点的入参
     when: <bool_expr>                    // 可选：条件跳过
     on_error: fail | null                // 可选：失败降级策略（默认 fail）
     paginate { max_pages: 10 }           // 可选：有界分页（必须设上限）
-    for_each_batch {                     // 可选：有界批量拉取（自动去空）
-      from: <upstream_fetch_id>
+    for_each_batch {                     // 可选：有界批量拉取（from 支持前序 fetch / view / let 列表）
+      from: <upstream_list_id>
       pick: <field.path>
       distinct: true
       batch_size: 50
@@ -123,7 +123,21 @@ flow <flow_name> {
     transform { <clauses...> }           // 可选：行级变换子句
   }
 
-  view <id> = <source_id> {              // 纯内存声明式视图（零 I/O）
+  parallel {                             // 显式并发块：块内只读 fetch 并发执行，禁止同级互相引用
+    concurrency: 3                       // 可选：最大并发度上限（0 表示按分支数并发）
+    timeout_ms: 2000                     // 可选：并行块整体超时（毫秒）
+    on_error: fail_fast | settle         // 可选：fail_fast 立即取消其余分支（默认）；settle 失败分支降级为 null（类型自动变为 T?）
+    fetch <id_a> = <ep_a> { with { ... } }
+    fetch <id_b> = <ep_b> { with { ... } }
+  }
+
+  let <id> = <expr>                      // 形式 A：单值中间绑定（零 I/O）
+  let <scope_name> {                     // 形式 B：局部作用域汇总对象（块内字段按顺序求值，后续字段可引用前面字段，外部仅暴露 scope_name）
+    <field_1>: <expr_1>
+    <field_2>: <expr_using_field_1>
+  }
+
+  view <id> = <source_id> {              // 纯内存声明式视图（零 I/O），可与 fetch / parallel / let 任意交错编排
     <clauses...>
   }
 
@@ -145,20 +159,25 @@ flow <flow_name> {
 }
 ```
 
+> **执行顺序（所见即所得）**：`flow` 内的 `fetch`、`parallel`、`let`、`view` **严格按从上到下的声明顺序依次执行**，天然保护脆弱的传统 ERP/CRM 接口不被意外打并发。仅当显式包裹在 `parallel { ... }` 块内时，其中的只读 `fetch` 才会并发执行，并受 `concurrency` / `timeout_ms` / `on_error` 治理。
+
 ### 5.1 视图与变换子句（Clauses）
 
-在 `view`、`fetch.transform` 或 `output <src> { ... }` 内，可用以下 9 个声明式子句（按书写顺序依次生效）：
+在 `view`、`fetch.transform` 或 `output <src> { ... }` 内，可用以下 12 个声明式子句（按书写顺序依次生效）：
 
 | 子句 | 语法 | 说明 |
 | --- | --- | --- |
 | `where` | `where <bool_expr>` | 行过滤（行字段可直接裸写，也可用 `row.field`；访问流程入参用 `input.xxx`） |
 | `attach` | `attach <target> on <left_path> == <right_path> as <alias>` | 左关联单条（`1:0..1`），未命中为 `null`（类型 `Target?`） |
 | `attach_many` | `attach_many <target> on <left_path> == <right_path> as <alias>` | 左关联多条（`1:N`），未命中为空列表 `list<Target>` |
+| `flatten` | `flatten <list_field.path> as <alias>` | 将行内的 `list<T>` 展平为多行，每行新增字段 `<alias>: T`（受行与扇出预算限制） |
+| `group_by` | `group_by <key.path> { <out>: <agg_expr>, ... }` | 按键分组聚合（保持首次出现顺序），块内可用 `key` 与 `group: list<Row>`，输出自动含分组键与聚合字段 |
 | `derive` | `derive { <new_field>: <expr>, ... }` | 追加/覆写派生字段 |
 | `select` | `select { <out_field>: <expr>, ... }` | 白名单投影重塑行结构 |
 | `omit` | `omit [field_a, nested.field_b]` | 剔除字段（常用于消除 `@pii`/`@confidential` 污点） |
 | `distinct` | `distinct` 或 `distinct by <field.path>` | 去重 |
 | `sort` | `sort <expr> asc\|desc, ...` | 多键确定性排序（默认 `asc`） |
+| `skip` | `skip <int_expr>` | 跳过前 N 条（配合 `take` 实现内存分页切片） |
 | `take` | `take <int_expr>` | 截取前 N 条 |
 
 > 保留命名空间：`input`（流程入参）、`fetch`（上游拉取结果）、`batch`（`for_each_batch` 当前批次列表）、`row`（当前行），不可被裸字段名遮蔽。
@@ -168,7 +187,7 @@ flow <flow_name> {
 
 ## 6. 纯表达式语法（Expressions）
 
-支持于 `fn` 函数体、`with`、`when`、`where`、`derive`、`select`、`rules.check`、`output` 及独立表达式求值：
+支持于 `fn` 函数体、`with`、`when`、`where`、`derive`、`select`、`group_by`、`rules.check`、`output` 及独立表达式求值：
 
 - **字面量**：`null`、`true`、`false`、`123`（64-bit `int`）、`12.50`（精确 `decimal`）、`"text"`、`[a, b]`、`{ k: v }`
 - **运算符优先级（由低到高）**：
@@ -180,5 +199,5 @@ flow <flow_name> {
   6. 加减：`+` `-`
   7. 乘除取模：`*` `/` `%`（`int / int` 或涉及 `decimal` 按 `CheckPolicy` 精度做十进制运算）
   8. 一元：`!` `-`
-  9. 后缀：`obj.field`、`obj?.field`（可空安全访问）、`list[i]`、`list.all(x, cond)`、`list.exists(x, cond)`、`list.filter(x, cond)`、`list.map(x, expr)`
+  9. 后缀：`obj.field`、`obj?.field`（可空安全访问）、`list[i]`、`list.all(x, cond)`、`list.exists(x, cond)`、`list.filter(x, cond)`、`list.map(x, expr)`、`list.find(x, cond)`、`list.count(x, cond)`
 - **字段存在性判断**：`has(a.b.c)`（永不抛空解引用错误，返回 `bool`）。

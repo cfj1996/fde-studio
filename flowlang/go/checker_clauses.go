@@ -16,12 +16,15 @@ func (fc *flowChecker) baseFlowVars() StaticEnv {
 	for k, t := range fc.viewTypes {
 		vars[k] = t
 	}
+	for k, t := range fc.letTypes {
+		vars[k] = t
+	}
 	return vars
 }
 
 func (fc *flowChecker) checkFetch(fd FetchDecl) {
 	fc.diags = append(fc.diags, validateAnnotations(fd.Annotations, AnnTargetField, nil, fc.annotations)...)
-	if _, dup := fc.fetchTypes[fd.ID]; dup {
+	if fc.isFlowSymbolTaken(fd.ID) {
 		fc.diags = append(fc.diags, newErrorDiag(CodeSymbolDuplicate, fd.Span, fmt.Sprintf("duplicate fetch %q", fd.ID), ""))
 		return
 	}
@@ -93,7 +96,7 @@ func (fc *flowChecker) checkForEachBatch(fd FetchDecl) *Type {
 	if fb.OnOverflow != "" && fb.OnOverflow != "error" && fb.OnOverflow != "truncate" {
 		fc.diags = append(fc.diags, newErrorDiag(CodeTypeMismatch, fb.Span, fmt.Sprintf("invalid on_overflow %q (expected error or truncate)", fb.OnOverflow), ""))
 	}
-	srcType, ok := fc.fetchTypes[fb.From]
+	srcType, ok := fc.lookupSourceType(fb.From)
 	if !ok {
 		fc.diags = append(fc.diags, newErrorDiag(CodeSymbolUndefined, fb.Span, fmt.Sprintf("for_each_batch source %q not found", fb.From), ""))
 		return AnyType()
@@ -150,7 +153,7 @@ func (fc *flowChecker) checkFetchTransform(fd FetchDecl, outType *Type) *Type {
 }
 
 func (fc *flowChecker) checkView(vd ViewDecl) {
-	if _, dup := fc.viewTypes[vd.ID]; dup {
+	if fc.isFlowSymbolTaken(vd.ID) {
 		fc.diags = append(fc.diags, newErrorDiag(CodeSymbolDuplicate, vd.Span, fmt.Sprintf("duplicate view %q", vd.ID), ""))
 		return
 	}
@@ -227,6 +230,16 @@ func (fc *flowChecker) checkClauses(rowType *Type, clauses []Clause) *Type {
 			if r := CheckAssignable(tt, IntType()); r == AssignMismatch || r == AssignNullableViolation {
 				fc.diags = append(fc.diags, newErrorDiag(CodeTypeMismatch, c.Count.GetSpan(), fmt.Sprintf("take expects int, got %s", tt.String()), ""))
 			}
+		case *SkipClause:
+			fc.usedFeatures["clause.skip"] = true
+			fc.checkSkipClause(c, scope)
+		case *GroupByClause:
+			fc.usedFeatures["clause.group_by"] = true
+			cur = fc.checkGroupByClause(cur, c, scope)
+			narrowed = make(map[string]bool)
+		case *FlattenClause:
+			fc.usedFeatures["clause.flatten"] = true
+			cur = fc.checkFlattenClause(cur, c)
 		}
 	}
 	return cur
@@ -411,6 +424,9 @@ func (fc *flowChecker) recordTaintExposure(span Span, path string, sens Sensitiv
 
 func (fc *flowChecker) lookupSourceType(name string) (*Type, bool) {
 	if t, ok := fc.viewTypes[name]; ok {
+		return t, true
+	}
+	if t, ok := fc.letTypes[name]; ok {
 		return t, true
 	}
 	if t, ok := fc.fetchTypes[name]; ok {

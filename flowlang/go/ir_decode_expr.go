@@ -62,6 +62,15 @@ func irMapToClause(m map[string]any) (Clause, error) {
 	case "take":
 		e, err := irToExpr(m["count"])
 		return &TakeClause{Count: e}, err
+	case "skip":
+		e, err := irToExpr(m["count"])
+		return &SkipClause{Count: e}, err
+	case "group_by":
+		e, err := irToExpr(m["fields"])
+		obj, _ := e.(*ObjectLitExpr)
+		return &GroupByClause{KeyPath: asIRStringSlice(m["key"]), Fields: obj}, err
+	case "flatten":
+		return &FlattenClause{FieldPath: asIRStringSlice(m["field"]), Alias: asIRString(m["as"])}, nil
 	default:
 		return nil, fmt.Errorf("flowlang: unknown FlowIR clause op %q", asIRString(m["op"]))
 	}

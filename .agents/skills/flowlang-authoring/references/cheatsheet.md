@@ -44,16 +44,31 @@ flow my_flow {
     page_size: int = 50
   }
 
-  fetch orders = erp.orders.list {
-    with { status: "paid", page_size: input.page_size }
-    when: input.page_size > 0      // optional
-    on_error: fail                 // fail | null
-    paginate { max_pages: 10 }     // bounded!
+  // Steps (fetch / parallel / let / view) run strictly top-to-bottom.
+  // Use parallel { ... } to run independent read fetches concurrently:
+  parallel {
+    concurrency: 2                  // optional cap
+    timeout_ms: 2000                // optional block timeout
+    on_error: fail_fast             // fail_fast (default) | settle (marks branches T?)
+    fetch orders = erp.orders.list {
+      with { status: "paid", page_size: input.page_size }
+      when: input.page_size > 0      // optional
+      on_error: fail                 // fail | null
+      paginate { max_pages: 10 }     // bounded!
+    }
+    fetch stores = erp.stores.all { with {} }
   }
 
-  fetch stores = erp.stores.batch {
+  // Scoped sequential summary (inner fields can reference earlier fields; outer sees only `summary`):
+  let summary {
+    gross_fen: sum(orders.items.map(o, o.amount_fen))
+    high_val:  gross_fen > 100000
+  }
+  let store_ids = unique(orders.items.map(o, o.store_id))
+
+  fetch store_detail = erp.stores.batch {
     for_each_batch {
-      from: orders
+      from: orders                   // accepts any earlier fetch / view / let list
       pick: store_id
       distinct: true
       batch_size: 50
@@ -74,9 +89,12 @@ flow my_flow {
       phone_masked: mask_phone(phone)
     }
     omit [cost_fen, phone]
+    // flatten lines as line
+    // group_by store_id { cnt: size(group), total: sum(group.map(r, r.amount_fen)) }
     // select { id: id, yuan: yuan }
     // distinct by id
     sort yuan desc, id asc
+    skip 0
     take input.page_size
   }
 
@@ -105,9 +123,11 @@ flow my_flow {
 ## Builtin Pure Functions & Expressions
 
 - **Cast / Null**: `string(x)`, `int(x)`, `decimal(x)`, `bool(x)`, `coalesce(a, b, ...)`, `a ?? b`, `obj?.field`, `has(a.b.c)`
-- **Collections**: `size(x)` / `len(x)`, `is_empty(x)`, `first(xs)`, `contains(c, item)`, `join(xs, sep)`
-- **Comprehensions** (bounded, non-null receiver): `xs.all(x, cond)`, `xs.exists(x, cond)`, `xs.filter(x, cond)`, `xs.map(x, expr)`
-- **Strings**: `trim(s)`, `lower(s)`, `upper(s)`, `starts_with(s, p)`, `ends_with(s, p)`, `split(s, sep)`
-- **Numbers**: `abs(n)`, `round(n, scale)`, `min(a, b)`, `max(a, b)`
-- **Sanitizers (clear taint)**: `mask(s)`, `mask_phone(s)`, `mask_email(s)`
+- **Collections**: `size(x)` / `len(x)`, `is_empty(x)`, `first(xs)`, `last(xs)`, `contains(c, item)`, `join(xs, sep)`, `sum(xs)`, `avg(xs)`, `min_of(xs)`, `max_of(xs)`, `slice(xs, start, end)`, `compact(xs)`, `unique(xs)`, `concat(xs, ys)`, `flatten(xs)`, `reverse(xs)`
+- **Comprehensions** (bounded, non-null receiver): `xs.all(x, cond)`, `xs.exists(x, cond)`, `xs.filter(x, cond)`, `xs.map(x, expr)`, `xs.find(x, cond)`, `xs.count(x, cond)`
+- **Strings**: `trim(s)`, `lower(s)`, `upper(s)`, `starts_with(s, p)`, `ends_with(s, p)`, `split(s, sep)`, `replace(s, old, new)`, `substring(s, start, len)`, `pad_left(s, w, ch)`, `pad_right(s, w, ch)`
+- **Objects**: `keys(obj)`, `values(obj)`, `merge(a, b)`, `pick(obj, keys)`, `get(obj, key, default)`
+- **Numbers**: `abs(n)`, `round(n, scale)`, `floor(n)`, `ceil(n)`, `min(a, b)`, `max(a, b)`, `clamp(n, lo, hi)`
+- **Dates (UTC)**: `date_parse(s)`, `date_format(ts, pat)`, `date_add(ts, n, unit)`, `date_diff(a, b, unit)`, `date_truncate(ts, unit)`, `date_is_before(a, b)`
+- **Security & Sanitizers (clear taint)**: `matches(s, re2_pat)`, `mask(s)`, `mask_phone(s)`, `mask_email(s)`, `mask_id_card(s)`, `mask_bank_card(s)`
 - **Reserved namespaces**: `input`, `fetch`, `batch`, `row`

@@ -21,6 +21,7 @@ type CheckedFlow struct {
 	fnTaintFlows    map[string][]bool // whether return depends on param[i] taint
 	outputType      *Type
 	usedEndpoints   map[string]*EndpointSpec
+	usedExternFuncs map[string]FuncManifest
 	usedFeatures    map[string]bool
 	taintTraces     []TaintTrace
 	dynamicWarnings []Diagnostic
@@ -35,23 +36,25 @@ type CheckedExpr struct {
 }
 
 type flowChecker struct {
-	file          *FlowFile
-	catalog       EndpointCatalog
-	policy        CheckPolicy
-	builtins      BuiltinRegistry
-	annotations   AnnotationRegistry
-	localTypes    map[string]*ObjectType
-	funcs         map[string]FnDecl
-	fnParamTypes  map[string][]ParamTypeSpec
-	fnReturnTypes map[string]*Type
-	fnTaintFlows  map[string][]bool
-	inputType     *ObjectType
-	fetchTypes    map[string]*Type
-	viewTypes     map[string]*Type
-	usedEndpoints map[string]*EndpointSpec
-	usedFeatures  map[string]bool
-	taintTraces   []TaintTrace
-	diags         []Diagnostic
+	file            *FlowFile
+	catalog         EndpointCatalog
+	policy          CheckPolicy
+	builtins        BuiltinRegistry
+	annotations     AnnotationRegistry
+	localTypes      map[string]*ObjectType
+	funcs           map[string]FnDecl
+	fnParamTypes    map[string][]ParamTypeSpec
+	fnReturnTypes   map[string]*Type
+	fnTaintFlows    map[string][]bool
+	inputType       *ObjectType
+	fetchTypes      map[string]*Type
+	viewTypes       map[string]*Type
+	letTypes        map[string]*Type
+	usedEndpoints   map[string]*EndpointSpec
+	usedExternFuncs map[string]FuncManifest
+	usedFeatures    map[string]bool
+	taintTraces     []TaintTrace
+	diags           []Diagnostic
 }
 
 // CheckFlow performs complete zero-network syntax/semantic/type/security validation on file.
@@ -64,8 +67,8 @@ func CheckFlow(file *FlowFile, opts CheckOptions) (*CheckedFlow, []Diagnostic) {
 		return nil, []Diagnostic{newErrorDiag(CodePolicyInvalid, file.Flow.Span, err.Error(), "")}
 	}
 	annReg := compositeAnnotationRegistry{primary: opts.Annotations, fallback: DefaultAnnotations()}
-	cat, impDiags := loadImportedCatalog(file, opts.Catalog, opts.SourceLoader, annReg)
-	fc := newFlowChecker(file, cat, policy, opts.Builtins, annReg, impDiags)
+	cat, resolvedFile, impDiags := loadImportedSources(file, opts.Catalog, opts.SourceLoader, annReg)
+	fc := newFlowChecker(resolvedFile, cat, policy, opts.Builtins, annReg, impDiags)
 
 	fc.checkASTBudget()
 	fc.checkLocalTypes()
@@ -73,44 +76,40 @@ func CheckFlow(file *FlowFile, opts CheckOptions) (*CheckedFlow, []Diagnostic) {
 	fc.checkFlowAnnotationsAndDocs()
 	fc.checkInputs()
 
-	stages, cycle := buildFetchDAGStages(file.Flow.Fetches)
-	if len(cycle) > 0 {
-		fc.diags = append(fc.diags, newErrorDiag(CodeCycleDAG, file.Flow.Span, fmt.Sprintf("cyclic dependency among fetch nodes: %s", strings.Join(cycle, " -> ")), "break the circular fetch dependency"))
+	if _, cycle := buildFetchDAGStages(resolvedFile.Flow.Fetches); len(cycle) > 0 {
+		fc.diags = append(fc.diags, newErrorDiag(CodeCycleDAG, resolvedFile.Flow.Span, fmt.Sprintf("cyclic dependency among fetch nodes: %s", strings.Join(cycle, " -> ")), "break the circular fetch dependency"))
 		return nil, fc.diags
 	}
-	outType := fc.checkFlowBody(stages)
+	steps := normalizeFlowSteps(resolvedFile.Flow)
+	stages := buildExplicitFetchStages(steps)
+	outType := fc.checkFlowBody(steps, stages)
 	return fc.buildCheckedFlow(stages, outType), fc.diags
 }
 
 func newFlowChecker(file *FlowFile, cat EndpointCatalog, policy CheckPolicy, builtins BuiltinRegistry, annReg AnnotationRegistry, impDiags []Diagnostic) *flowChecker {
 	return &flowChecker{
-		file:          file,
-		catalog:       cat,
-		policy:        policy,
-		builtins:      compositeBuiltinRegistry{primary: builtins, fallback: DefaultBuiltins()},
-		annotations:   annReg,
-		localTypes:    make(map[string]*ObjectType),
-		funcs:         make(map[string]FnDecl, len(file.Functions)),
-		fnParamTypes:  make(map[string][]ParamTypeSpec, len(file.Functions)),
-		fnReturnTypes: make(map[string]*Type, len(file.Functions)),
-		fnTaintFlows:  make(map[string][]bool, len(file.Functions)),
-		fetchTypes:    make(map[string]*Type),
-		viewTypes:     make(map[string]*Type),
-		usedEndpoints: make(map[string]*EndpointSpec),
-		usedFeatures:  make(map[string]bool),
-		diags:         impDiags,
+		file:            file,
+		catalog:         cat,
+		policy:          policy,
+		builtins:        compositeBuiltinRegistry{primary: builtins, fallback: DefaultBuiltins()},
+		annotations:     annReg,
+		localTypes:      make(map[string]*ObjectType),
+		funcs:           make(map[string]FnDecl, len(file.Functions)),
+		fnParamTypes:    make(map[string][]ParamTypeSpec, len(file.Functions)),
+		fnReturnTypes:   make(map[string]*Type, len(file.Functions)),
+		fnTaintFlows:    make(map[string][]bool, len(file.Functions)),
+		fetchTypes:      make(map[string]*Type),
+		viewTypes:       make(map[string]*Type),
+		letTypes:        make(map[string]*Type),
+		usedEndpoints:   make(map[string]*EndpointSpec),
+		usedExternFuncs: make(map[string]FuncManifest),
+		usedFeatures:    make(map[string]bool),
+		diags:           impDiags,
 	}
 }
 
-func (fc *flowChecker) checkFlowBody(stages [][]FetchDecl) *Type {
-	for _, stage := range stages {
-		for _, fd := range stage {
-			fc.checkFetch(fd)
-		}
-	}
-	for _, vd := range fc.file.Flow.Views {
-		fc.checkView(vd)
-	}
+func (fc *flowChecker) checkFlowBody(steps []FlowStep, stages [][]FetchDecl) *Type {
+	fc.checkOrderedSteps(steps)
 	for _, rd := range fc.file.Flow.Rules {
 		fc.checkRule(rd)
 	}
@@ -150,6 +149,7 @@ func (fc *flowChecker) buildCheckedFlow(stages [][]FetchDecl, outType *Type) *Ch
 		fnTaintFlows:    fc.fnTaintFlows,
 		outputType:      outType,
 		usedEndpoints:   fc.usedEndpoints,
+		usedExternFuncs: fc.usedExternFuncs,
 		usedFeatures:    fc.usedFeatures,
 		taintTraces:     fc.taintTraces,
 		dynamicWarnings: dynWarns,
@@ -163,10 +163,11 @@ func CheckExpr(expr Expr, env StaticEnv, expected *Type, opts ExprCheckOptions) 
 		return nil, []Diagnostic{newErrorDiag(CodePolicyInvalid, spanOf(expr, Span{}), err.Error(), "")}
 	}
 	fc := &flowChecker{
-		policy:       policy,
-		builtins:     compositeBuiltinRegistry{primary: opts.Builtins, fallback: DefaultBuiltins()},
-		annotations:  DefaultAnnotations(),
-		usedFeatures: make(map[string]bool),
+		policy:          policy,
+		builtins:        compositeBuiltinRegistry{primary: opts.Builtins, fallback: DefaultBuiltins()},
+		annotations:     DefaultAnnotations(),
+		usedExternFuncs: make(map[string]FuncManifest),
+		usedFeatures:    make(map[string]bool),
 	}
 	nodes, depth := measureExpr(expr)
 	if nodes > policy.MaxASTNodes {
@@ -190,9 +191,11 @@ func CheckExpr(expr Expr, env StaticEnv, expected *Type, opts ExprCheckOptions) 
 	return &CheckedExpr{expr: expr, env: env, outType: outType, policy: policy}, fc.diags
 }
 
-func loadImportedCatalog(file *FlowFile, base EndpointCatalog, loader SourceLoader, annReg AnnotationRegistry) (EndpointCatalog, []Diagnostic) {
+func loadImportedSources(file *FlowFile, base EndpointCatalog, loader SourceLoader, annReg AnnotationRegistry) (EndpointCatalog, *FlowFile, []Diagnostic) {
 	var diags []Diagnostic
 	var apiFiles []*APIFile
+	var importedTypes []TypeDecl
+	var importedFuncs []FnDecl
 	seenPaths := make(map[string]bool)
 	for _, imp := range file.Imports {
 		clean, err := sanitizeImportPath(imp.Path)
@@ -205,7 +208,7 @@ func loadImportedCatalog(file *FlowFile, base EndpointCatalog, loader SourceLoad
 		}
 		seenPaths[clean] = true
 		if loader == nil {
-			if base != nil {
+			if base != nil && !strings.HasSuffix(clean, ".fn") {
 				continue
 			}
 			diags = append(diags, newErrorDiag(CodeImportInvalid, imp.Span, fmt.Sprintf("cannot resolve import %q without SourceLoader", imp.Path), "configure CheckOptions.SourceLoader or pre-build CheckOptions.Catalog"))
@@ -216,24 +219,44 @@ func loadImportedCatalog(file *FlowFile, base EndpointCatalog, loader SourceLoad
 			diags = append(diags, newErrorDiag(CodeImportInvalid, imp.Span, err.Error(), ""))
 			continue
 		}
+		if strings.HasSuffix(clean, ".fn") {
+			lib, pDiags := ParseFnLib(fname, src)
+			diags = append(diags, pDiags...)
+			if lib != nil {
+				importedTypes = append(importedTypes, lib.Types...)
+				importedFuncs = append(importedFuncs, lib.Functions...)
+			}
+			continue
+		}
 		af, pDiags := ParseAPI(fname, src)
 		diags = append(diags, pDiags...)
 		if af != nil {
 			apiFiles = append(apiFiles, af)
 		}
 	}
+	resolved := mergeImportedFnLib(file, importedTypes, importedFuncs)
 	if len(apiFiles) == 0 {
 		if base != nil {
-			return base, diags
+			return base, resolved, diags
 		}
-		return NewMemoryCatalog(), diags
+		return NewMemoryCatalog(), resolved, diags
 	}
 	built, bDiags := BuildCatalogWithAnnotations(annReg, apiFiles...)
 	diags = append(diags, bDiags...)
 	if base != nil {
-		return compositeCatalog{primary: built, fallback: base}, diags
+		return compositeCatalog{primary: built, fallback: base}, resolved, diags
 	}
-	return built, diags
+	return built, resolved, diags
+}
+
+func mergeImportedFnLib(file *FlowFile, types []TypeDecl, funcs []FnDecl) *FlowFile {
+	if len(types) == 0 && len(funcs) == 0 {
+		return file
+	}
+	cp := *file
+	cp.Types = append(append([]TypeDecl(nil), types...), file.Types...)
+	cp.Functions = append(append([]FnDecl(nil), funcs...), file.Functions...)
+	return &cp
 }
 
 func (fc *flowChecker) checkASTBudget() {
@@ -263,6 +286,14 @@ func (fc *flowChecker) checkASTBudget() {
 	for _, v := range fl.Views {
 		for _, cl := range v.Clauses {
 			visitClauseExprs(cl, visit)
+		}
+	}
+	for _, st := range fl.Steps {
+		if st.Kind == "let" && st.Let != nil {
+			visit(st.Let.Expr)
+			for _, lf := range st.Let.Fields {
+				visit(lf.Val)
+			}
 		}
 	}
 	for _, r := range fl.Rules {

@@ -19,22 +19,26 @@ Whenever you create, edit, review, or debug **`.api`**, **`.flow`**, or **FlowLa
    - ❌ `fetch orders = mall.orders.list(status: input.status)`
 2. **Pure declarative ONLY — NO scripts, loops, pipes, or arrow functions**:
    - ❌ Never write `for`, `while`, `if (...) { ... }`, `|>`, or `x => x.id`.
-   - ✅ Use `for_each_batch { ... }`, `when: cond`, `cond ? a : b`, `view` clauses (`where`, `attach`, `attach_many`, `derive`, `select`, `omit`, `distinct`, `sort`, `take`), and bounded comprehensions (`xs.all(x, cond)`, `xs.exists(x, cond)`, `xs.filter(x, cond)`, `xs.map(x, expr)`).
+   - ✅ Use `for_each_batch { ... }`, `when: cond`, `cond ? a : b`, `view` clauses (`where`, `attach`, `attach_many`, `flatten`, `group_by`, `derive`, `select`, `omit`, `distinct`, `sort`, `skip`, `take`), and bounded comprehensions (`xs.all(x, cond)`, `xs.exists(x, cond)`, `xs.filter(x, cond)`, `xs.map(x, expr)`, `xs.find(x, cond)`, `xs.count(x, cond)`).
 3. **Zero environment secrets or URLs in `.api`**:
    - ❌ Never put `base_url`, `token`, `secret`, `api_key`, or `password` inside `connector { ... }` (`E_SEC_ENV_LEAK`).
    - ✅ Declare only `protocol`, optional `envelope`, and optional `pagination` blocks.
 4. **Strict null safety**:
    - Never dereference `T?` with `.field` (`E_NULLABLE_DEREF`) or pass `T?` into required `T` (`E_NULLABLE_ASSIGN`).
-   - ✅ Use `obj?.field ?? "fallback"`, `coalesce(a, b)`, `has(a.b.c)`, or `(xs ?? []).all(...)`.
+   - ✅ Use `obj?.field ?? "fallback"`, `coalesce(a, b)`, `has(a.b.c)`, `compact(xs)`, or `(xs ?? []).all(...)`.
 5. **Bounded I/O & single write boundary**:
    - One `flow` per `.flow` file, and at most ONE top-level `commit { call: <write_ep> with { ... } }` block.
    - `fetch` may ONLY call `effect: read` endpoints; `commit` may ONLY call `effect: write` endpoints (`E_SEC_EFFECT`).
    - Every `paginate` must declare `max_pages`; every `for_each_batch` must declare `batch_size` and `max_batches` (`E_BUDGET_UNBOUNDED`).
    - `fetch` `on_error` accepts ONLY `fail` or `null`.
 6. **Taint protection**:
-   - Any field annotated `@pii` or `@confidential` must either be removed via `omit [field]` or sanitized via `mask()`, `mask_phone()`, or `mask_email()` before reaching `output` (`E_SEC_TAINT_EXPOSED`).
+   - Any field annotated `@pii` or `@confidential` must either be removed via `omit [field]` or sanitized via `mask()`, `mask_phone()`, `mask_email()`, `mask_id_card()`, or `mask_bank_card()` before reaching `output` (`E_SEC_TAINT_EXPOSED`).
 7. **Money precision**:
    - Always use `decimal` (or integer fen + `decimal` conversion) for prices and amounts; never rely on binary float rounding.
+8. **Explicit concurrency (`parallel`) & scoped aggregation (`let`)**:
+   - Top-level steps (`fetch`, `parallel`, `let`, `view`) execute **strictly sequentially from top to bottom** (WYSIWYG).
+   - Wrap independent read-only `fetch` nodes in `parallel { concurrency: 3; timeout_ms: 2000; on_error: fail_fast | settle; fetch ... }` when concurrency is desired; sibling branches inside `parallel` cannot reference each other, and `on_error: settle` marks branch results as nullable `T?`.
+   - Use `let x = expr` or scoped sequential `let summary { a: ..., b: a + 1 }` to compute intermediate aggregates before passing values into subsequent `fetch`, `view`, `rules`, `commit`, or `output`.
 
 ---
 
@@ -46,7 +50,8 @@ Never deliver an unchecked `.api`, `.flow`, or expression. Always run the built-
 # 1. Validate a .api contract
 (cd flowlang/go && go run ./cmd/flowlang check /abs/or/rel/path/to/service.api)
 
-# 2. Validate & statically type/security-check a .flow (auto-loads relative ./xxx.api imports)
+# 2. Validate & statically type/security-check a .flow (auto-loads relative .api and .fn imports)
+#    Pass --extern-funcs platform-funcs.json when the flow calls host-registered platform functions
 (cd flowlang/go && go run ./cmd/flowlang check --require-docs /abs/or/rel/path/to/my.flow)
 
 # 3. Inspect deterministic ExecutionPlan (stages, worst-case read/write budget, digest)
@@ -75,4 +80,5 @@ If a command exits non-zero:
   - `flowlang/docs/syntax.md`
   - `flowlang/docs/builtins-and-errors.md`
   - `flowlang/docs/recipes.md`
+  - `flowlang/docs/extensions.md` (host platform functions via `FuncManifest` / `FuncRegistry`, e.g. encryption, and `.fn` shared libraries)
   - `flowlang/spec/llm-system-prompt.md` (compact system prompt for FDE Studio Dev Assistant)

@@ -8,10 +8,10 @@ FlowLang 是一套面向多协议企业 API 的**纯声明式编排与极简纯�
   - [`docs/syntax.md`](./docs/syntax.md)：完整 `.api` / `.flow` / 纯表达式语法与常见幻觉反例表
   - [`docs/builtins-and-errors.md`](./docs/builtins-and-errors.md)：内建纯函数签名、诊断错误码与自愈修复表
   - [`docs/recipes.md`](./docs/recipes.md)：可直接复用的黄金场景范例集
-- `spec/`：语言无关唯一真源（`ir.schema.json`、`plan.schema.json`、`protocol.schema.json`、`llm-system-prompt.md` 与黑盒一致性测试夹具 `conformance/`）
+  - [`docs/extensions.md`](./docs/extensions.md)：宿主平台原生函数扩展（`FuncManifest` / `FuncRegistry`，如姓名/银行卡加密）与 `.fn` 共享函数库指南
+- `spec/`：语言无关唯一真源（`ir.schema.json`、`plan.schema.json`、`protocol.schema.json`、`func-manifest.schema.json`、`llm-system-prompt.md` 与黑盒一致性测试夹具 `conformance/`）
 - `go/`：独立 Go 参考实现（`module github.com/cfj1996/flowlang`，零第三方依赖，含 `cmd/flowlang` CLI，支持原生 Go 与 `GOOS=wasip1/js GOARCH=wasm` 编译）
-- `rust/`：预留 Rust 原生实现或 WASM/FFI 绑定入口
-- `node/`：预留 Node / TypeScript SDK 入口（优先经 WASM 零重写复用核心引擎）
+- `rust/` / `node/`：预留多语言扩展目录（当前 v1 专注 Go，后续经 `spec/func-manifest.schema.json`、`spec/protocol.schema.json` 与 WASM 无缝扩展）
 
 ## 快速校验与 CLI
 

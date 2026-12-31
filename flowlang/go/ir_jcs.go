@@ -16,14 +16,24 @@ type canonicalClosureIR struct {
 	Version   string                    `json:"version"`
 	FlowName  string                    `json:"flow_name"`
 	Arithmetic irArithmeticConfig       `json:"arithmetic"`
-	Inputs    []irField                 `json:"inputs"`
-	Functions []irFn                    `json:"functions"`
-	Fetches   []irFetch                 `json:"fetches"`
-	Views     []irView                  `json:"views"`
-	Rules     []irRule                  `json:"rules"`
-	Output    any                       `json:"output,omitempty"`
-	Commit    *irCommit                 `json:"commit,omitempty"`
-	Endpoints map[string]irEndpointSnap `json:"endpoints"`
+	Inputs      []irField                   `json:"inputs"`
+	Functions   []irFn                      `json:"functions"`
+	Steps       []irStep                    `json:"steps,omitempty"`
+	Fetches     []irFetch                   `json:"fetches"`
+	Views       []irView                    `json:"views"`
+	Rules       []irRule                    `json:"rules"`
+	Output      any                         `json:"output,omitempty"`
+	Commit      *irCommit                   `json:"commit,omitempty"`
+	Endpoints   map[string]irEndpointSnap   `json:"endpoints"`
+	ExternFuncs map[string]irExternFuncSnap `json:"extern_funcs,omitempty"`
+}
+
+type irExternFuncSnap struct {
+	Name        string   `json:"name"`
+	Params      []string `json:"params"`
+	Return      string   `json:"return"`
+	ClearsTaint bool     `json:"clears_taint,omitempty"`
+	Version     string   `json:"version"`
 }
 
 type irArithmeticConfig struct {
@@ -32,17 +42,17 @@ type irArithmeticConfig struct {
 }
 
 type irField struct {
-	Name        string             `json:"name"`
-	Optional    bool               `json:"optional,omitempty"`
-	Type        string             `json:"type"`
-	Default     any                `json:"default,omitempty"`
-	Annotations []irSemanticAnn    `json:"annotations,omitempty"`
+	Name        string          `json:"name"`
+	Optional    bool            `json:"optional,omitempty"`
+	Type        string          `json:"type"`
+	Default     any             `json:"default,omitempty"`
+	Annotations []irSemanticAnn `json:"annotations,omitempty"`
 }
 
 type irSemanticAnn struct {
-	Name string           `json:"name"`
-	Args map[string]any   `json:"args,omitempty"`
-	Pos  []any            `json:"pos,omitempty"`
+	Name string         `json:"name"`
+	Args map[string]any `json:"args,omitempty"`
+	Pos  []any          `json:"pos,omitempty"`
 }
 
 type irFn struct {
@@ -53,14 +63,14 @@ type irFn struct {
 }
 
 type irFetch struct {
-	ID           string      `json:"id"`
-	EndpointID   string      `json:"endpoint_id"`
-	With         any         `json:"with,omitempty"`
-	When         any         `json:"when,omitempty"`
-	OnError      string      `json:"on_error,omitempty"`
-	MaxPages     int         `json:"max_pages,omitempty"`
-	ForEachBatch any         `json:"for_each_batch,omitempty"`
-	Transform    []any       `json:"transform,omitempty"`
+	ID           string `json:"id"`
+	EndpointID   string `json:"endpoint_id"`
+	With         any    `json:"with,omitempty"`
+	When         any    `json:"when,omitempty"`
+	OnError      string `json:"on_error,omitempty"`
+	MaxPages     int    `json:"max_pages,omitempty"`
+	ForEachBatch any    `json:"for_each_batch,omitempty"`
+	Transform    []any  `json:"transform,omitempty"`
 }
 
 type irView struct {
@@ -82,13 +92,13 @@ type irCommit struct {
 }
 
 type irEndpointSnap struct {
-	ID       string            `json:"id"`
-	Protocol string            `json:"protocol"`
-	Effect   Effect            `json:"effect"`
-	Method   string            `json:"method,omitempty"`
-	Path     string            `json:"path,omitempty"`
-	Input    any               `json:"input,omitempty"`
-	Output   any               `json:"output,omitempty"`
+	ID       string `json:"id"`
+	Protocol string `json:"protocol"`
+	Effect   Effect `json:"effect"`
+	Method   string `json:"method,omitempty"`
+	Path     string `json:"path,omitempty"`
+	Input    any    `json:"input,omitempty"`
+	Output   any    `json:"output,omitempty"`
 }
 
 func buildCanonicalClosureIR(cf *CheckedFlow, _ *ExecutionPlan) ([]byte, string, error) {
@@ -100,14 +110,16 @@ func buildCanonicalClosureIR(cf *CheckedFlow, _ *ExecutionPlan) ([]byte, string,
 			DivScale: cf.policy.DecimalDivScale,
 			Rounding: cf.policy.DecimalRounding,
 		},
-		Inputs:    buildIRInputs(cf),
-		Functions: buildIRFunctions(cf),
-		Fetches:   buildIRFetches(fl.Fetches),
-		Views:     buildIRViews(fl.Views),
-		Rules:     buildIRRules(fl.Rules),
-		Output:    buildIROutput(fl.Output),
-		Commit:    buildIRCommit(fl.Commit),
-		Endpoints: buildIREndpoints(cf.usedEndpoints),
+		Inputs:      buildIRInputs(cf),
+		Functions:   buildIRFunctions(cf),
+		Steps:       buildIRSteps(fl),
+		Fetches:     buildIRFetches(fl.Fetches),
+		Views:       buildIRViews(fl.Views),
+		Rules:       buildIRRules(fl.Rules),
+		Output:      buildIROutput(fl.Output),
+		Commit:      buildIRCommit(fl.Commit),
+		Endpoints:   buildIREndpoints(cf.usedEndpoints),
+		ExternFuncs: buildIRExternFuncs(cf.usedExternFuncs),
 	}
 	raw, err := json.Marshal(ir)
 	if err != nil {
@@ -232,6 +244,23 @@ func buildIREndpoints(used map[string]*EndpointSpec) map[string]irEndpointSnap {
 	return out
 }
 
+func buildIRExternFuncs(used map[string]FuncManifest) map[string]irExternFuncSnap {
+	if len(used) == 0 {
+		return nil
+	}
+	out := make(map[string]irExternFuncSnap, len(used))
+	for name, m := range used {
+		out[name] = irExternFuncSnap{
+			Name:        m.Name,
+			Params:      append([]string(nil), m.Params...),
+			Return:      m.Return,
+			ClearsTaint: m.ClearsTaint,
+			Version:     m.Version,
+		}
+	}
+	return out
+}
+
 func semanticAnnsToIR(anns []AnnotationSpec, reg AnnotationRegistry) []irSemanticAnn {
 	if reg == nil {
 		reg = DefaultAnnotations()
@@ -319,6 +348,12 @@ func clausesToIR(clauses []Clause) []any {
 			out = append(out, map[string]any{"op": "sort", "items": items})
 		case *TakeClause:
 			out = append(out, map[string]any{"op": "take", "count": exprToIR(c.Count)})
+		case *SkipClause:
+			out = append(out, map[string]any{"op": "skip", "count": exprToIR(c.Count)})
+		case *GroupByClause:
+			out = append(out, map[string]any{"op": "group_by", "key": c.KeyPath, "fields": exprToIR(c.Fields)})
+		case *FlattenClause:
+			out = append(out, map[string]any{"op": "flatten", "field": c.FieldPath, "as": c.Alias})
 		}
 	}
 	return out

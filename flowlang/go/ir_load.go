@@ -31,10 +31,10 @@ func LoadCompiledIR(irJSON []byte, catalog EndpointCatalog, policy *CheckPolicy)
 	if err != nil {
 		return nil, err
 	}
-	stages, cycle := buildFetchDAGStages(ff.Flow.Fetches)
-	if len(cycle) > 0 {
+	if _, cycle := buildFetchDAGStages(ff.Flow.Fetches); len(cycle) > 0 {
 		return nil, fmt.Errorf("flowlang: FlowIR contains fetch cycle: %s", strings.Join(cycle, " -> "))
 	}
+	stages := buildExplicitFetchStages(normalizeFlowSteps(ff.Flow))
 	sum := sha256.Sum256(jcs)
 	digest := "sha256:" + hex.EncodeToString(sum[:])
 	plan := buildPlanFromIR(&ir, stages, digest)
@@ -116,6 +116,10 @@ func rebuildFlowFileFromIR(ir *canonicalClosureIR) (*FlowFile, map[string][]Para
 	if err != nil {
 		return nil, nil, err
 	}
+	steps, err := irStepsToFlowSteps(ir.Steps)
+	if err != nil {
+		return nil, nil, err
+	}
 	ff := &FlowFile{
 		File:      ir.FlowName + ".ir.json",
 		Functions: fns,
@@ -124,6 +128,7 @@ func rebuildFlowFileFromIR(ir *canonicalClosureIR) (*FlowFile, map[string][]Para
 			Inputs:  inputs,
 			Fetches: fetches,
 			Views:   views,
+			Steps:   steps,
 			Rules:   rules,
 			Output:  outDecl,
 			Commit:  commitDecl,

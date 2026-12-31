@@ -42,6 +42,12 @@ func (fc *flowChecker) inferListCompExpr(lc *ListCompExpr, scope *exprScope) *Ty
 		return ListType(elemT).WithSensitivity(sens)
 	case "map":
 		return ListType(bodyT).WithSensitivity(sens)
+	case "find":
+		fc.requireBool(lc.Body.GetSpan(), bodyT, ".find()")
+		return elemT.AsNullable().WithSensitivity(sens)
+	case "count":
+		fc.requireBool(lc.Body.GetSpan(), bodyT, ".count()")
+		return IntType().WithSensitivity(sens)
 	default:
 		fc.diags = append(fc.diags, newErrorDiag(CodeSyntaxUnexpected, lc.Span, fmt.Sprintf("unknown list comprehension %q", lc.Op), ""))
 		return AnyType()
@@ -89,7 +95,7 @@ func (e *evalEnv) evalHasExpr(h *HasExpr) (Value, error) {
 	return BoolValue(true), nil
 }
 
-// evalListCompExpr evaluates bounded pure .all/.exists/.filter/.map with per-element step & memory checks.
+// evalListCompExpr evaluates bounded pure .all/.exists/.filter/.map/.find/.count with per-element step & memory checks.
 func (e *evalEnv) evalListCompExpr(lc *ListCompExpr) (Value, error) {
 	listVal, err := e.eval(lc.List)
 	if err != nil {
@@ -107,6 +113,10 @@ func (e *evalEnv) evalListCompExpr(lc *ListCompExpr) (Value, error) {
 		return e.evalCompFilter(lc, listVal.List)
 	case "map":
 		return e.evalCompMap(lc, listVal.List)
+	case "find":
+		return e.evalCompFind(lc, listVal.List)
+	case "count":
+		return e.evalCompCount(lc, listVal.List)
 	default:
 		return NullValue(), fmt.Errorf("flowlang: unsupported comprehension %q", lc.Op)
 	}
@@ -205,4 +215,53 @@ func (e *evalEnv) evalCompMap(lc *ListCompExpr, items []Value) (Value, error) {
 		}
 	}
 	return res, nil
+}
+
+func (e *evalEnv) evalCompFind(lc *ListCompExpr, items []Value) (Value, error) {
+	for _, item := range items {
+		if e.ctx != nil && e.ctx.Err() != nil {
+			return NullValue(), e.ctx.Err()
+		}
+		if e.budget != nil {
+			if err := e.budget.ChargeStep(1); err != nil {
+				return NullValue(), err
+			}
+		}
+		v, err := e.compItemEnv(lc.Var, item).eval(lc.Body)
+		if err != nil {
+			return NullValue(), err
+		}
+		if v.Kind != ValBool {
+			return NullValue(), fmt.Errorf("flowlang: .find() predicate must return bool, got %s", v.Kind)
+		}
+		if v.Bool {
+			return item, nil
+		}
+	}
+	return NullValue(), nil
+}
+
+func (e *evalEnv) evalCompCount(lc *ListCompExpr, items []Value) (Value, error) {
+	var total int64
+	for _, item := range items {
+		if e.ctx != nil && e.ctx.Err() != nil {
+			return NullValue(), e.ctx.Err()
+		}
+		if e.budget != nil {
+			if err := e.budget.ChargeStep(1); err != nil {
+				return NullValue(), err
+			}
+		}
+		v, err := e.compItemEnv(lc.Var, item).eval(lc.Body)
+		if err != nil {
+			return NullValue(), err
+		}
+		if v.Kind != ValBool {
+			return NullValue(), fmt.Errorf("flowlang: .count() predicate must return bool, got %s", v.Kind)
+		}
+		if v.Bool {
+			total++
+		}
+	}
+	return IntValue(total), nil
 }

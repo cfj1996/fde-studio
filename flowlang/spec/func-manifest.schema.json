@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fde.dev/schemas/flowlang/v1/func-manifest.schema.json",
+  "title": "FlowLang v1 Platform Function Manifest",
+  "description": "Language-neutral metadata contract for host-registered platform functions (Go, TypeScript/Node, Rust) used for static type/taint checking and IR closure digest pinning.",
+  "type": "object",
+  "required": ["name", "params", "return"],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$",
+      "description": "Unique function identifier; must not shadow FlowLang core built-in functions."
+    },
+    "doc": {
+      "type": "string",
+      "description": "Human- and agent-readable description of what the platform function does."
+    },
+    "params": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Ordered FlowLang type expressions for positional parameters (e.g. [\"string?\", \"decimal\"])."
+    },
+    "return": {
+      "type": "string",
+      "description": "FlowLang return type expression (e.g. \"string\", \"decimal\", \"list<string>\")."
+    },
+    "clears_taint": {
+      "type": "boolean",
+      "default": false,
+      "description": "When true, compiler treats return value as sanitized/encrypted and clears @pii/@confidential taint."
+    },
+    "cost": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 5,
+      "description": "Execution budget step cost charged per call."
+    },
+    "version": {
+      "type": "string",
+      "default": "1.0.0",
+      "description": "Semantic version pinned into FlowIR closure digest when referenced by a flow."
+    },
+    "deterministic": {
+      "type": "boolean",
+      "default": true,
+      "description": "Indicates whether identical inputs always yield identical outputs (set false for randomized IV encryption)."
+    }
+  }
+}

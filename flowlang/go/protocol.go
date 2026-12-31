@@ -29,19 +29,21 @@ type protoParseParams struct {
 }
 
 type protoFlowParams struct {
-	Filename string            `json:"filename"`
-	Src      string            `json:"src"`
-	Files    map[string]string `json:"files,omitempty"`
-	Policy   json.RawMessage   `json:"policy,omitempty"`
+	Filename    string            `json:"filename"`
+	Src         string            `json:"src"`
+	Files       map[string]string `json:"files,omitempty"`
+	Policy      json.RawMessage   `json:"policy,omitempty"`
+	ExternFuncs []FuncManifest    `json:"extern_funcs,omitempty"`
 }
 
 type protoEvalParams struct {
-	Filename string            `json:"filename"`
-	Src      string            `json:"src"`
-	Env      map[string]string `json:"env,omitempty"`
-	Expected string            `json:"expected,omitempty"`
-	Vars     map[string]any    `json:"vars,omitempty"`
-	Policy   json.RawMessage   `json:"policy,omitempty"`
+	Filename    string            `json:"filename"`
+	Src         string            `json:"src"`
+	Env         map[string]string `json:"env,omitempty"`
+	Expected    string            `json:"expected,omitempty"`
+	Vars        map[string]any    `json:"vars,omitempty"`
+	Policy      json.RawMessage   `json:"policy,omitempty"`
+	ExternFuncs []FuncManifest    `json:"extern_funcs,omitempty"`
 }
 
 func decodeProtocolPolicy(raw json.RawMessage) (*CheckPolicy, error) {
@@ -128,6 +130,13 @@ func handleProtoCheckOrPlan(raw json.RawMessage, withPlan, withIR bool) []byte {
 	if len(p.Files) > 0 {
 		opts.SourceLoader = MapSourceLoader{Files: p.Files}
 	}
+	if len(p.ExternFuncs) > 0 {
+		reg, err := NewManifestOnlyRegistry(p.ExternFuncs)
+		if err != nil {
+			return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Error: err.Error()})
+		}
+		opts.Builtins = reg
+	}
 	compiled, diags := CompileFlow(p.Filename, p.Src, opts)
 	if HasErrors(diags) || compiled == nil {
 		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Diagnostics: diags})
@@ -162,11 +171,19 @@ func handleProtoEvalExpr(raw json.RawMessage) []byte {
 	if p.Expected != "" {
 		expected = parseSimpleTypeName(p.Expected)
 	}
-	ce, diags := CompileExpr(p.Filename, p.Src, env, expected, ExprCheckOptions{Policy: pol})
+	exprOpts := ExprCheckOptions{Policy: pol}
+	if len(p.ExternFuncs) > 0 {
+		reg, err := NewManifestOnlyRegistry(p.ExternFuncs)
+		if err != nil {
+			return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Error: err.Error()})
+		}
+		exprOpts.Builtins = reg
+	}
+	ce, diags := CompileExpr(p.Filename, p.Src, env, expected, exprOpts)
 	if HasErrors(diags) || ce == nil {
 		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Diagnostics: diags})
 	}
-	rt, err := NewRuntime(RuntimeConfig{})
+	rt, err := NewRuntime(RuntimeConfig{Builtins: exprOpts.Builtins})
 	if err != nil {
 		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Error: err.Error()})
 	}

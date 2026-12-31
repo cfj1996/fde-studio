@@ -305,3 +305,201 @@ has(order.shipping) && (order.shipping?.country ?? "CN") == "CN" && !is_empty(tr
 ```flowlang-expr
 items.exists(i, i.sale_price < i.cost_price * 0.9) ? "ROUTE_FINANCE_MANAGER" : "AUTO_PASS"
 ```
+
+---
+
+## 范例 5：明细展平（`flatten`）+ 分组聚合（`group_by`）+ 分页切片（`skip`/`take`）+ 日期与脱敏
+
+**场景**：展平订单明细行 → 用 `matches` 和 `date_format` 规范过滤与日期分组 → 按门店 `group_by` 汇总销售额、均价与高价明细数（`.count`）→ 用 `skip` + `take` 做内存分页输出。
+
+```flowlang-api:sales.api
+connector sales_erp {
+  protocol: http
+}
+
+type OrderLine {
+  sku: string
+  qty: int
+  unit_fen: int
+}
+
+type SalesOrder {
+  id: string
+  order_no: string
+  store_id: string
+  created_at: string
+  @pii
+  buyer_id_card: string
+  lines: list<OrderLine>
+}
+
+endpoint sales.orders.recent {
+  connector: sales_erp
+  effect: read
+  method: GET
+  path: "/sales/orders"
+  input { since: string }
+  output: list<SalesOrder>
+}
+```
+
+```flowlang-flow:store_sales_report.flow
+import sales from "./sales.api"
+
+/// 展平订单明细并按门店汇总销售额与笔数
+@title("门店销售聚合报表")
+flow store_sales_report {
+  inputs {
+    since: string = "2026-12-01"
+    offset: int = 0
+    limit: int = 20
+  }
+
+  fetch orders = sales.orders.recent {
+    with { since: date_parse(input.since) }
+  }
+
+  view flat_lines = orders {
+    where matches(order_no, "^ORD-[0-9]+$") && !date_is_before(created_at, input.since)
+    flatten lines as line
+    derive {
+      sale_day: date_format(created_at, "YYYY-MM-DD")
+      buyer_masked: mask_id_card(buyer_id_card)
+      line_fen: line.qty * line.unit_fen
+    }
+    omit [buyer_id_card, lines]
+  }
+
+  view store_summary = flat_lines {
+    group_by store_id {
+      line_count: size(group)
+      high_value_lines: group.count(r, r.line_fen >= 10000)
+      total_fen: sum(group.map(r, r.line_fen))
+      avg_fen: avg(group.map(r, r.line_fen))
+      max_line_fen: max_of(group.map(r, r.line_fen))
+    }
+    sort total_fen desc, store_id asc
+    skip input.offset
+    take input.limit
+  }
+
+  output {
+    stores: store_summary
+    total_lines: size(flat_lines)
+  }
+}
+```
+
+---
+
+## 范例 6：显式并行（`parallel`）+ 局部作用域汇总（`let`）+ 交错下游请求
+
+**场景**：并行拉取订单列表与退款列表（开启超时与并发治理）→ 在 `let summary { ... }` 局部作用域内顺序计算总金额、退款额、净额与风险标记 → 将汇总结果直接传入下游风控评估接口。
+
+```flowlang-api:risk_erp.api
+connector erp {
+  protocol: http
+}
+
+type BizOrder {
+  id: string
+  amount_fen: int
+}
+
+type BizRefund {
+  order_id: string
+  refund_fen: int
+}
+
+type RiskScore {
+  level: string
+  score: int
+}
+
+endpoint erp.orders.today {
+  connector: erp
+  effect: read
+  method: GET
+  path: "/orders/today"
+  input { store_id: string }
+  output: list<BizOrder>
+}
+
+endpoint erp.refunds.today {
+  connector: erp
+  effect: read
+  method: GET
+  path: "/refunds/today"
+  input { store_id: string }
+  output: list<BizRefund>
+}
+
+endpoint erp.risk.evaluate {
+  connector: erp
+  effect: read
+  method: POST
+  path: "/risk/evaluate"
+  input {
+    store_id: string
+    net_fen: int
+    high_risk: bool
+    order_ids: list<string>
+  }
+  output: RiskScore
+}
+```
+
+```flowlang-flow:store_risk_check.flow
+import erp from "./risk_erp.api"
+
+/// 并行拉取订单与退款，局部作用域汇总后调用下游风控评估
+@title("门店日结风控汇总")
+flow store_risk_check {
+  inputs {
+    store_id: string
+    risk_threshold_fen: int = 100000
+  }
+
+  parallel {
+    concurrency: 2
+    timeout_ms: 2000
+    on_error: fail_fast
+
+    fetch orders = erp.orders.today {
+      with { store_id: input.store_id }
+    }
+    fetch refunds = erp.refunds.today {
+      with { store_id: input.store_id }
+    }
+  }
+
+  let summary {
+    gross_fen:  sum(orders.map(o, o.amount_fen))
+    refund_fen: sum(refunds.map(r, r.refund_fen))
+    net_fen:    gross_fen - refund_fen
+    high_risk:  net_fen > input.risk_threshold_fen
+  }
+
+  let order_ids = unique(orders.map(o, o.id))
+
+  fetch risk = erp.risk.evaluate {
+    with {
+      store_id:  input.store_id
+      net_fen:   summary.net_fen
+      high_risk: summary.high_risk
+      order_ids: order_ids
+    }
+  }
+
+  output {
+    store_id:   input.store_id
+    gross_fen:  summary.gross_fen
+    refund_fen: summary.refund_fen
+    net_fen:    summary.net_fen
+    high_risk:  summary.high_risk
+    risk_level: risk.level
+    risk_score: risk.score
+  }
+}
+```
+

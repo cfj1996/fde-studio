@@ -62,9 +62,24 @@ func (p *parser) parseClause() Clause {
 		p.advance()
 		cnt := p.parseExpr(1)
 		return &TakeClause{Count: cnt, Span: MergeSpan(tok.Span, spanOf(cnt, tok.Span))}
+	case TokSkip:
+		p.advance()
+		cnt := p.parseExpr(1)
+		return &SkipClause{Count: cnt, Span: MergeSpan(tok.Span, spanOf(cnt, tok.Span))}
+	case TokGroupBy:
+		p.advance()
+		keyPath, _ := p.parseFieldPath()
+		obj := p.parseObjectLit()
+		return &GroupByClause{KeyPath: keyPath, Fields: obj, Span: MergeSpan(tok.Span, obj.Span)}
+	case TokFlatten:
+		p.advance()
+		fieldPath, _ := p.parseFieldPath()
+		p.expect(TokAs)
+		alias, _ := p.expectIdentLike()
+		return &FlattenClause{FieldPath: fieldPath, Alias: alias.Text, Span: MergeSpan(tok.Span, alias.Span)}
 	default:
 		p.advance()
-		p.addErr(CodeSyntaxUnexpected, tok.Span, fmt.Sprintf("unknown transform clause %q", tok.Text), "expected where, attach, attach_many, derive, select, omit, distinct, sort, or take")
+		p.addErr(CodeSyntaxUnexpected, tok.Span, fmt.Sprintf("unknown transform clause %q", tok.Text), "expected where, attach, attach_many, derive, select, omit, distinct, sort, take, skip, group_by, or flatten")
 		return &WhereClause{Cond: &LiteralExpr{Val: BoolValue(true), Span: tok.Span}, Span: tok.Span}
 	}
 }

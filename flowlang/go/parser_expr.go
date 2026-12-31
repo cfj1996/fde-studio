@@ -147,7 +147,7 @@ func (p *parser) parseAtom() Expr {
 	case TokLBrace:
 		return p.parseObjectLit()
 	default:
-		if tok.Kind == TokIdent || tok.Kind == TokFetch || tok.Kind == TokFrom || tok.Kind == TokType || tok.Kind == TokOutput || tok.Kind == TokCommit {
+		if tok.Kind == TokIdent || tok.Kind == TokFetch || tok.Kind == TokFrom || tok.Kind == TokType || tok.Kind == TokOutput || tok.Kind == TokCommit || tok.Kind == TokFlatten || tok.Kind == TokSkip || tok.Kind == TokGroupBy {
 			p.advance()
 			if p.cur().Kind == TokLParen {
 				return p.parseCallArgs(tok)
@@ -196,7 +196,7 @@ func (p *parser) parsePostfix(base Expr) Expr {
 }
 
 func isListCompOp(name string) bool {
-	return name == "all" || name == "exists" || name == "filter" || name == "map"
+	return name == "all" || name == "exists" || name == "filter" || name == "map" || name == "find" || name == "count"
 }
 
 func (p *parser) parseListComp(list Expr, opTok Token) Expr {

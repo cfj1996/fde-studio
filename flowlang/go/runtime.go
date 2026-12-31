@@ -238,25 +238,8 @@ func (r *Runtime) prepareFlowState(ctx context.Context, flow *CompiledFlow, req 
 	fetchBag := make(map[string]Value, len(flow.file.Flow.Fetches))
 	env.globals["fetch"] = MapValue(fetchBag)
 
-	for _, stage := range flow.stages {
-		if err := r.runFetchStage(ctx, env, req.Principal, flow.catalog, stage, fetchBag); err != nil {
-			return nil, budget, nil, err
-		}
-	}
-	for _, vd := range flow.file.Flow.Views {
-		srcVal, ok := env.globals[vd.Source]
-		if !ok {
-			return nil, budget, nil, fmt.Errorf("flowlang: view %q source %q not found", vd.ID, vd.Source)
-		}
-		rows, err := extractRowsFromGlobal(srcVal)
-		if err != nil {
-			return nil, budget, nil, err
-		}
-		outRows, err := execClauses(env, rows, vd.Clauses)
-		if err != nil {
-			return nil, budget, nil, err
-		}
-		env.globals[vd.ID] = ListValue(outRows)
+	if err := r.execFlowSteps(ctx, env, req.Principal, flow.catalog, flow.file.Flow, fetchBag); err != nil {
+		return nil, budget, nil, err
 	}
 	violations, err := evalAllRules(env, flow.file.Flow.Rules)
 	if err != nil {

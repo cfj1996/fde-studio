@@ -1,0 +1,76 @@
+package flowlang
+
+import "fmt"
+
+func (p *parser) parseParallelDecl(doc string, anns []AnnotationSpec) ParallelDecl {
+	start := p.advance() // parallel
+	p.expect(TokLBrace)
+	pd := ParallelDecl{Doc: doc, Annotations: anns}
+	for {
+		before := p.pos
+		fDoc, fAnns := p.parseMetaPrefix()
+		if p.cur().Kind == TokRBrace || p.cur().Kind == TokEOF {
+			break
+		}
+		switch p.cur().Kind {
+		case TokFetch:
+			pd.Fetches = append(pd.Fetches, p.parseFetchDecl(fDoc, fAnns))
+		case TokOnError:
+			p.advance()
+			p.expect(TokColon)
+			v, _ := p.expectIdentLike()
+			pd.OnError = v.Text
+		case TokIdent:
+			p.parseParallelAttr(&pd)
+		default:
+			t := p.advance()
+			p.addErr(
+				CodeSyntaxUnexpected,
+				t.Span,
+				fmt.Sprintf("unexpected token %q in parallel block", t.Text),
+				"expected fetch, concurrency, timeout_ms, or on_error inside parallel { ... }",
+			)
+		}
+		if p.cur().Kind == TokComma {
+			p.advance()
+		}
+		p.skipSep()
+		p.ensureProgress(before)
+	}
+	end, _ := p.expect(TokRBrace)
+	pd.Span = MergeSpan(start.Span, end.Span)
+	return pd
+}
+
+func (p *parser) parseParallelAttr(pd *ParallelDecl) {
+	k := p.advance()
+	p.expect(TokColon)
+	switch k.Text {
+	case "concurrency":
+		pd.Concurrency = p.parseIntLit()
+	case "timeout_ms":
+		pd.TimeoutMs = p.parseIntLit()
+	default:
+		p.addErr(CodeSyntaxUnexpected, k.Span, fmt.Sprintf("unknown parallel option %q", k.Text), "expected concurrency, timeout_ms, or on_error")
+		p.parseExpr(1)
+	}
+}
+
+func (p *parser) parseLetDecl(doc string, anns []AnnotationSpec) LetDecl {
+	start := p.advance() // let
+	idTok, _ := p.expectIdentLike()
+	ld := LetDecl{ID: idTok.Text, Doc: doc, Annotations: anns}
+	p.skipSep()
+	if p.cur().Kind == TokLBrace {
+		obj := p.parseObjectLit()
+		ld.Fields = obj.Fields
+		ld.Span = MergeSpan(start.Span, obj.Span)
+		return ld
+	}
+	p.expect(TokAssign)
+	p.skipSep()
+	expr := p.parseExpr(1)
+	ld.Expr = expr
+	ld.Span = MergeSpan(start.Span, spanOf(expr, idTok.Span))
+	return ld
+}

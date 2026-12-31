@@ -60,10 +60,21 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: flowlang <command> [flags] [args]")
 	fmt.Fprintln(w, "Commands:")
-	fmt.Fprintln(w, "  check [--json] [--require-docs] <file.api|file.flow>   Parse and statically check a file")
-	fmt.Fprintln(w, "  plan [--require-docs] <file.flow>                      Compile flow and print ExecutionPlan JSON")
+	fmt.Fprintln(w, "  check [--json] [--require-docs] [--extern-funcs manifest.json] <file.api|file.flow>")
+	fmt.Fprintln(w, "  plan [--require-docs] [--extern-funcs manifest.json] <file.flow>")
 	fmt.Fprintln(w, "  eval --expr <expr> [--env JSON] [--vars JSON] [--expected TYPE]")
 	fmt.Fprintln(w, "  protocol                                               Read ProtocolRequest JSON from stdin")
+}
+
+func loadExternFuncsFlag(path string) (flowlang.BuiltinRegistry, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read extern funcs %s: %w", path, err)
+	}
+	return flowlang.LoadManifestRegistryJSON(raw)
 }
 
 func runCheck(args []string, stdout, stderr io.Writer) int {
@@ -71,6 +82,7 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "output JSON")
 	requireDocs := fs.Bool("require-docs", false, "enforce /// doc comments")
+	externPath := fs.String("extern-funcs", "", "path to platform FuncManifest JSON")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -87,7 +99,38 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	if strings.HasSuffix(path, ".api") {
 		return finishAPICheck(path, string(src), *asJSON, stdout)
 	}
-	return finishFlowCheck(path, string(src), *requireDocs, *asJSON, stdout)
+	if strings.HasSuffix(path, ".fn") {
+		return finishFnLibCheck(path, string(src), *asJSON, stdout)
+	}
+	reg, err := loadExternFuncsFlag(*externPath)
+	if err != nil {
+		fmt.Fprintln(stderr, err.Error())
+		return 1
+	}
+	return finishFlowCheck(path, string(src), *requireDocs, *asJSON, reg, stdout)
+}
+
+func finishFnLibCheck(path, src string, asJSON bool, stdout io.Writer) int {
+	lib, diags := flowlang.ParseFnLib(filepath.Base(path), src)
+	ok := !flowlang.HasErrors(diags)
+	if asJSON {
+		writeJSON(stdout, map[string]any{
+			"ok":          ok,
+			"file":        path,
+			"types":       len(lib.Types),
+			"functions":   len(lib.Functions),
+			"diagnostics": diags,
+		})
+	} else {
+		printDiags(stdout, diags)
+		if ok {
+			fmt.Fprintf(stdout, "OK %s (types=%d functions=%d)\n", path, len(lib.Types), len(lib.Functions))
+		}
+	}
+	if ok {
+		return 0
+	}
+	return 1
 }
 
 func finishAPICheck(path, src string, asJSON bool, stdout io.Writer) int {
@@ -115,12 +158,13 @@ func finishAPICheck(path, src string, asJSON bool, stdout io.Writer) int {
 	return 1
 }
 
-func finishFlowCheck(path, src string, requireDocs, asJSON bool, stdout io.Writer) int {
+func finishFlowCheck(path, src string, requireDocs, asJSON bool, reg flowlang.BuiltinRegistry, stdout io.Writer) int {
 	pol := flowlang.DefaultCheckPolicy()
 	pol.RequireDocs = requireDocs
 	compiled, diags := flowlang.CompileFlow(filepath.Base(path), src, flowlang.CheckOptions{
 		SourceLoader: dirSourceLoader{baseDir: filepath.Dir(path)},
 		Policy:       &pol,
+		Builtins:     reg,
 	})
 	ok := !flowlang.HasErrors(diags) && compiled != nil
 	if asJSON {
@@ -148,6 +192,7 @@ func runPlan(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("plan", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	requireDocs := fs.Bool("require-docs", false, "enforce /// doc comments")
+	externPath := fs.String("extern-funcs", "", "path to platform FuncManifest JSON")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -161,11 +206,17 @@ func runPlan(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "read %s: %v\n", path, err)
 		return 1
 	}
+	reg, err := loadExternFuncsFlag(*externPath)
+	if err != nil {
+		fmt.Fprintln(stderr, err.Error())
+		return 1
+	}
 	pol := flowlang.DefaultCheckPolicy()
 	pol.RequireDocs = *requireDocs
 	compiled, diags := flowlang.CompileFlow(filepath.Base(path), string(src), flowlang.CheckOptions{
 		SourceLoader: dirSourceLoader{baseDir: filepath.Dir(path)},
 		Policy:       &pol,
+		Builtins:     reg,
 	})
 	if flowlang.HasErrors(diags) || compiled == nil {
 		writeJSON(stdout, map[string]any{"ok": false, "diagnostics": diags})

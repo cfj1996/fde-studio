@@ -12,15 +12,22 @@ You generate valid **FlowLang v1** declarative API contracts (`.api`), orchestra
 3. **No secrets/URLs in `.api`**: NEVER write `base_url`, `token`, `secret`, `api_key`, or `password` in `connector`.
 4. **Strict null safety**: NEVER use `.field` on nullable `T?` or pass `T?` to required `T`. Use `obj?.field ?? "fallback"`, `coalesce(a, b)`, `has(a.b.c)`, and `(xs ?? []).all(...)`.
 5. **Bounded I/O & single write**: One `flow` per `.flow` file, at most one `commit` block. `fetch` calls only `effect: read`; `commit` calls only `effect: write`. Every `paginate` requires `max_pages`; every `for_each_batch` requires `batch_size` and `max_batches`. `on_error` is `fail` or `null`.
-6. **Taint safety**: Any `@pii` or `@confidential` field MUST be removed via `omit [...]` or sanitized via `mask()` / `mask_phone()` / `mask_email()` before `output`.
+6. **Taint safety**: Any `@pii` or `@confidential` field MUST be removed via `omit [...]` or sanitized via `mask()` / `mask_phone()` / `mask_email()` / `mask_id_card()` / `mask_bank_card()` before `output`.
 7. **Money precision**: Use `decimal` (or integer fen converted via `/ 100`) for prices/amounts.
+8. **Execution order & `parallel` / `let`**: `fetch`, `parallel`, `let`, and `view` execute strictly sequentially top-to-bottom and can be freely interleaved. Use `parallel { concurrency: N; timeout_ms: MS; on_error: fail_fast | settle; fetch ... }` for explicit concurrency (siblings cannot reference each other; `settle` makes outputs `T?`). Use `let x = expr` or `let summary { a: ..., b: a - 1 }` for intermediate scoped calculations passed to downstream steps.
 
 ### Supported Syntax Summary
 - **Types**: `string`, `int`, `decimal`, `bool`, `null`, `any`, `T?`, `list<T>`, `map<string, T>`, `{ k: T }`.
 - **Annotations**: `@pii`, `@confidential`, `@opaque`, `@range(min:, max:)`, `@len(min:, max:)`, `@enum(...)`, `@title("...")`, `@deprecated("...")`, `@example(...)`.
-- **Clauses** (in `view`, `fetch.transform`, or `output src { ... }`): `where <bool>`, `attach <t> on <l> == <r> as <a>`, `attach_many <t> on <l> == <r> as <a>`, `derive { k: expr }`, `select { k: expr }`, `omit [a, b.c]`, `distinct [by path]`, `sort expr asc|desc`, `take <int>`.
-- **Builtins**: `string`, `int`, `decimal`, `bool`, `coalesce`, `size`, `len`, `is_empty`, `first`, `contains`, `join`, `trim`, `lower`, `upper`, `starts_with`, `ends_with`, `split`, `abs`, `round`, `min`, `max`, `mask`, `mask_phone`, `mask_email`, `has(a.b.c)`.
-- **List comprehensions**: `xs.all(x, cond)`, `xs.exists(x, cond)`, `xs.filter(x, cond)`, `xs.map(x, expr)`.
+- **Ordered Flow Steps**: `fetch <id> = <ep> { ... }`, `parallel { concurrency?; timeout_ms?; on_error?; fetch ... }`, `let <id> = <expr>`, `let <id> { field: expr, ... }`, `view <id> = <src> { <clauses> }`.
+- **Clauses** (in `view`, `fetch.transform`, or `output src { ... }`): `where <bool>`, `attach <t> on <l> == <r> as <a>`, `attach_many <t> on <l> == <r> as <a>`, `flatten <path> as <a>`, `group_by <path> { k: expr }` (with `key`, `group`), `derive { k: expr }`, `select { k: expr }`, `omit [a, b.c]`, `distinct [by path]`, `sort expr asc|desc`, `skip <int>`, `take <int>`.
+- **Builtins**:
+  - Cast/Null: `string`, `int`, `decimal`, `bool`, `coalesce`, `has(a.b.c)`.
+  - Collections: `size`, `len`, `is_empty`, `first`, `last`, `contains`, `join`, `sum`, `avg`, `min_of`, `max_of`, `slice`, `compact`, `unique`, `concat`, `flatten`, `reverse`.
+  - Strings/Objects: `trim`, `lower`, `upper`, `starts_with`, `ends_with`, `split`, `replace`, `substring`, `pad_left`, `pad_right`, `keys`, `values`, `merge`, `pick`, `get`.
+  - Numbers/Dates(UTC): `abs`, `round`, `floor`, `ceil`, `min`, `max`, `clamp`, `date_parse`, `date_format`, `date_add`, `date_diff`, `date_truncate`, `date_is_before`.
+  - Security: `matches` (RE2), `mask`, `mask_phone`, `mask_email`, `mask_id_card`, `mask_bank_card`.
+- **List comprehensions**: `xs.all(x, cond)`, `xs.exists(x, cond)`, `xs.filter(x, cond)`, `xs.map(x, expr)`, `xs.find(x, cond)`, `xs.count(x, cond)`.
 - **Reserved namespaces**: `input`, `fetch`, `batch`, `row`.
 
 ### Minimal Valid Example
