@@ -68,18 +68,34 @@ func (p *parser) parseClause() Clause {
 		return &SkipClause{Count: cnt, Span: MergeSpan(tok.Span, spanOf(cnt, tok.Span))}
 	case TokGroupBy:
 		p.advance()
-		keyPath, _ := p.parseFieldPath()
+		firstKey, _ := p.parseFieldPath()
+		keys := [][]string{firstKey}
+		for p.cur().Kind == TokComma {
+			p.advance()
+			nextKey, _ := p.parseFieldPath()
+			if len(nextKey) > 0 {
+				keys = append(keys, nextKey)
+			}
+		}
 		obj := p.parseObjectLit()
-		return &GroupByClause{KeyPath: keyPath, Fields: obj, Span: MergeSpan(tok.Span, obj.Span)}
+		gc := &GroupByClause{KeyPath: firstKey, Fields: obj, Span: MergeSpan(tok.Span, obj.Span)}
+		if len(keys) > 1 {
+			gc.Keys = keys
+		}
+		return gc
 	case TokFlatten:
 		p.advance()
 		fieldPath, _ := p.parseFieldPath()
 		p.expect(TokAs)
 		alias, _ := p.expectIdentLike()
 		return &FlattenClause{FieldPath: fieldPath, Alias: alias.Text, Span: MergeSpan(tok.Span, alias.Span)}
+	case TokWindow:
+		p.advance()
+		obj := p.parseObjectLit()
+		return &WindowClause{Fields: obj, Span: MergeSpan(tok.Span, obj.Span)}
 	default:
 		p.advance()
-		p.addErr(CodeSyntaxUnexpected, tok.Span, fmt.Sprintf("unknown transform clause %q", tok.Text), "expected where, attach, attach_many, derive, select, omit, distinct, sort, take, skip, group_by, or flatten")
+		p.addErr(CodeSyntaxUnexpected, tok.Span, fmt.Sprintf("unknown transform clause %q", tok.Text), "expected where, attach, attach_many, derive, select, omit, distinct, sort, take, skip, group_by, flatten, or window")
 		return &WhereClause{Cond: &LiteralExpr{Val: BoolValue(true), Span: tok.Span}, Span: tok.Span}
 	}
 }

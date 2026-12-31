@@ -167,6 +167,19 @@ func checkGetTypes(args []*Type) (*Type, error) {
 	if r := CheckAssignable(args[1], StringType()); r == AssignMismatch || r == AssignNullableViolation {
 		return nil, fmt.Errorf("get key expects string, got %s", args[1].String())
 	}
+	if args[0].Kind == KindMap && args[0].Elem != nil && args[0].Elem.Kind != KindAny {
+		sens := MaxSensitivity(args[0].Sensitivity, args[0].Elem.Sensitivity)
+		if args[2].Kind == KindNull {
+			return args[0].Elem.AsNullable().WithSensitivity(sens), nil
+		}
+		if args[2].Kind == args[0].Elem.Kind {
+			res := args[0].Elem.Clone().WithSensitivity(sens)
+			if args[2].Nullable {
+				res = res.AsNullable()
+			}
+			return res, nil
+		}
+	}
 	return args[2].Clone(), nil
 }
 

@@ -172,7 +172,7 @@ flow <flow_name> {
 
 ### 5.1 视图与变换子句（Clauses）
 
-在 `view`、`fetch.transform` 或 `output <src> { ... }` 内，可用以下 12 个声明式子句（按书写顺序依次生效）：
+在 `view`、`fetch.transform` 或 `output <src> { ... }` 内，可用以下 13 个声明式子句（按书写顺序依次生效）：
 
 | 子句 | 语法 | 说明 |
 | --- | --- | --- |
@@ -180,8 +180,9 @@ flow <flow_name> {
 | `attach` | `attach <target> on <left_path> == <right_path> as <alias>` | 左关联单条（`1:0..1`），未命中为 `null`（类型 `Target?`） |
 | `attach_many` | `attach_many <target> on <left_path> == <right_path> as <alias>` | 左关联多条（`1:N`），未命中为空列表 `list<Target>` |
 | `flatten` | `flatten <list_field.path> as <alias>` | 将行内的 `list<T>` 展平为多行，每行新增字段 `<alias>: T`（受行与扇出预算限制） |
-| `group_by` | `group_by <key.path> { <out>: <agg_expr>, ... }` | 按键分组聚合（保持首次出现顺序），块内可用 `key` 与 `group: list<Row>`，输出自动含分组键与聚合字段 |
+| `group_by` | `group_by <k1>[, <k2>, ...] { <out>: <agg_expr>, ... }` | 单键或多键复合分组聚合（保持首次出现顺序），块内可用各分组键名、`key`（首键）与 `group: list<Row>`，输出自动含所有分组键与聚合字段 |
 | `derive` | `derive { <new_field>: <expr>, ... }` | 追加/覆写派生字段 |
+| `window` | `window { <field>: <expr>, ... }` | 有序线性窗口扫描（保留原字段并追加/覆写），块内自动注入 `row_index: int`、`prev: Row?` 及 `running_sum(x)` / `running_avg(x)` / `moving_avg(x, n)` |
 | `select` | `select { <out_field>: <expr>, ... }` | 白名单投影重塑行结构 |
 | `omit` | `omit [field_a, nested.field_b]` | 剔除字段（常用于消除 `@pii`/`@confidential` 污点） |
 | `distinct` | `distinct` 或 `distinct by <field.path>` | 去重 |

@@ -6,6 +6,7 @@ type exprScope struct {
 	vars     StaticEnv
 	row      *ObjectType
 	narrowed map[string]bool // variable or path narrowed to non-null
+	inWindow bool
 }
 
 func newExprScope(vars StaticEnv, row *ObjectType, narrowed map[string]bool) *exprScope {
@@ -22,6 +23,7 @@ func newExprScope(vars StaticEnv, row *ObjectType, narrowed map[string]bool) *ex
 
 func (s *exprScope) withNarrowed(paths []string) *exprScope {
 	cp := newExprScope(s.vars, s.row, s.narrowed)
+	cp.inWindow = s.inWindow
 	for _, p := range paths {
 		cp.narrowed[p] = true
 	}
@@ -301,6 +303,9 @@ func (fc *flowChecker) inferCall(c *CallExpr, scope *exprScope) *Type {
 		at := fc.inferExpr(a, scope)
 		argTypes[i] = at
 		maxSens = MaxSensitivity(maxSens, at.Sensitivity)
+	}
+	if isWindowFuncName(c.Name) {
+		return fc.inferWindowFunc(c, argTypes, scope)
 	}
 	if fn, ok := fc.funcs[c.Name]; ok {
 		fc.usedFeatures["fn."+c.Name] = true

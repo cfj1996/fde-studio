@@ -18,6 +18,7 @@ type evalEnv struct {
 	globals   map[string]Value // input, fetch, batch, fetch names, view names
 	locals    map[string]Value // fn parameter bindings
 	row       *Value           // active row map inside clause evaluation
+	win       *windowState     // active scan state inside window clause
 }
 
 type ParamTypeSpec struct {
@@ -44,6 +45,7 @@ func (e *evalEnv) withLocals(locals map[string]Value) *evalEnv {
 	cp := *e
 	cp.locals = locals
 	cp.row = nil
+	cp.win = nil
 	cp.fnDepth = e.fnDepth + 1
 	return &cp
 }
@@ -407,6 +409,9 @@ func (e *evalEnv) evalCall(c *CallExpr) (Value, error) {
 			return NullValue(), err
 		}
 		args[i] = v
+	}
+	if isWindowFuncName(c.Name) {
+		return e.evalWindowFunc(c, args)
 	}
 	if fn, ok := e.funcs[c.Name]; ok {
 		maxDepth := e.maxFnDep

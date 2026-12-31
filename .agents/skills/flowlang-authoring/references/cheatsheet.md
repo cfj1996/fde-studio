@@ -131,8 +131,9 @@ flow my_flow {
 - **Collections**: `size(x)` / `len(x)`, `is_empty(x)`, `first(xs)`, `last(xs)`, `contains(c, item)`, `join(xs, sep)`, `sum(xs)`, `avg(xs)`, `min_of(xs)`, `max_of(xs)`, `slice(xs, start, end)`, `compact(xs)`, `unique(xs)`, `concat(xs, ys)`, `flatten(xs)`, `reverse(xs)`
 - **Comprehensions** (bounded, non-null receiver): `xs.all(x, cond)`, `xs.exists(x, cond)`, `xs.filter(x, cond)`, `xs.map(x, expr)`, `xs.find(x, cond)`, `xs.count(x, cond)`
 - **Strings**: `trim(s)`, `lower(s)`, `upper(s)`, `starts_with(s, p)`, `ends_with(s, p)`, `split(s, sep)`, `replace(s, old, new)`, `substring(s, start, len)`, `pad_left(s, w, ch)`, `pad_right(s, w, ch)`
-- **Objects**: `keys(obj)`, `values(obj)`, `merge(a, b)`, `pick(obj, keys)`, `get(obj, key, default)`
-- **Numbers**: `abs(n)`, `round(n, scale)`, `floor(n)`, `ceil(n)`, `min(a, b)`, `max(a, b)`, `clamp(n, lo, hi)`
-- **Dates (UTC)**: `date_parse(s)`, `date_format(ts, pat)`, `date_add(ts, n, unit)`, `date_diff(a, b, unit)`, `date_truncate(ts, unit)`, `date_is_before(a, b)`
+- **Objects**: `keys(obj)`, `values(obj)`, `entries(obj)`, `from_entries(pairs)`, `index_by(rows, field)`, `merge(a, b)`, `pick(obj, keys)`, `get(obj, key, default)`
+- **Numbers & Chart Sequences**: `abs(n)`, `round(n, scale)`, `floor(n)`, `ceil(n)`, `min(a, b)`, `max(a, b)`, `clamp(n, lo, hi)`, `range(start, end[, step])`, `percentile(xs, p)`
+- **Dates (UTC)**: `date_parse(s)`, `date_format(ts, pat)`, `date_add(ts, n, unit)`, `date_diff(a, b, unit)`, `date_truncate(ts, unit)`, `date_is_before(a, b)`, `date_range(start, end, unit)`
+- **Window Clause** (inside `window { ... }`): `row_index`, `prev` (`Row?`), `running_sum(x)`, `running_avg(x)`, `moving_avg(x, n)`
 - **Security & Sanitizers (clear taint)**: `matches(s, re2_pat)`, `mask(s)`, `mask_phone(s)`, `mask_email(s)`, `mask_id_card(s)`, `mask_bank_card(s)`
 - **Reserved namespaces**: `input`, `fetch`, `batch`, `row`

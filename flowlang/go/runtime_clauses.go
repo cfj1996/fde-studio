@@ -45,6 +45,8 @@ func execClauses(env *evalEnv, rows []Value, clauses []Clause) ([]Value, error) 
 			cur, err = execGroupBy(env, cur, c)
 		case *FlattenClause:
 			cur, err = execFlatten(env, cur, c)
+		case *WindowClause:
+			cur, err = execWindow(env, cur, c)
 		default:
 			return nil, fmt.Errorf("flowlang: unsupported clause %T", cl)
 		}

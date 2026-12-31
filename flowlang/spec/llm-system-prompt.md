@@ -20,12 +20,12 @@ You generate valid **FlowLang v1** declarative API contracts (`.api`), orchestra
 - **Types**: `string`, `int`, `decimal`, `bool`, `null`, `any`, `T?`, `list<T>`, `map<string, T>`, `{ k: T }`.
 - **Annotations**: `@pii`, `@confidential`, `@opaque`, `@range(min:, max:)`, `@len(min:, max:)`, `@enum(...)`, `@title("...")`, `@deprecated("...")`, `@example(...)`.
 - **Ordered Flow Steps**: `fetch <id> = <ep> { with; when?; timeout_ms?; on_error?; paginate?; for_each_batch?; transform? }`, `parallel { concurrency?; timeout_ms?; min_ok?; on_error?; fetch ... }`, `let <id> = <expr>`, `let <id> { field: expr, ... }`, `view <id> = <src> { <clauses> }`, `rules { id: { check, message } }`, `return when <bool> { k: expr }`.
-- **Clauses** (in `view`, `fetch.transform`, or `output src { ... }`): `where <bool>`, `attach <t> on <l> == <r> as <a>`, `attach_many <t> on <l> == <r> as <a>`, `flatten <path> as <a>`, `group_by <path> { k: expr }` (with `key`, `group`), `derive { k: expr }`, `select { k: expr }`, `omit [a, b.c]`, `distinct [by path]`, `sort expr asc|desc`, `skip <int>`, `take <int>`.
+- **Clauses** (in `view`, `fetch.transform`, or `output src { ... }`): `where <bool>`, `attach <t> on <l> == <r> as <a>`, `attach_many <t> on <l> == <r> as <a>`, `flatten <path> as <a>`, `group_by <k1>[, <k2>...] { k: expr }` (with key names, `key`, `group`), `derive { k: expr }`, `window { k: expr }` (with `row_index`, `prev: Row?`, `running_sum`, `running_avg`, `moving_avg`), `select { k: expr }`, `omit [a, b.c]`, `distinct [by path]`, `sort expr asc|desc`, `skip <int>`, `take <int>`.
 - **Builtins**:
   - Cast/Null: `string`, `int`, `decimal`, `bool`, `coalesce`, `has(a.b.c)`.
   - Collections: `size`, `len`, `is_empty`, `first`, `last`, `contains`, `join`, `sum`, `avg`, `min_of`, `max_of`, `slice`, `compact`, `unique`, `concat`, `flatten`, `reverse`.
-  - Strings/Objects: `trim`, `lower`, `upper`, `starts_with`, `ends_with`, `split`, `replace`, `substring`, `pad_left`, `pad_right`, `keys`, `values`, `merge`, `pick`, `get`.
-  - Numbers/Dates(UTC): `abs`, `round`, `floor`, `ceil`, `min`, `max`, `clamp`, `date_parse`, `date_format`, `date_add`, `date_diff`, `date_truncate`, `date_is_before`.
+  - Strings/Objects/Reshape: `trim`, `lower`, `upper`, `starts_with`, `ends_with`, `split`, `replace`, `substring`, `pad_left`, `pad_right`, `keys`, `values`, `entries`, `from_entries`, `index_by`, `merge`, `pick`, `get`.
+  - Numbers/Dates(UTC)/Charts: `abs`, `round`, `floor`, `ceil`, `min`, `max`, `clamp`, `range`, `percentile`, `date_parse`, `date_format`, `date_add`, `date_diff`, `date_truncate`, `date_is_before`, `date_range`.
   - Security: `matches` (RE2), `mask`, `mask_phone`, `mask_email`, `mask_id_card`, `mask_bank_card`.
 - **List comprehensions**: `xs.all(x, cond)`, `xs.exists(x, cond)`, `xs.filter(x, cond)`, `xs.map(x, expr)`, `xs.find(x, cond)`, `xs.count(x, cond)`.
 - **Reserved namespaces**: `input`, `fetch`, `batch`, `row`.

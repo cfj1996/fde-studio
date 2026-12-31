@@ -78,7 +78,18 @@
 | `mask_id_card(s)` | `(string?) -> string` | 身份证号脱敏（保留前 3 后 4 位），清除污点 |
 | `mask_bank_card(s)` | `(string?) -> string` | 银行卡号脱敏（`6222 **** **** 1234`），清除污点 |
 
-### 1.6 特殊语法形式（非普通函数）
+### 1.6 图表与数据重塑（序列生成、分位数与宽长表互转）
+
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| `range(start, end[, step])` | `(int, int[, int]) -> list<int>` | 有界整数序列 `[start, end)`（默认步长 1，上限 1000 项，常用于 24 小时/区间骨架） |
+| `date_range(start, end, unit)` | `(string, string, string) -> list<string>` | 闭区间连续 UTC 日期骨架（`hour`≤744 / `day`≤366 / `month`≤120 / `year`≤100，用于折线/柱图时间轴补零） |
+| `percentile(xs, p)` | `(list<int \| decimal>, int \| decimal) -> decimal?` | 精确十进制 R-7 线性插值分位数（`0 <= p <= 100`，空列表返回 `null`，用于 P50/P95/P99 与箱线图） |
+| `entries(obj)` | `(object \| map<string, V>) -> list<{key: string, value: V}>` | 按键字典序将对象/Map 转为键值行列表（宽表转长表，完整传播污点） |
+| `from_entries(pairs)` | `(list<{key: string, value: V}>) -> map<string, V>` | 将键值行列表重建为 Map（长表转宽表） |
+| `index_by(rows, key_field)` | `(list<Row>, string) -> map<string, Row>` | 按字段路径建 $O(1)$ 查找索引（配合 `get(idx, k, null)?.field ?? 0` 高效拼多系列矩阵） |
+
+### 1.7 特殊语法形式（非普通函数）
 
 - **`has(a.b.c)`**：安全检测嵌套字段是否存在，返回 `bool`，不会触发 `E_NULLABLE_DEREF`。
 - **列表推导方法**（接收者必须为非空 `list<T>`；若可能为空先写 `(xs ?? []).all(...)`）：
@@ -88,6 +99,10 @@
   - `xs.map(item, expr)` → `list<U>`
   - `xs.find(item, bool_expr)` → `T?`（命中首条或返回 `null`）
   - `xs.count(item, bool_expr)` → `int`（统计满足条件的条数）
+- **窗口子句专用函数**（仅允许在 `window { ... }` 子句内调用，自动注入 `row_index: int` 与 `prev: Row?`）：
+  - `running_sum(num_expr)` → `int \| decimal`（截至当前行的累计和）
+  - `running_avg(num_expr)` → `decimal`（截至当前行的累计均值）
+  - `moving_avg(num_expr, window_size)` → `decimal`（最近 `N` 行滑动平均，`1 <= N <= 365`）
 
 ---
 

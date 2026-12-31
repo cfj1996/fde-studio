@@ -309,6 +309,7 @@ type SkipClause struct {
 
 type GroupByClause struct {
 	KeyPath []string
+	Keys    [][]string // optional multi-key paths; when len > 1, KeyPath == Keys[0]
 	Fields  *ObjectLitExpr
 	Span    Span
 }
@@ -319,32 +320,35 @@ type FlattenClause struct {
 	Span      Span
 }
 
-func (c *WhereClause) clauseNode()    {}
-func (c *WhereClause) GetSpan() Span  { return c.Span }
-func (c *AttachClause) clauseNode()   {}
-func (c *AttachClause) GetSpan() Span { return c.Span }
-func (c *DeriveClause) clauseNode()   {}
-func (c *DeriveClause) GetSpan() Span { return c.Span }
-func (c *SelectClause) clauseNode()   {}
-func (c *SelectClause) GetSpan() Span { return c.Span }
-func (c *OmitClause) clauseNode()     {}
-func (c *OmitClause) GetSpan() Span   { return c.Span }
-func (c *DistinctClause) clauseNode() {}
-func (c *DistinctClause) GetSpan() Span {
-	return c.Span
+type WindowClause struct {
+	Fields *ObjectLitExpr
+	Span   Span
 }
-func (c *SortClause) clauseNode()    {}
-func (c *SortClause) GetSpan() Span  { return c.Span }
-func (c *TakeClause) clauseNode()    {}
-func (c *TakeClause) GetSpan() Span  { return c.Span }
-func (c *SkipClause) clauseNode()    {}
-func (c *SkipClause) GetSpan() Span  { return c.Span }
-func (c *GroupByClause) clauseNode() {}
-func (c *GroupByClause) GetSpan() Span {
-	return c.Span
-}
+
+func (c *WhereClause) clauseNode()     {}
+func (c *WhereClause) GetSpan() Span   { return c.Span }
+func (c *AttachClause) clauseNode()    {}
+func (c *AttachClause) GetSpan() Span  { return c.Span }
+func (c *DeriveClause) clauseNode()    {}
+func (c *DeriveClause) GetSpan() Span  { return c.Span }
+func (c *SelectClause) clauseNode()    {}
+func (c *SelectClause) GetSpan() Span  { return c.Span }
+func (c *OmitClause) clauseNode()      {}
+func (c *OmitClause) GetSpan() Span    { return c.Span }
+func (c *DistinctClause) clauseNode()  {}
+func (c *DistinctClause) GetSpan() Span { return c.Span }
+func (c *SortClause) clauseNode()      {}
+func (c *SortClause) GetSpan() Span    { return c.Span }
+func (c *TakeClause) clauseNode()      {}
+func (c *TakeClause) GetSpan() Span    { return c.Span }
+func (c *SkipClause) clauseNode()      {}
+func (c *SkipClause) GetSpan() Span    { return c.Span }
+func (c *GroupByClause) clauseNode()   {}
+func (c *GroupByClause) GetSpan() Span { return c.Span }
 func (c *FlattenClause) clauseNode()   {}
 func (c *FlattenClause) GetSpan() Span { return c.Span }
+func (c *WindowClause) clauseNode()    {}
+func (c *WindowClause) GetSpan() Span  { return c.Span }
 
 // Expr represents a pure expression AST node (zero I/O, non-Turing-complete).
 type Expr interface {

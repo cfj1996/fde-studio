@@ -644,4 +644,109 @@ flow safe_refund_exit {
 }
 ```
 
+---
+
+## 范例 8：BI 图表数据转换（时间轴补零 `date_range` + 窗口 `window` + 多键 `group_by` + `index_by` 多系列矩阵 + `percentile`）
+
+**场景**：构造连续日期骨架对无成交日自动补 0 → 用 `window` 一次算出排名、累计 GMV、3 日移动均线与日环比差值 → 用多键 `group_by day, channel` + `index_by` 构造 ECharts 多系列堆叠图矩阵，并计算履约耗时 P95 分位数。
+
+```flowlang-api:bi_dashboard.api
+connector bi {
+  protocol: http
+}
+
+type ChannelOrder {
+  id: string
+  created_at: string
+  channel: string
+  amount_fen: int
+  fulfill_ms: int
+}
+
+endpoint bi.orders.range {
+  connector: bi
+  effect: read
+  method: GET
+  path: "/bi/orders"
+  input {
+    start_day: string
+    end_day: string
+  }
+  output: list<ChannelOrder>
+}
+```
+
+```flowlang-flow:sales_bi_charts.flow
+import bi from "./bi_dashboard.api"
+
+/// 生成时间轴补零趋势线、累计/均线/环比及分渠道多系列矩阵
+@title("经营趋势与分渠道看板")
+flow sales_bi_charts {
+  inputs {
+    start_day: string = "2026-12-01"
+    end_day: string = "2026-12-07"
+  }
+
+  fetch orders = bi.orders.range {
+    with { start_day: input.start_day, end_day: input.end_day }
+  }
+
+  let day_axis = date_range(input.start_day, input.end_day, "day")
+  let day_rows = day_axis.map(d, { day: d })
+
+  view daily_agg = orders {
+    derive { day: date_format(created_at, "YYYY-MM-DD") }
+    group_by day {
+      sales_fen: sum(group.map(o, o.amount_fen))
+      order_cnt: size(group)
+    }
+  }
+
+  view trend_series = day_rows {
+    attach daily_agg on day == day as hit
+    derive {
+      sales_fen: hit?.sales_fen ?? 0
+      order_cnt: hit?.order_cnt ?? 0
+    }
+    window {
+      seq: row_index + 1
+      cum_sales_fen: running_sum(sales_fen)
+      ma3_sales_fen: round(moving_avg(sales_fen, 3), 2)
+      day_diff_fen: prev != null ? sales_fen - prev.sales_fen : 0
+    }
+    select {
+      day: day
+      seq: seq
+      sales_fen: sales_fen
+      cum_sales_fen: cum_sales_fen
+      ma3_sales_fen: ma3_sales_fen
+      day_diff_fen: day_diff_fen
+    }
+  }
+
+  view by_day_channel = orders {
+    derive { day: date_format(created_at, "YYYY-MM-DD") }
+    group_by day, channel {
+      bucket_id: day + "|" + channel
+      sales_fen: sum(group.map(o, o.amount_fen))
+    }
+    sort day asc, channel asc
+  }
+
+  let channels = unique(by_day_channel.map(r, r.channel))
+  let cell_index = index_by(by_day_channel, "bucket_id")
+
+  output {
+    xAxis: day_axis
+    trend: trend_series
+    channel_series: channels.map(ch, {
+      name: ch,
+      data: day_axis.map(d, get(cell_index, d + "|" + ch, null)?.sales_fen ?? 0)
+    })
+    p95_fulfill_ms: round(percentile(orders.map(o, o.fulfill_ms), 95) ?? 0, 2)
+  }
+}
+```
+
+
 

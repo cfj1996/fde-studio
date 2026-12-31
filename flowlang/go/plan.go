@@ -295,6 +295,8 @@ func visitClauseExprs(cl Clause, fn func(Expr)) {
 		fn(c.Count)
 	case *GroupByClause:
 		fn(c.Fields)
+	case *WindowClause:
+		fn(c.Fields)
 	}
 }
 

@@ -246,6 +246,9 @@ func (fc *flowChecker) checkClauses(rowType *Type, clauses []Clause) *Type {
 		case *FlattenClause:
 			fc.usedFeatures["clause.flatten"] = true
 			cur = fc.checkFlattenClause(cur, c)
+		case *WindowClause:
+			fc.usedFeatures["clause.window"] = true
+			cur = fc.checkWindowClause(cur, c, scope)
 		}
 	}
 	return cur

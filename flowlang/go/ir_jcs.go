@@ -353,9 +353,15 @@ func clausesToIR(clauses []Clause) []any {
 		case *SkipClause:
 			out = append(out, map[string]any{"op": "skip", "count": exprToIR(c.Count)})
 		case *GroupByClause:
-			out = append(out, map[string]any{"op": "group_by", "key": c.KeyPath, "fields": exprToIR(c.Fields)})
+			gm := map[string]any{"op": "group_by", "key": c.KeyPath, "fields": exprToIR(c.Fields)}
+			if len(c.Keys) > 1 {
+				gm["keys"] = c.Keys
+			}
+			out = append(out, gm)
 		case *FlattenClause:
 			out = append(out, map[string]any{"op": "flatten", "field": c.FieldPath, "as": c.Alias})
+		case *WindowClause:
+			out = append(out, map[string]any{"op": "window", "fields": exprToIR(c.Fields)})
 		}
 	}
 	return out

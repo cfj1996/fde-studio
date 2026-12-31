@@ -19,7 +19,7 @@ Whenever you create, edit, review, or debug **`.api`**, **`.flow`**, or **FlowLa
    - ❌ `fetch orders = mall.orders.list(status: input.status)`
 2. **Pure declarative ONLY — NO scripts, loops, pipes, or arrow functions**:
    - ❌ Never write `for`, `while`, `if (...) { ... }`, `|>`, or `x => x.id`.
-   - ✅ Use `for_each_batch { ... }`, `when: cond`, `cond ? a : b`, `view` clauses (`where`, `attach`, `attach_many`, `flatten`, `group_by`, `derive`, `select`, `omit`, `distinct`, `sort`, `skip`, `take`), and bounded comprehensions (`xs.all(x, cond)`, `xs.exists(x, cond)`, `xs.filter(x, cond)`, `xs.map(x, expr)`, `xs.find(x, cond)`, `xs.count(x, cond)`).
+   - ✅ Use `for_each_batch { ... }`, `when: cond`, `cond ? a : b`, `view` clauses (`where`, `attach`, `attach_many`, `flatten`, `group_by` [single or multi-key], `derive`, `window` [`row_index`, `prev`, `running_sum`, `running_avg`, `moving_avg`], `select`, `omit`, `distinct`, `sort`, `skip`, `take`), bounded comprehensions (`xs.all`, `xs.exists`, `xs.filter`, `xs.map`, `xs.find`, `xs.count`), and chart/reshape builtins (`range`, `date_range`, `percentile`, `entries`, `from_entries`, `index_by`).
 3. **Zero environment secrets or URLs in `.api`**:
    - ❌ Never put `base_url`, `token`, `secret`, `api_key`, or `password` inside `connector { ... }` (`E_SEC_ENV_LEAK`).
    - ✅ Declare only `protocol`, optional `envelope`, and optional `pagination` blocks.

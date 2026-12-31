@@ -123,6 +123,7 @@ const (
 	TokSkip         TokenKind = "skip"
 	TokGroupBy      TokenKind = "group_by"
 	TokFlatten      TokenKind = "flatten"
+	TokWindow       TokenKind = "window"
 	TokIn           TokenKind = "in"
 	TokTrue         TokenKind = "true"
 	TokFalse        TokenKind = "false"
@@ -176,6 +177,7 @@ var keywords = map[string]TokenKind{
 	"skip":           TokSkip,
 	"group_by":       TokGroupBy,
 	"flatten":        TokFlatten,
+	"window":         TokWindow,
 	"in":             TokIn,
 	"true":           TokTrue,
 	"false":          TokFalse,
