@@ -163,10 +163,30 @@ impl LocalSecretVault {
     }
 }
 
+fn canonicalize_best_effort(path: &Path) -> PathBuf {
+    if let Ok(canon) = fs::canonicalize(path) {
+        return canon;
+    }
+    let mut tail = Vec::new();
+    let mut cur = path.to_path_buf();
+    while !cur.exists() {
+        let Some(name) = cur.file_name() else { break };
+        tail.push(name.to_os_string());
+        if !cur.pop() {
+            return path.to_path_buf();
+        }
+    }
+    let mut base = fs::canonicalize(&cur).unwrap_or(cur);
+    for seg in tail.into_iter().rev() {
+        base.push(seg);
+    }
+    base
+}
+
 fn validate_pack_dir_and_vault(pack_dir: &str, vault_dir: &Path) -> Result<(), String> {
     if pack_dir.trim().is_empty() { return Err("pack_dir is required".into()); }
-    let pack = fs::canonicalize(pack_dir).unwrap_or_else(|_| PathBuf::from(pack_dir));
-    let vault = fs::canonicalize(vault_dir).unwrap_or_else(|_| vault_dir.to_path_buf());
+    let pack = canonicalize_best_effort(Path::new(pack_dir));
+    let vault = canonicalize_best_effort(vault_dir);
     if vault.starts_with(&pack) {
         return Err("Security violation: secret vault directory must be outside pack_dir".into());
     }

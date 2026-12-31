@@ -162,6 +162,7 @@ func configFromEnv() (AppConfig, error) {
 		AllowPersonalBYOKey: allowBYO,
 		LLMGatewayURL:       strings.TrimSpace(os.Getenv("FDE_OPS_GATEWAY_URL")),
 		LLMGatewayKey:       strings.TrimSpace(os.Getenv("FDE_OPS_GATEWAY_KEY")),
+		OpsInternalURL:      strings.TrimSpace(os.Getenv("OPS_INTERNAL_URL")),
 		Issuer:              strings.TrimSpace(os.Getenv("HUB_ISSUER")),
 		AuthServers:         authServers,
 		JWKSURL:             strings.TrimSpace(os.Getenv("HUB_JWKS_URL")),

@@ -172,7 +172,12 @@ export function createKpMallWorkspaceSnapshot(): BizPackWorkspaceSnapshot {
       status: 'open',
     }],
     evidence: buildDemoEvidence(),
-    localEnv: { baseUrl: '', contextDefaults: { tenant: 'kp-staging' }, hasToken: false },
+    localEnv: { baseUrl: 'http://127.0.0.1:18080', contextDefaults: { tenant: 'kp-staging' }, hasToken: false },
+    environments: [
+      { id: 'env_local', name: '本地环境', kind: 'local', baseUrl: 'http://127.0.0.1:18080', contextDefaults: { tenant: 'kp-local' }, hasToken: false },
+      { id: 'env_staging', name: '预发环境', kind: 'staging', baseUrl: 'https://staging-api.kp.test', hubUrl: 'http://127.0.0.1:8090', contextDefaults: { tenant: 'kp-staging' }, hasToken: false },
+    ],
+    activeEnvId: 'env_local',
     materials: [
       { id: 'mat-backend', kind: 'folder', label: 'kp-backend', locator: '/repos/kp-mall-backend', attached: true },
       { id: 'mat-docs', kind: 'doc', label: 'kp-product-docs', locator: '/docs/product/level-pricing.md', attached: true },
@@ -189,6 +194,10 @@ export function createEmptyWorkspaceSnapshot(name: string, packDir: string): Biz
     manifest: { apiVersion: 'bizpack.fde.dev/v0.2', id: slug, title: name.trim(), version: '0.1.0', securityEpoch: 1 },
     scopes: [], objects: [], requests: [], operations: [], conflicts: [], evidence: [],
     localEnv: { baseUrl: '', contextDefaults: {}, hasToken: false },
+    environments: [
+      { id: 'env_local', name: '本地环境', kind: 'local', baseUrl: '', contextDefaults: {}, hasToken: false },
+    ],
+    activeEnvId: 'env_local',
     materials: [], proposals: [],
   };
 }

@@ -72,8 +72,27 @@ type Manifest struct {
 	Includes      []string     `yaml:"includes,omitempty" json:"includes,omitempty"`
 	Scope         []ScopeItem  `yaml:"scope,omitempty" json:"scope,omitempty"`
 	Auth          AuthConfig   `yaml:"auth" json:"auth"`
-	Defaults      PackDefaults `yaml:"defaults,omitempty" json:"defaults,omitempty"`
-	Limits        PackLimits   `yaml:"limits,omitempty" json:"limits,omitempty"`
+	Defaults      PackDefaults            `yaml:"defaults,omitempty" json:"defaults,omitempty"`
+	Connectors    map[string]ConnectorDef `yaml:"connectors,omitempty" json:"connectors,omitempty"`
+	Limits        PackLimits              `yaml:"limits,omitempty" json:"limits,omitempty"`
+}
+
+// AuthBinding declares structured credential delivery (NEVER evaluated as a general expression).
+// Strictly separates per-user OAuth tokens (`user_oauth`) from shared tenant secrets (`tenant_secret`).
+type AuthBinding struct {
+	Source string `yaml:"source" json:"source"`                     // "user_oauth" | "tenant_secret"
+	Key    string `yaml:"key,omitempty" json:"key,omitempty"`       // credential slot key, defaults to "token"
+	In     string `yaml:"in" json:"in"`                             // "header" | "query" | "body" ("path" forbidden)
+	Name   string `yaml:"name" json:"name"`                         // header name, query param, or JSON body field
+	Prefix string `yaml:"prefix,omitempty" json:"prefix,omitempty"` // optional prefix such as "Bearer " or ""
+}
+
+// ConnectorDef groups an upstream system's base URL slot, default headers, and credential delivery.
+type ConnectorDef struct {
+	BaseURLSlot    string            `yaml:"base_url_slot,omitempty" json:"base_url_slot,omitempty"`
+	HeadersProfile string            `yaml:"headers_profile,omitempty" json:"headers_profile,omitempty"`
+	Headers        map[string]string `yaml:"headers,omitempty" json:"headers,omitempty"`
+	AuthBinding    *AuthBinding      `yaml:"auth_binding,omitempty" json:"auth_binding,omitempty"`
 }
 
 type ScopeItem struct {
@@ -85,12 +104,13 @@ type ScopeItem struct {
 }
 
 type AuthConfig struct {
-	Type                  string   `yaml:"type" json:"type"`
-	RequiredScopes        []string `yaml:"required_scopes,omitempty" json:"required_scopes,omitempty"`
-	PermissionKeysRequest string   `yaml:"permission_keys_request,omitempty" json:"permission_keys_request,omitempty"`
-	UserIDExpr            string   `yaml:"user_id_expr,omitempty" json:"user_id_expr,omitempty"`
-	KeysExpr              string   `yaml:"keys_expr,omitempty" json:"keys_expr,omitempty"`
-	PermissionCacheTTLS   int      `yaml:"permission_cache_ttl_s,omitempty" json:"permission_cache_ttl_s,omitempty"`
+	Type                  string       `yaml:"type" json:"type"`
+	RequiredScopes        []string     `yaml:"required_scopes,omitempty" json:"required_scopes,omitempty"`
+	PermissionKeysRequest string       `yaml:"permission_keys_request,omitempty" json:"permission_keys_request,omitempty"`
+	UserIDExpr            string       `yaml:"user_id_expr,omitempty" json:"user_id_expr,omitempty"`
+	KeysExpr              string       `yaml:"keys_expr,omitempty" json:"keys_expr,omitempty"`
+	PermissionCacheTTLS   int          `yaml:"permission_cache_ttl_s,omitempty" json:"permission_cache_ttl_s,omitempty"`
+	AuthBinding           *AuthBinding `yaml:"auth_binding,omitempty" json:"auth_binding,omitempty"`
 }
 
 type PackDefaults struct {
@@ -224,6 +244,8 @@ type Request struct {
 	Method         string            `yaml:"method" json:"method"`
 	Path           string            `yaml:"path" json:"path"`
 	PathParams     map[string]string `yaml:"path_params,omitempty" json:"path_params,omitempty"`
+	Connector      string            `yaml:"connector,omitempty" json:"connector,omitempty"`
+	AuthBinding    *AuthBinding      `yaml:"auth_binding,omitempty" json:"auth_binding,omitempty"`
 	ContentType    string            `yaml:"content_type,omitempty" json:"content_type,omitempty"`
 	HeadersProfile string            `yaml:"headers_profile,omitempty" json:"headers_profile,omitempty"`
 	Headers        map[string]string `yaml:"headers,omitempty" json:"headers,omitempty"`

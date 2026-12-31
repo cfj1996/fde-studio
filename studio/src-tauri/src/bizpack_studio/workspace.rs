@@ -20,7 +20,7 @@ pub fn assert_no_env_or_secrets_in_content(label: &str, content: &str) -> Result
     let rules: &[(&str, &str)] = &[
         (r"(?im)^\s*['\x22]?(baseUrl|base_url)['\x22]?\s*:", "environment baseUrl/base_url"),
         (r"(?i)\bbearer\s+[A-Za-z0-9._\-+/=]{6,}", "Bearer token"),
-        (r"(?i)x-c3-token", "x-c3-token credential header"),
+        (r"(?im)^\s*['\x22]?x-c3-token['\x22]?\s*:\s*['\x22]?\S+", "x-c3-token credential header"),
         (r"(?i)\b(access_token|refresh_token|client_secret|api_key)\b\s*[:=]", "raw secret/token field"),
         (r"(?im)^\s*['\x22]?authorization['\x22]?\s*:\s*['\x22]?\S+", "Authorization header"),
         (r"-----BEGIN [A-Z ]*PRIVATE KEY-----", "private key material"),

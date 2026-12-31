@@ -128,6 +128,11 @@ fn s2_secret_guard_blocks_env_baseurl_bearer_and_c3_token_in_pack_dir() {
     assert!(assert_no_env_or_secrets_in_content("req.yaml", "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9").is_err());
     assert!(assert_no_env_or_secrets_in_content("req.yaml", "x-c3-token: abcdef123456").is_err());
     assert!(assert_no_env_or_secrets_in_content("req.yaml", "access_token: secret_12345").is_err());
+    // Safe structural connector/auth_binding declaration (header name + slot only, zero plaintext value) MUST pass
+    assert!(assert_no_env_or_secrets_in_content(
+        "pack.yaml",
+        "connectors:\n  kp_main:\n    base_url_slot: kp_mall_api\n    auth_binding:\n      source: user_oauth\n      in: header\n      name: x-c3-token\n      prefix: \"\"\n"
+    ).is_ok());
 
     let root = make_temp_dir("s2-guard");
     create_bizpack_project("Guard Test", &root).unwrap();

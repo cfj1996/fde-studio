@@ -1,5 +1,5 @@
 /**
- * BizPack v0.2 Studio Client:
+ * BizPack / FDE Pack Studio Client:
  * Tauri `bizpack_*` IPC + optional Go `studioserver` `/studio/v2/*` HTTP + Demo fallback.
  */
 
@@ -9,27 +9,39 @@ import {
   computeObjectValidation, createEmptyWorkspaceSnapshot,
   createKpMallProjectSummary, createKpMallWorkspaceSnapshot, KP_MALL_PACK_DIR,
 } from './bizPackStudioDemo';
+import {
+  assertPublishableEnvironment, createDefaultLocalEnv, ensureEnvironmentsList,
+  loadPersistedEnvMap, savePersistedEnvMap,
+} from './client/envStore';
+import {
+  normalizeSimulateTurnResponse, parseHarOrCurlFallback, parseOpenApiFallback,
+  parseRoutesFallback, type RawSimResponse,
+} from './client/importFallbacks';
 import type {
   BizOperationDraft, BizPackProjectSummary, BizPackStudioClient,
-  BizPackWorkspaceSnapshot, BizRequestDraft, ConflictDecision, ConflictRecord,
-  HubUploadResult, ImportDraftBundle, LocalEnvView, OAuthConformanceReport,
-  PackBuildResponse, RescanReport, ScopeItem, SimulateTurnResponse,
-  TestRunResponse, ValidateResponse,
+  BizPackWorkspaceSnapshot, ConflictDecision, ConflictRecord,
+  CreateProjectLocalEnvInput, HubUploadResult, LocalEnvView,
+  OAuthConformanceReport, PackBuildResponse, ProjectEnvironmentProfile,
+  RescanReport, ScopeItem, TestRunResponse, ValidateResponse,
 } from './bizPackStudioTypes';
 
+export { normalizeSimulateTurnResponse };
 export type BizPackTauriInvoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
 export interface BizPackClientOptions {
   studioServerUrl?: string;
   tauriInvoke?: BizPackTauriInvoke;
   fetchImpl?: typeof fetch;
+  seedDemo?: boolean;
+  persistProjects?: boolean;
 }
 
-const SENSITIVE_HEADERS = new Set(['authorization', 'cookie', 'x-c3-token', 'x-api-key', 'x-auth-token']);
+const PROJECTS_STORAGE_KEY = 'fde_studio_bizpack_projects_v1';
+const isTauriRuntime = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 async function resolveTauriInvoke(override?: BizPackTauriInvoke): Promise<BizPackTauriInvoke | null> {
   if (override) return override;
-  if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return null;
+  if (!isTauriRuntime()) return null;
   try {
     const mod = await import('@tauri-apps/api/core');
     return mod.invoke;
@@ -38,160 +50,99 @@ async function resolveTauriInvoke(override?: BizPackTauriInvoke): Promise<BizPac
   }
 }
 
-function makeImportedPair(prefix: string, method: BizRequestDraft['method'], path: string, title: string): [BizRequestDraft, BizOperationDraft] {
-  const slug = path.replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '') || `${prefix}_req`;
-  const isWrite = method !== 'GET';
-  const reqId = `${prefix}.${slug}`;
-  return [
-    { id: reqId, effect: isWrite ? 'write' : 'read', method, path, contentType: isWrite ? 'json' : undefined, evidence: [] },
-    { id: `op.${slug}`, object: 'mall.product', role: isWrite ? 'action' : 'query', aspect: slug, title, whenToUse: title, permissionKeys: [], confirm: isWrite ? 'required' : 'none', commitMode: 'direct', commitCall: reqId, rules: [], evidence: [] },
-  ];
-}
-
-function parseRoutesFallback(content: string): ScopeItem[] {
-  const trimmed = content.trim();
-  if (!trimmed) return [];
-  try {
-    const parsed = JSON.parse(trimmed) as Array<{ id?: string; name?: string; title?: string; path?: string }>;
-    if (Array.isArray(parsed)) {
-      return parsed.map((r, i) => ({ id: r.id || `route_${i + 1}`, menu: r.title || r.name || r.path || `菜单 ${i + 1}`, path: r.path || `/admin/menu-${i + 1}`, status: 'in_scope', phase: 1, objectIds: [] }));
-    }
-  } catch { /* fallback to regex */ }
-  return [...trimmed.matchAll(/path['":\s]+['"]([^'"]+)['"]/g)].map((m, i) => ({
-    id: `route_${i + 1}`, menu: m[1].replace(/^\/+/, '').replace(/\//g, ' / ') || `菜单 ${i + 1}`, path: m[1], status: 'in_scope', phase: 1, objectIds: [],
-  }));
-}
-
-function parseOpenApiFallback(content: string): ImportDraftBundle {
-  const requests: BizRequestDraft[] = [];
-  const operations: BizOperationDraft[] = [];
-  const warnings: string[] = [];
-  try {
-    const doc = JSON.parse(content) as { paths?: Record<string, Record<string, { operationId?: string; summary?: string }>> };
-    for (const [path, methods] of Object.entries(doc.paths ?? {})) {
-      for (const [rawMethod, spec] of Object.entries(methods)) {
-        const method = rawMethod.toUpperCase() as BizRequestDraft['method'];
-        if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) continue;
-        const [req, op] = makeImportedPair('openapi', method, path, spec.summary || `${method} ${path}`);
-        if (spec.operationId) op.id = `op.${spec.operationId}`;
-        requests.push(req);
-        operations.push(op);
-      }
-    }
-  } catch {
-    warnings.push('未能解析为标准 JSON，请粘贴有效的 OpenAPI 3 / Swagger JSON');
-  }
-  return { sourceFormat: 'openapi', requests, operations, strippedHeaders: [], warnings };
-}
-
-function parseHarOrCurlFallback(content: string): ImportDraftBundle {
-  const trimmed = content.trim();
-  const stripped = new Set<string>();
-  const requests: BizRequestDraft[] = [];
-  const operations: BizOperationDraft[] = [];
-  if (trimmed.startsWith('{')) {
-    try {
-      const har = JSON.parse(trimmed) as { log?: { entries?: Array<{ request?: { method?: string; url?: string; headers?: Array<{ name: string }> } }> } };
-      for (const entry of har.log?.entries ?? []) {
-        const r = entry.request;
-        if (!r?.url) continue;
-        for (const h of r.headers ?? []) {
-          if (SENSITIVE_HEADERS.has(h.name.toLowerCase())) stripped.add(h.name);
-        }
-        const path = new URL(r.url, 'http://placeholder.local').pathname;
-        const method = ((r.method || 'GET').toUpperCase()) as BizRequestDraft['method'];
-        const [req, op] = makeImportedPair('har', method, path, `${method} ${path}`);
-        requests.push(req);
-        operations.push(op);
-      }
-      return { sourceFormat: 'har', requests, operations, strippedHeaders: [...stripped], warnings: [] };
-    } catch {
-      return { sourceFormat: 'har', requests: [], operations: [], strippedHeaders: [], warnings: ['HAR JSON 格式无效'] };
-    }
-  }
-  for (const hm of trimmed.matchAll(/(?:-H|--header)\s+['"]([^:'"]+):/gi)) {
-    if (SENSITIVE_HEADERS.has(hm[1].trim().toLowerCase())) stripped.add(hm[1].trim());
-  }
-  const methodMatch = trimmed.match(/(?:-X|--request)\s+(GET|POST|PUT|PATCH|DELETE)/i);
-  const urlMatch = trimmed.match(/https?:\/\/[^\s'"]+|['"](\/[^\s'"]+)['"]/i);
-  const method = ((methodMatch?.[1] || (trimmed.includes('-d ') || trimmed.includes('--data') ? 'POST' : 'GET')).toUpperCase()) as BizRequestDraft['method'];
-  const rawUrl = urlMatch ? (urlMatch[1] || urlMatch[0]) : '/admin/custom/action';
-  const path = rawUrl.startsWith('http') ? new URL(rawUrl).pathname : rawUrl;
-  const [req, op] = makeImportedPair('curl', method, path, `${method} ${path}`);
-  return { sourceFormat: 'curl', requests: [req], operations: [op], strippedHeaders: [...stripped], warnings: [] };
-}
-
-interface RawSimResponse {
-  session_id: string;
-  reply: string;
-  a2ui_form?: {
-    draft_id?: string; preferred_surface?: string; title?: string;
-    sections?: Array<{ aspect: string; title: string; fields?: Array<string | { name?: string; label?: string }> }>;
-  };
-  confirm?: {
-    confirm_token: string; title?: string; summary_title?: string;
-    diffs?: Array<{ field: string; before: string; after: string }>;
-    rows?: Array<{ field: string; label?: string; before?: string; after?: string }>;
-  };
-  execution_report?: {
-    status: string; http_calls?: string[]; readback_ok?: boolean;
-    steps?: Array<{ aspect: string; op_id: string; status: string; readback_verified?: boolean; error?: string }>;
-  };
-  trace?: SimulateTurnResponse['trace'];
-}
-
-export function normalizeSimulateTurnResponse(raw: RawSimResponse): SimulateTurnResponse {
-  const a2ui_form = raw.a2ui_form ? {
-    draft_id: raw.a2ui_form.draft_id,
-    preferred_surface: raw.a2ui_form.preferred_surface,
-    title: raw.a2ui_form.title || raw.a2ui_form.sections?.[0]?.title || '运营模拟表单',
-    sections: (raw.a2ui_form.sections ?? []).map((sec) => ({
-      aspect: sec.aspect,
-      title: sec.title,
-      fields: (sec.fields ?? []).map((f) => (typeof f === 'string' ? f : (f.label || f.name || ''))),
-    })),
-  } : undefined;
-
-  const confirm = raw.confirm ? {
-    confirm_token: raw.confirm.confirm_token,
-    title: raw.confirm.title || raw.confirm.summary_title || '确认执行操作',
-    diffs: Array.isArray(raw.confirm.diffs)
-      ? raw.confirm.diffs
-      : (raw.confirm.rows ?? []).map((r) => ({
-        field: r.label ? `${r.label} (${r.field})` : r.field,
-        before: r.before ?? '-',
-        after: r.after ?? '-',
-      })),
-  } : undefined;
-
-  const execution_report = raw.execution_report ? {
-    status: (raw.execution_report.status === 'succeeded' || raw.execution_report.status === 'completed' ? 'succeeded' : 'failed') as 'succeeded' | 'failed',
-    http_calls: Array.isArray(raw.execution_report.http_calls)
-      ? raw.execution_report.http_calls
-      : (raw.execution_report.steps ?? []).map((s) => `${s.op_id} [${s.aspect}] (${s.status}${s.error ? `: ${s.error}` : ''})`),
-    readback_ok: typeof raw.execution_report.readback_ok === 'boolean'
-      ? raw.execution_report.readback_ok
-      : (raw.execution_report.steps ?? []).every((s) => s.readback_verified !== false),
-  } : undefined;
-
-  return { session_id: raw.session_id, reply: raw.reply, a2ui_form, confirm, execution_report, trace: raw.trace ?? [] };
-}
-
 interface ClientStore {
   projects: Map<string, BizPackProjectSummary>;
   workspaces: Map<string, BizPackWorkspaceSnapshot>;
+  environments: Map<string, { list: ProjectEnvironmentProfile[]; activeEnvId: string }>;
   memoryTokens: Map<string, string>;
   localBaseUrls: Map<string, string>;
   getWs(packDir: string): BizPackWorkspaceSnapshot;
+  getEnvs(packDir: string, localFallback?: LocalEnvView): { list: ProjectEnvironmentProfile[]; activeEnvId: string };
+  setEnvs(packDir: string, list: ProjectEnvironmentProfile[], activeEnvId?: string): ProjectEnvironmentProfile[];
   syncSummary(ws: BizPackWorkspaceSnapshot): void;
+  saveProjects(): void;
   getBaseUrl(packDir: string): string | undefined;
 }
 
-function createClientStore(): ClientStore {
-  const projects = new Map<string, BizPackProjectSummary>([[KP_MALL_PACK_DIR, createKpMallProjectSummary()]]);
-  const workspaces = new Map<string, BizPackWorkspaceSnapshot>([[KP_MALL_PACK_DIR, createKpMallWorkspaceSnapshot()]]);
+function loadPersistedProjects(): BizPackProjectSummary[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const raw = window.localStorage.getItem(PROJECTS_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? (parsed as BizPackProjectSummary[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function createClientStore(options: BizPackClientOptions): ClientStore {
+  const tauri = isTauriRuntime();
+  const persist = options.persistProjects ?? tauri;
+  const seedDemo = options.seedDemo ?? !tauri;
+  const projects = new Map<string, BizPackProjectSummary>();
+  const workspaces = new Map<string, BizPackWorkspaceSnapshot>();
+  const environments = new Map<string, { list: ProjectEnvironmentProfile[]; activeEnvId: string }>();
+
+  if (persist) {
+    for (const p of loadPersistedProjects()) {
+      if (p?.packDir) projects.set(p.packDir, p);
+    }
+    for (const [dir, entry] of Object.entries(loadPersistedEnvMap())) {
+      environments.set(dir, { list: ensureEnvironmentsList(entry.environments), activeEnvId: entry.activeEnvId || 'env_local' });
+    }
+  } else if (seedDemo) {
+    const demoWs = createKpMallWorkspaceSnapshot();
+    projects.set(KP_MALL_PACK_DIR, createKpMallProjectSummary());
+    workspaces.set(KP_MALL_PACK_DIR, demoWs);
+    environments.set(KP_MALL_PACK_DIR, {
+      list: ensureEnvironmentsList(demoWs.environments, demoWs.localEnv),
+      activeEnvId: demoWs.activeEnvId || 'env_local',
+    });
+  }
+
   const memoryTokens = new Map<string, string>();
   const localBaseUrls = new Map<string, string>();
+
+  const saveProjects = (): void => {
+    if (!persist || typeof window === 'undefined' || !window.localStorage) return;
+    try { window.localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify([...projects.values()])); } catch { /* ignore */ }
+  };
+
+  const persistEnvs = (): void => {
+    if (!persist) return;
+    const serialized: Record<string, { environments: ProjectEnvironmentProfile[]; activeEnvId: string }> = {};
+    for (const [dir, entry] of environments.entries()) {
+      serialized[dir] = { environments: entry.list, activeEnvId: entry.activeEnvId };
+    }
+    savePersistedEnvMap(serialized);
+  };
+
+  const getEnvs = (packDir: string, localFallback?: LocalEnvView) => {
+    const existing = environments.get(packDir);
+    if (existing) {
+      const merged = ensureEnvironmentsList(existing.list, localFallback);
+      const local = merged.find((e) => e.kind === 'local');
+      if (local && localFallback) {
+        if (!local.baseUrl && localFallback.baseUrl) local.baseUrl = localFallback.baseUrl;
+        local.hasToken = local.hasToken || localFallback.hasToken;
+      }
+      return { list: structuredClone(merged), activeEnvId: existing.activeEnvId || 'env_local' };
+    }
+    const list = ensureEnvironmentsList(undefined, localFallback);
+    environments.set(packDir, { list, activeEnvId: 'env_local' });
+    return { list: structuredClone(list), activeEnvId: 'env_local' };
+  };
+
+  const setEnvs = (packDir: string, list: ProjectEnvironmentProfile[], activeEnvId?: string) => {
+    const normalized = ensureEnvironmentsList(list);
+    const nextActive = activeEnvId && normalized.some((e) => e.id === activeEnvId) ? activeEnvId : (environments.get(packDir)?.activeEnvId ?? 'env_local');
+    environments.set(packDir, { list: structuredClone(normalized), activeEnvId: nextActive });
+    const local = normalized.find((e) => e.kind === 'local');
+    if (local?.baseUrl) localBaseUrls.set(packDir, local.baseUrl);
+    persistEnvs();
+    return structuredClone(normalized);
+  };
+
   const getWs = (packDir: string): BizPackWorkspaceSnapshot => {
     const existing = workspaces.get(packDir);
     if (existing) return existing;
@@ -199,6 +150,7 @@ function createClientStore(): ClientStore {
     workspaces.set(packDir, created);
     return created;
   };
+
   const syncSummary = (ws: BizPackWorkspaceSnapshot): void => {
     const prev = projects.get(ws.packDir);
     projects.set(ws.packDir, {
@@ -210,10 +162,13 @@ function createClientStore(): ClientStore {
       driftedCount: ws.evidence.filter((e) => e.status === 'drifted' || e.status === 'missing').length,
       updatedAt: new Date().toISOString(),
     });
+    saveProjects();
   };
+
   const getBaseUrl = (packDir: string): string | undefined =>
-    localBaseUrls.get(packDir) || workspaces.get(packDir)?.localEnv.baseUrl || undefined;
-  return { projects, workspaces, memoryTokens, localBaseUrls, getWs, syncSummary, getBaseUrl };
+    localBaseUrls.get(packDir) || environments.get(packDir)?.list.find((e) => e.kind === 'local')?.baseUrl || workspaces.get(packDir)?.localEnv.baseUrl || undefined;
+
+  return { projects, workspaces, environments, memoryTokens, localBaseUrls, getWs, getEnvs, setEnvs, syncSummary, saveProjects, getBaseUrl };
 }
 
 function createTransport(options: BizPackClientOptions, memoryTokens: Map<string, string>) {
@@ -221,7 +176,13 @@ function createTransport(options: BizPackClientOptions, memoryTokens: Map<string
   const serverBase = options.studioServerUrl?.replace(/\/$/, '') || '';
   async function callTauri<T>(cmd: string, args: Record<string, unknown>, fallback: () => T): Promise<T> {
     const inv = await resolveTauriInvoke(options.tauriInvoke);
-    return inv ? inv<T>(cmd, args) : fallback();
+    if (!inv) return fallback();
+    try {
+      return await inv<T>(cmd, args);
+    } catch (err) {
+      if (args.packDir === KP_MALL_PACK_DIR) return fallback();
+      throw err;
+    }
   }
   async function callServer<T>(path: string, body: unknown, packDir: string, fallback: () => T | Promise<T>): Promise<T> {
     if (!serverBase || !fetchFn) return fallback();
@@ -239,9 +200,27 @@ function createTransport(options: BizPackClientOptions, memoryTokens: Map<string
 }
 
 function createWorkspaceMethods(store: ClientStore, callTauri: ReturnType<typeof createTransport>['callTauri']) {
+  const setLocalEnv = async (packDir: string, baseUrl: string, contextDefaults: Record<string, string>, tokenOpt?: string) => {
+    const res = await callTauri('bizpack_set_local_env', { packDir, baseUrl, contextDefaults, tokenOpt }, () => {
+      const ws = store.getWs(packDir);
+      if (tokenOpt === '') store.memoryTokens.delete(packDir);
+      else if (tokenOpt?.trim()) store.memoryTokens.set(packDir, tokenOpt.trim());
+      ws.localEnv = { baseUrl: baseUrl.trim(), contextDefaults: { ...contextDefaults }, hasToken: store.memoryTokens.has(packDir), updatedAt: new Date().toISOString() };
+      return structuredClone(ws.localEnv) as LocalEnvView;
+    });
+    if (res.baseUrl?.trim()) store.localBaseUrls.set(packDir, res.baseUrl.trim());
+    else store.localBaseUrls.delete(packDir);
+    if (tokenOpt === '' || !res.hasToken) store.memoryTokens.delete(packDir);
+    else if (tokenOpt?.trim()) store.memoryTokens.set(packDir, tokenOpt.trim());
+    const envState = store.getEnvs(packDir, res);
+    const updatedList = envState.list.map((e) => (e.kind === 'local' ? { ...e, baseUrl: res.baseUrl, contextDefaults: { ...res.contextDefaults }, hasToken: res.hasToken, updatedAt: res.updatedAt } : e));
+    store.setEnvs(packDir, updatedList, envState.activeEnvId);
+    return res;
+  };
+
   return {
     listProjects: async () => [...store.projects.values()],
-    createProject: async (name: string, packDir: string) => {
+    createProject: async (name: string, packDir: string, localEnv?: CreateProjectLocalEnvInput) => {
       const summary = await callTauri('bizpack_create_project', { name, packDir }, () => {
         const ws = createEmptyWorkspaceSnapshot(name, packDir);
         store.workspaces.set(packDir, ws);
@@ -249,12 +228,33 @@ function createWorkspaceMethods(store: ClientStore, callTauri: ReturnType<typeof
         return store.projects.get(packDir)!;
       });
       store.projects.set(summary.packDir, summary);
+      store.saveProjects();
+      if (localEnv?.baseUrl?.trim()) {
+        const localProfile = createDefaultLocalEnv(localEnv.baseUrl, localEnv.name || '本地环境', Boolean(localEnv.token?.trim()));
+        store.setEnvs(summary.packDir, [localProfile], localProfile.id);
+        await setLocalEnv(summary.packDir, localEnv.baseUrl.trim(), {}, localEnv.token?.trim() || undefined);
+      }
       return summary;
+    },
+    deleteProject: async (packDir: string) => {
+      store.projects.delete(packDir);
+      store.workspaces.delete(packDir);
+      store.environments.delete(packDir);
+      store.memoryTokens.delete(packDir);
+      store.localBaseUrls.delete(packDir);
+      store.saveProjects();
     },
     loadWorkspace: async (packDir: string) => {
       const ws = await callTauri('bizpack_load_workspace', { packDir }, () => structuredClone(store.getWs(packDir)));
       if (ws.localEnv?.baseUrl) store.localBaseUrls.set(packDir, ws.localEnv.baseUrl);
       else store.localBaseUrls.delete(packDir);
+      const envState = store.getEnvs(packDir, ws.localEnv);
+      const localProfile = envState.list.find((e) => e.kind === 'local');
+      if (localProfile && !ws.localEnv?.baseUrl && localProfile.baseUrl) {
+        ws.localEnv = { ...ws.localEnv, baseUrl: localProfile.baseUrl, hasToken: ws.localEnv.hasToken || localProfile.hasToken };
+      }
+      ws.environments = envState.list;
+      ws.activeEnvId = envState.activeEnvId;
       return ws;
     },
     saveScope: (packDir: string, scopes: ScopeItem[]) => callTauri('bizpack_save_scope', { packDir, scopes }, () => {
@@ -289,19 +289,15 @@ function createWorkspaceMethods(store: ClientStore, callTauri: ReturnType<typeof
         store.syncSummary(ws);
         return structuredClone(target) as ConflictRecord;
       }),
-    setLocalEnv: async (packDir: string, baseUrl: string, contextDefaults: Record<string, string>, tokenOpt?: string) => {
-      const res = await callTauri('bizpack_set_local_env', { packDir, baseUrl, contextDefaults, tokenOpt }, () => {
-        const ws = store.getWs(packDir);
-        if (tokenOpt === '') store.memoryTokens.delete(packDir);
-        else if (tokenOpt?.trim()) store.memoryTokens.set(packDir, tokenOpt.trim());
-        ws.localEnv = { baseUrl: baseUrl.trim(), contextDefaults: { ...contextDefaults }, hasToken: store.memoryTokens.has(packDir), updatedAt: new Date().toISOString() };
-        return structuredClone(ws.localEnv) as LocalEnvView;
-      });
-      if (res.baseUrl?.trim()) store.localBaseUrls.set(packDir, res.baseUrl.trim());
-      else store.localBaseUrls.delete(packDir);
-      if (tokenOpt === '' || !res.hasToken) store.memoryTokens.delete(packDir);
-      else if (tokenOpt?.trim()) store.memoryTokens.set(packDir, tokenOpt.trim());
-      return res;
+    setLocalEnv,
+    saveEnvironments: async (packDir: string, envs: ProjectEnvironmentProfile[], activeEnvId?: string) => {
+      const saved = store.setEnvs(packDir, envs, activeEnvId);
+      const ws = store.workspaces.get(packDir);
+      if (ws) {
+        ws.environments = structuredClone(saved);
+        ws.activeEnvId = activeEnvId ?? ws.activeEnvId;
+      }
+      return saved;
     },
   };
 }
@@ -327,9 +323,28 @@ function createEngineMethods(
       if (openCount > 0) throw new Error(`存在 ${openCount} 条未裁决冲突，已阻断打包发布`);
       return buildDemoPackBuild(ws);
     }),
-    uploadToHub: (hubUrl: string, authToken: string, archiveBase64: string) => callTauri<HubUploadResult>('bizpack_upload_to_hub', { hubUrl, authToken, archiveBase64 }, () => ({
-      uploaded: true, packId: 'kp-mall', version: '1.0.0', hubUrl, message: '已签发并上传至 Hub（演练模式）',
-    })),
+    uploadToHub: async (
+      hubUrl: string,
+      authToken: string,
+      archiveBase64: string,
+      targetEnv?: ProjectEnvironmentProfile,
+      opts?: { autoDeploy?: boolean; releaseNotes?: string },
+    ) => {
+      assertPublishableEnvironment(targetEnv);
+      const envKind = targetEnv?.kind;
+      const autoDeploy = Boolean(opts?.autoDeploy && envKind && envKind !== 'prod');
+      const releaseNotes = opts?.releaseNotes?.trim() || '';
+      return callTauri<HubUploadResult>(
+        'bizpack_upload_to_hub',
+        { hubUrl, authToken, archiveBase64, targetEnv: envKind ?? null, autoDeploy, releaseNotes: releaseNotes || null },
+        () => ({
+          uploaded: true, packId: 'kp-mall', version: '1.0.0', hubUrl,
+          message: targetEnv
+            ? `已签发并上传至 ${targetEnv.name} Hub${autoDeploy ? '（并自动部署到测试环境）' : '（演练模式）'}`
+            : '已签发并上传至 Hub（演练模式）',
+        }),
+      );
+    },
     simulateTurn: async (req: Parameters<BizPackStudioClient['simulateTurn']>[0]) => {
       const payload = req.base_url ? req : { ...req, base_url: store.getBaseUrl(req.pack_dir) };
       const raw = await callServer<RawSimResponse>('/studio/v2/simulate/turn', payload, req.pack_dir, () => buildDemoSimulateTurn(payload));
@@ -339,7 +354,7 @@ function createEngineMethods(
 }
 
 export function createBizPackStudioClient(options: BizPackClientOptions = {}): BizPackStudioClient {
-  const store = createClientStore();
+  const store = createClientStore(options);
   const { callTauri, callServer } = createTransport(options, store.memoryTokens);
   return { ...createWorkspaceMethods(store, callTauri), ...createEngineMethods(store, callTauri, callServer) };
 }

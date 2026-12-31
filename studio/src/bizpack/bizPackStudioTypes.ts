@@ -8,6 +8,33 @@ export type EvidenceSourceType = 'code' | 'doc' | 'api' | 'manual';
 export type EvidenceDriftStatus = 'ok' | 'shifted' | 'drifted' | 'missing';
 export type ConflictDecision = 'code' | 'doc' | 'custom';
 export type ImportSourceFormat = 'manual' | 'openapi' | 'har' | 'curl';
+export type ProjectEnvKind = 'local' | 'test' | 'staging' | 'prod';
+
+export interface AuthBindingDraft {
+  source: 'user_oauth' | 'tenant_secret';
+  key?: string;
+  in: 'header' | 'query' | 'body';
+  name: string;
+  prefix?: string;
+}
+
+export interface ProjectEnvironmentProfile {
+  id: string;
+  name: string;
+  kind: ProjectEnvKind;
+  baseUrl: string;
+  hubUrl?: string;
+  authBinding?: AuthBindingDraft;
+  contextDefaults: Record<string, string>;
+  hasToken: boolean;
+  updatedAt?: string;
+}
+
+export interface CreateProjectLocalEnvInput {
+  name?: string;
+  baseUrl: string;
+  token?: string;
+}
 
 export interface BizPackProjectSummary {
   id: string; name: string; packDir: string; version: string; currentProdVersion: string;
@@ -99,10 +126,50 @@ export interface AssistantMessage {
   id: string; role: 'user' | 'assistant'; content: string; mentions?: string[]; createdAt: string;
 }
 
+export interface McpServerConfig {
+  id: string;
+  name: string;
+  transport: 'http' | 'stdio';
+  endpoint: string;
+  purpose?: string;
+  enabled: boolean;
+}
+
+export type StudioAiActionKind =
+  | 'upsert_environment'
+  | 'set_env_vars'
+  | 'attach_material'
+  | 'upsert_mcp_server'
+  | 'update_scope'
+  | 'create_object'
+  | 'propose_rule'
+  | 'open_import'
+  | 'run_validation';
+
+export interface StudioAiActionCard {
+  id: string;
+  kind: StudioAiActionKind;
+  title: string;
+  summary: string;
+  payload: Record<string, unknown>;
+  status: 'pending' | 'applied' | 'rejected';
+  resultMessage?: string;
+}
+
+export interface StudioAiChatEntry {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  mode?: 'gateway' | 'local-intent';
+  actions?: StudioAiActionCard[];
+  createdAt: string;
+}
+
 export interface BizPackWorkspaceSnapshot {
   packDir: string; manifest: BizPackManifest; scopes: ScopeItem[]; objects: BizObjectDraft[];
   requests: BizRequestDraft[]; operations: BizOperationDraft[]; conflicts: ConflictRecord[];
-  evidence: EvidenceItem[]; localEnv: LocalEnvView; materials: ReferenceMaterial[]; proposals: DiffProposal[];
+  evidence: EvidenceItem[]; localEnv: LocalEnvView; environments?: ProjectEnvironmentProfile[];
+  activeEnvId?: string; materials: ReferenceMaterial[]; proposals: DiffProposal[];
 }
 
 export interface ImportDraftBundle {
@@ -164,13 +231,22 @@ export interface SimulateTurnResponse {
 
 export interface BizPackStudioClient {
   listProjects(): Promise<BizPackProjectSummary[]>;
-  createProject(name: string, packDir: string): Promise<BizPackProjectSummary>;
+  createProject(name: string, packDir: string, localEnv?: CreateProjectLocalEnvInput): Promise<BizPackProjectSummary>;
+  deleteProject(packDir: string): Promise<void>;
   loadWorkspace(packDir: string): Promise<BizPackWorkspaceSnapshot>;
   saveScope(packDir: string, scopes: ScopeItem[]): Promise<ScopeItem[]>;
   saveObject(packDir: string, object: BizObjectDraft): Promise<BizObjectDraft>;
   saveOperation(packDir: string, operation: BizOperationDraft): Promise<BizOperationDraft>;
   resolveConflict(packDir: string, conflictId: string, decision: ConflictDecision, resolvedBy: string, note: string): Promise<ConflictRecord>;
   setLocalEnv(packDir: string, baseUrl: string, contextDefaults: Record<string, string>, tokenOpt?: string): Promise<LocalEnvView>;
+  saveEnvironments(packDir: string, environments: ProjectEnvironmentProfile[], activeEnvId?: string): Promise<ProjectEnvironmentProfile[]>;
+  uploadToHub(
+    hubUrl: string,
+    authToken: string,
+    archiveBase64: string,
+    targetEnv?: ProjectEnvironmentProfile,
+    opts?: { autoDeploy?: boolean; releaseNotes?: string },
+  ): Promise<HubUploadResult>;
   importRoutes(content: string, format: string): Promise<ScopeItem[]>;
   importOpenApi(content: string): Promise<ImportDraftBundle>;
   importHarOrCurl(content: string): Promise<ImportDraftBundle>;
@@ -179,6 +255,5 @@ export interface BizPackStudioClient {
   runTests(packDir: string, runOnline?: boolean): Promise<TestRunResponse>;
   runOAuthConformance(discoveryUrl: string, baseUrl: string, clientId: string): Promise<OAuthConformanceReport>;
   buildPack(packDir: string, previousPackDir?: string): Promise<PackBuildResponse>;
-  uploadToHub(hubUrl: string, authToken: string, archiveBase64: string): Promise<HubUploadResult>;
   simulateTurn(req: SimulateTurnRequest): Promise<SimulateTurnResponse>;
 }

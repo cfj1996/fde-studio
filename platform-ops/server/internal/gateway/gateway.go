@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cfj1996/fde-studio/platform-ops/server/internal/billing"
 	"github.com/cfj1996/fde-studio/platform-ops/server/internal/crypto"
 	"github.com/cfj1996/fde-studio/platform-ops/server/internal/store"
 	"github.com/cfj1996/fde-studio/platform-ops/server/internal/tenant"
@@ -29,6 +30,7 @@ const (
 type Gateway struct {
 	store      store.Store
 	tenants    *tenant.Service
+	billing    *billing.Service
 	cipher     *crypto.EnvelopeCipher
 	httpClient *http.Client
 	now        func() time.Time
@@ -88,6 +90,10 @@ func (g *Gateway) HandleChatCompletions(w http.ResponseWriter, r *http.Request) 
 		default:
 			writeOpenAIError(w, http.StatusInternalServerError, "server_error", "AUTHORIZATION_ERROR", "failed to authorize tenant")
 		}
+		return
+	}
+
+	if !g.precheckBilling(w, r, ten) {
 		return
 	}
 
@@ -296,9 +302,8 @@ func (g *Gateway) HandleChatCompletions(w http.ResponseWriter, r *http.Request) 
 
 		// 2xx Success: handle SSE stream or standard JSON response.
 		contentType := resp.Header.Get("Content-Type")
+		w.Header().Set("X-Request-ID", g.requestIDFrom(r))
 		w.Header().Set("X-Gateway-Provider", prov.ID)
-		w.Header().Set("X-Gateway-Vendor", prov.Vendor)
-		w.Header().Set("X-Gateway-Model", prov.Model)
 		w.Header().Set("X-Gateway-Tier", resolvedTier)
 		w.Header().Set("X-Gateway-Failover", strconv.FormatBool(failoverUsed))
 
@@ -352,6 +357,7 @@ func (g *Gateway) HandleChatCompletions(w http.ResponseWriter, r *http.Request) 
 			FailoverUsed:     failoverUsed,
 			CreatedAt:        g.now().UTC(),
 		})
+		g.meterAndDebitBilling(ctx, r, ten, "default", usage, costUSD, 0, 0)
 		_ = g.store.RecordProviderHealth(ctx, store.ProviderHealthEvent{
 			ProviderID: prov.ID,
 			Success:    true,

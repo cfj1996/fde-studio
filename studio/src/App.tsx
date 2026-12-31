@@ -112,6 +112,8 @@ export const App: React.FC<AppProps> = ({
       ) : (
         <BizPackWorkbenchPage
           client={bizPackClient}
+          authClient={authClient}
+          isHubAuthenticated={Boolean(authSession)}
           authLabel={authLabel}
           onOpenAuth={() => setAuthModalOpen(true)}
           onOpenKnowledge={() => setTopView('knowledge')}

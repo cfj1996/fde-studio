@@ -116,8 +116,18 @@ pub fn bizpack_upload_to_hub(
     hub_url: String,
     auth_token: String,
     archive_base64: String,
+    target_env: Option<String>,
+    auto_deploy: Option<bool>,
+    release_notes: Option<String>,
 ) -> Result<HubUploadResult, String> {
-    upload_pack_to_hub(&hub_url, &auth_token, &archive_base64)
+    upload_pack_to_hub_with_options(
+        &hub_url,
+        &auth_token,
+        &archive_base64,
+        target_env.as_deref(),
+        auto_deploy.unwrap_or(false),
+        release_notes.as_deref(),
+    )
 }
 
 /// Posts raw `.fdepack` bytes (`application/octet-stream` + `Authorization: Bearer`)
@@ -127,10 +137,35 @@ pub fn upload_pack_to_hub(
     auth_token: &str,
     archive_base64: &str,
 ) -> Result<HubUploadResult, String> {
+    upload_pack_to_hub_with_options(hub_url, auth_token, archive_base64, None, false, None)
+}
+
+pub fn upload_pack_to_hub_with_options(
+    hub_url: &str,
+    auth_token: &str,
+    archive_base64: &str,
+    target_env: Option<&str>,
+    auto_deploy: bool,
+    release_notes: Option<&str>,
+) -> Result<HubUploadResult, String> {
     let base = hub_url.trim().trim_end_matches('/');
     let parsed = url::Url::parse(base).map_err(|e| format!("Invalid hub_url '{hub_url}': {e}"))?;
     if parsed.scheme() != "http" && parsed.scheme() != "https" {
         return Err("hub_url must start with http:// or https://".to_string());
+    }
+    let host = parsed.host_str().unwrap_or_default();
+    let is_loopback = host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost") || host == "::1";
+    if parsed.scheme() == "http" && !is_loopback {
+        return Err("Remote hub_url must use https:// to protect auth tokens in transit".to_string());
+    }
+    let norm_env = target_env.map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty());
+    if let Some(ref env_id) = norm_env {
+        if env_id == "local" || env_id.starts_with("local-") || env_id.starts_with("local_") {
+            return Err("Local environment cannot be published to Hub".to_string());
+        }
+        if auto_deploy && (env_id == "prod" || env_id.starts_with("prod")) {
+            return Err("Auto-deploy directly to prod is forbidden; approve release in FDE Hub".to_string());
+        }
     }
     let token = auth_token.trim();
     if token.is_empty() {
@@ -149,7 +184,22 @@ pub fn upload_pack_to_hub(
             MAX_FDEPACK_BYTES
         ));
     }
-    let endpoint = format!("{base}/control/v2/bizruntime/packs/upload");
+    let mut endpoint_url = url::Url::parse(&format!("{base}/control/v2/bizruntime/packs/upload"))
+        .map_err(|e| format!("Invalid upload endpoint: {e}"))?;
+    let notes_trimmed = release_notes.map(str::trim).filter(|s| !s.is_empty());
+    if norm_env.is_some() || auto_deploy || notes_trimmed.is_some() {
+        let mut qp = endpoint_url.query_pairs_mut();
+        if let Some(ref env_id) = norm_env {
+            qp.append_pair("target_env", env_id);
+        }
+        if auto_deploy {
+            qp.append_pair("auto_deploy", "true");
+        }
+        if let Some(notes) = notes_trimmed {
+            qp.append_pair("release_notes", notes);
+        }
+    }
+    let endpoint = endpoint_url.to_string();
     let client = Client::builder()
         .timeout(Duration::from_secs(30))
         .build()

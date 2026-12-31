@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/cfj1996/fde-studio/hub/pkg/bizpack"
@@ -55,12 +54,10 @@ type PackService struct {
 	trustedKeys      map[string]ed25519.PublicKey
 	minSecurityEpoch int
 	now              func() time.Time
-
-	mu    sync.RWMutex
-	cache map[packCacheKey]*cachedVerifiedPack
+	cache            *packLRUCache
 }
 
-// NewPackService constructs a PackService with defensively copied Ed25519 trusted keys.
+// NewPackService constructs a PackService with defensively copied Ed25519 trusted keys and bounded LRU cache.
 func NewPackService(stores *Stores, trustedKeys map[string]ed25519.PublicKey, minSecurityEpoch int, now func() time.Time) *PackService {
 	var packStore PackStore
 	if stores != nil {
@@ -78,12 +75,17 @@ func NewPackService(stores *Stores, trustedKeys map[string]ed25519.PublicKey, mi
 		trustedKeys:      keysCopy,
 		minSecurityEpoch: minSecurityEpoch,
 		now:              now,
-		cache:            make(map[packCacheKey]*cachedVerifiedPack),
+		cache:            newPackLRUCache(defaultPackCacheMaxEntries, defaultPackCacheMaxBytes),
 	}
 }
 
 // UploadAndVerifyPack verifies an Ed25519-signed .fdepack archive and stores it immutably per tenant.
 func (s *PackService) UploadAndVerifyPack(ctx context.Context, tenantID string, archiveBytes []byte, uploadedBy string) (*PackVersionSummary, error) {
+	return s.UploadAndVerifyPackWithNotes(ctx, tenantID, archiveBytes, "", uploadedBy)
+}
+
+// UploadAndVerifyPackWithNotes verifies an archive, attaches release notes & prerelease flag, and stores it immutably.
+func (s *PackService) UploadAndVerifyPackWithNotes(ctx context.Context, tenantID string, archiveBytes []byte, releaseNotes, uploadedBy string) (*PackVersionSummary, error) {
 	if anyBlank(tenantID) {
 		return nil, fmt.Errorf("%w: tenant_id is required", ErrInvalidInput)
 	}
@@ -114,20 +116,22 @@ func (s *PackService) UploadAndVerifyPack(ctx context.Context, tenantID string, 
 			Digests:       verified.Digests,
 			Features:      append([]string(nil), verified.Features...),
 		},
-		Attestation: verified.Attestation,
-		UploadedBy:  uploadedBy,
-		UploadedAt:  s.now().UTC(),
+		Attestation:  verified.Attestation,
+		ReleaseNotes: strings.TrimSpace(releaseNotes),
+		Prerelease:   IsPrerelease(verified.Pack.Manifest.Version),
+		UploadedBy:   uploadedBy,
+		UploadedAt:   s.now().UTC(),
 	}
 	if err := s.packs.PutVersion(ctx, rec); err != nil {
 		return nil, err
 	}
 
-	s.putCached(packCacheKey{tenantID, rec.PackID, rec.Version, rec.BundleSHA256}, verified.Pack, verified.Digests)
+	s.putCached(packCacheKey{tenantID, rec.PackID, rec.Version, rec.BundleSHA256}, verified.Pack, verified.Digests, int64(len(archiveBytes)))
 	summary := rec.Summary()
 	return &summary, nil
 }
 
-// ListPacks returns all packs (slot pointers + version histories) belonging to tenantID.
+// ListPacks returns all packs (slot pointers + version metadata summaries without loading archive_bytes).
 func (s *PackService) ListPacks(ctx context.Context, tenantID string) ([]PackSummaryItem, error) {
 	if anyBlank(tenantID) {
 		return nil, fmt.Errorf("%w: tenant_id is required", ErrInvalidInput)
@@ -136,7 +140,7 @@ func (s *PackService) ListPacks(ctx context.Context, tenantID string) ([]PackSum
 	if err != nil {
 		return nil, err
 	}
-	versions, err := s.packs.ListVersions(ctx, tenantID, "")
+	versions, err := s.packs.ListVersionSummaries(ctx, tenantID, "")
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +172,7 @@ func (s *PackService) ListPacks(ctx context.Context, tenantID string) ([]PackSum
 			}
 			byPack[ver.PackID] = item
 		}
-		item.Versions = append(item.Versions, ver.Summary())
+		item.Versions = append(item.Versions, ver)
 	}
 
 	out := make([]PackSummaryItem, 0, len(byPack))
@@ -220,6 +224,9 @@ func (s *PackService) PromoteCandidate(ctx context.Context, tenantID, packID, ac
 	cand := strings.TrimSpace(slot.CandidateVersion)
 	if cand == "" {
 		return nil, fmt.Errorf("%w: no candidate version to promote", ErrInvalidInput)
+	}
+	if IsPrerelease(cand) {
+		return nil, ErrPrereleaseForbiddenInProd
 	}
 	if _, err := s.packs.GetVersion(ctx, tenantID, packID, cand); err != nil {
 		return nil, err
@@ -346,20 +353,17 @@ func (s *PackService) loadVerifiedPack(ctx context.Context, tenantID, packID, ve
 	if err != nil {
 		return nil, "", fmt.Errorf("bizruntime: stored archive verification failed: %w", err)
 	}
-	cached := s.putCached(key, verified.Pack, verified.Digests)
+	cached := s.putCached(key, verified.Pack, verified.Digests, int64(len(rec.ArchiveBytes)))
 	return cached, rec.BundleSHA256, nil
 }
 
 func (s *PackService) getCached(key packCacheKey) *cachedVerifiedPack {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.cache[key]
+	val, _ := s.cache.Get(key)
+	return val
 }
 
-func (s *PackService) putCached(key packCacheKey, p *bizpack.Pack, d bizpack.Digests) *cachedVerifiedPack {
-	entry := &cachedVerifiedPack{pack: p, digests: d}
-	s.mu.Lock()
-	s.cache[key] = entry
-	s.mu.Unlock()
-	return entry
+func (s *PackService) putCached(key packCacheKey, p *bizpack.Pack, d bizpack.Digests, sizeBytes int64) *cachedVerifiedPack {
+	s.cache.Put(key, p, d, sizeBytes)
+	val, _ := s.cache.Get(key)
+	return val
 }

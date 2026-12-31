@@ -30,6 +30,7 @@ func NewPostgresStores(pool *pgxpool.Pool) *Stores {
 	return &Stores{
 		Packs:        pg,
 		EnvConfigs:   pg,
+		MultiEnv:     pg,
 		OAuth:        pg,
 		KillSwitches: pg,
 		Confirm:      pg,
@@ -41,6 +42,7 @@ func NewPostgresStores(pool *pgxpool.Pool) *Stores {
 var (
 	_ PackStore         = (*PostgresStore)(nil)
 	_ EnvConfigStore    = (*PostgresStore)(nil)
+	_ MultiEnvStore     = (*PostgresStore)(nil)
 	_ OAuthStore        = (*PostgresStore)(nil)
 	_ KillSwitchStore   = (*PostgresStore)(nil)
 	_ ConfirmTokenStore = (*PostgresStore)(nil)
@@ -72,11 +74,11 @@ func (s *PostgresStore) PutVersion(ctx context.Context, rec PackVersionRecord) e
 	tag, err := s.pool.Exec(ctx, `
 		INSERT INTO biz_pack_versions (
 			tenant_id, pack_id, version, archive_bytes, bundle_sha256,
-			security_epoch, manifest_json, attestation_json, uploaded_by, uploaded_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10)
+			security_epoch, manifest_json, attestation_json, release_notes, prerelease, uploaded_by, uploaded_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11, $12)
 		ON CONFLICT (tenant_id, pack_id, version) DO NOTHING
 	`, rec.TenantID, rec.PackID, rec.Version, rec.ArchiveBytes, rec.BundleSHA256,
-		rec.SecurityEpoch, string(manifestJSON), string(attJSON), rec.UploadedBy, rec.UploadedAt.UTC())
+		rec.SecurityEpoch, string(manifestJSON), string(attJSON), rec.ReleaseNotes, rec.Prerelease || IsPrerelease(rec.Version), rec.UploadedBy, rec.UploadedAt.UTC())
 	if err != nil {
 		return fmt.Errorf("bizruntime: insert biz_pack_versions: %w", err)
 	}

@@ -166,6 +166,8 @@ type Config struct {
 	AllowPersonalBYOKey *bool
 	LLMGatewayURL       string
 	LLMGatewayKey       string
+	OpsInternalURL      string
+	OpsHubSharedSecret  string
 	LLMHTTPClient       *http.Client
 	Sanitizer           *security.Sanitizer
 	Now                 func() time.Time
@@ -219,6 +221,8 @@ func (a *API) registerRoutes() {
 
 	a.mux.HandleFunc("GET /control/v1/llm/scenes", a.requireRole(a.handleListStudioLLMScenes, RolePlatformAdmin, RoleOperator, RolePackSubmitter))
 	a.mux.HandleFunc("POST /control/v1/llm/chat", a.requireRole(a.handleStudioLLMChat, RolePlatformAdmin, RoleOperator, RolePackSubmitter))
+
+	a.registerBillingRoutes()
 
 	a.mux.HandleFunc("GET /control/v1/catalog/knowledge", a.requireRole(a.handleCatalogKnowledgeTenant, RolePlatformAdmin, RoleOperator, RoleAuditor, RolePackSubmitter))
 	a.mux.HandleFunc("GET /control/v1/knowledge/docs", a.requireRole(a.handleListKnowledgeDocs, RolePlatformAdmin, RoleOperator, RoleAuditor, RolePackSubmitter))

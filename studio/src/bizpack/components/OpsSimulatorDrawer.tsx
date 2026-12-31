@@ -11,6 +11,7 @@ export interface OpsSimulatorDrawerProps {
   localEnv: LocalEnvView;
   open: boolean;
   fullscreen: boolean;
+  inline?: boolean;
   onToggleOpen: () => void;
   onToggleFullscreen: () => void;
   onOpenLocalEnv: () => void;
@@ -24,7 +25,7 @@ function TracePanel({ trace }: { trace: SimTraceStep[] }) {
     <div className="sub-card step-panel" aria-label="引擎执行轨迹">
       <div className="inline-header">
         <strong className="small">透明引擎执行轨迹（{trace.length} 步）</strong>
-        <span className="muted small">权限裁剪 → 草稿合表 → CEL 规则求值 → 差异确认 → HTTP → 回读</span>
+        <span className="muted small">权限裁剪 → 草稿合表 → FlowLang 规则求值 → 差异确认 → HTTP → 回读</span>
       </div>
       {trace.length === 0 ? (
         <p className="muted small">发起一次运营对话后，此处实时展示引擎每一步内部决策与校验。</p>
@@ -138,7 +139,7 @@ function SimChatColumn(p: SimChatColumnProps) {
 }
 
 export function OpsSimulatorDrawer({
-  packDir, localEnv, open, fullscreen,
+  packDir, localEnv, open, fullscreen, inline = false,
   onToggleOpen, onToggleFullscreen, onOpenLocalEnv, onSimulateTurn,
 }: OpsSimulatorDrawerProps) {
   const [input, setInput] = useState('');
@@ -169,6 +170,34 @@ export function OpsSimulatorDrawer({
     void runTurn({ message: text }, text);
   }
 
+  const chatCol = (
+    <SimChatColumn
+      messages={messages} input={input} busy={busy} lastResp={lastResp}
+      onInputChange={setInput} onSend={handleSend}
+      onQuickPrompt={(msg, label) => void runTurn({ message: msg }, label)}
+      onFinishDraft={() => void runTurn({ message: '完成填写', finish_draft: true }, '完成表单填写')}
+      onConfirmExecute={(token) => void runTurn({ message: lastResp?.confirm?.title || '确认保存', confirm_token: token }, '点击确认保存')}
+    />
+  );
+
+  if (inline) {
+    return (
+      <section className="bp-inline-sim" aria-label="试跑验证工作区">
+        <div className="inline-header">
+          <div className="button-strip">
+            <span className="pill pill-info">环境：{localEnv.baseUrl || '本地演示回退'}</span>
+            <span className={`pill ${localEnv.hasToken ? 'pill-ok' : 'pill-warn'}`}>{localEnv.hasToken ? '钥匙串令牌已启用' : '无本地令牌'}</span>
+            {Object.keys(localEnv.contextDefaults ?? {}).length > 0 && (
+              <span className="pill">环境变量 {Object.keys(localEnv.contextDefaults).length} 项</span>
+            )}
+          </div>
+          <button type="button" className="btn-secondary btn-sm" onClick={onOpenLocalEnv}>切换 / 管理环境</button>
+        </div>
+        <div className="simulator-layout">{chatCol}<TracePanel trace={trace} /></div>
+      </section>
+    );
+  }
+
   return (
     <section className={`bp-drawer ${open ? 'bp-drawer-open' : ''} ${fullscreen ? 'bp-drawer-fullscreen' : ''}`} aria-label="运营模拟抽屉">
       <div className="bp-drawer-bar">
@@ -182,18 +211,7 @@ export function OpsSimulatorDrawer({
           {open && <button type="button" className="btn-secondary btn-sm" onClick={onToggleFullscreen}>{fullscreen ? '退出全屏' : '全屏'}</button>}
         </div>
       </div>
-      {open && (
-        <div className="bp-drawer-body simulator-layout">
-          <SimChatColumn
-            messages={messages} input={input} busy={busy} lastResp={lastResp}
-            onInputChange={setInput} onSend={handleSend}
-            onQuickPrompt={(msg, label) => void runTurn({ message: msg }, label)}
-            onFinishDraft={() => void runTurn({ message: '完成填写', finish_draft: true }, '完成表单填写')}
-            onConfirmExecute={(token) => void runTurn({ message: lastResp?.confirm?.title || '确认保存', confirm_token: token }, '点击确认保存')}
-          />
-          <TracePanel trace={trace} />
-        </div>
-      )}
+      {open && <div className="bp-drawer-body simulator-layout">{chatCol}<TracePanel trace={trace} /></div>}
     </section>
   );
 }

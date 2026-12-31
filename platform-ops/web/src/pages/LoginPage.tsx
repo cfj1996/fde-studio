@@ -6,7 +6,21 @@ export interface LoginPageProps {
   onLoginSuccess: (payload: { token: string; username: string; role: string }) => void;
 }
 
+export function resolveDefaultOpsDevCredentials(
+  isDev: boolean = Boolean(import.meta.env.DEV),
+  mode: string = String(import.meta.env.MODE ?? ''),
+): { username: string; password: string } {
+  if (!isDev || mode === 'test') {
+    return { username: '', password: '' };
+  }
+  return {
+    username: String(import.meta.env.VITE_DEV_OPS_USER || 'admin'),
+    password: String(import.meta.env.VITE_DEV_OPS_PASSWORD || 'Aa123456'),
+  };
+}
+
 export function LoginPage({ onLoginSuccess }: LoginPageProps) {
+  const defaultCreds = resolveDefaultOpsDevCredentials();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -82,7 +96,7 @@ export function LoginPage({ onLoginSuccess }: LoginPageProps) {
 
           <Form
             layout="vertical"
-            initialValues={{ username: '', password: '' }}
+            initialValues={{ username: defaultCreds.username, password: defaultCreds.password }}
             onFinish={handleFinish}
             requiredMark={false}
           >

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cfj1996/fde-studio/platform-ops/server/internal/api"
+	"github.com/cfj1996/fde-studio/platform-ops/server/internal/billing"
 	"github.com/cfj1996/fde-studio/platform-ops/server/internal/catalog"
 	"github.com/cfj1996/fde-studio/platform-ops/server/internal/crypto"
 	"github.com/cfj1996/fde-studio/platform-ops/server/internal/gateway"
@@ -70,6 +71,7 @@ func main() {
 
 	var st store.Store
 	var authStore store.VendorAuthStore
+	var billingRepo billing.Repository
 	var closeDB func()
 	if dsn := strings.TrimSpace(os.Getenv("PLATFORM_OPS_DATABASE_URL")); dsn != "" {
 		pgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -83,10 +85,17 @@ func main() {
 			pool.Close()
 			log.Fatalf("platform-ops: apply postgres schema: %v", err)
 		}
+		pgBilling := billing.NewPostgresRepository(pool)
+		if err := pgBilling.ApplySchema(pgCtx); err != nil {
+			cancel()
+			pool.Close()
+			log.Fatalf("platform-ops: apply billing schema: %v", err)
+		}
 		cancel()
 		pgStore := store.NewPostgresStore(pool)
 		st = pgStore
 		authStore = pgStore
+		billingRepo = pgBilling
 		closeDB = pgStore.Close
 		log.Printf("platform-ops: connected to PostgreSQL (fde_ops)")
 	} else {
@@ -96,6 +105,7 @@ func main() {
 		mem := store.NewInMemoryStore()
 		st = mem
 		authStore = mem
+		billingRepo = billing.NewMemoryRepository()
 		log.Printf("platform-ops: WARNING running with InMemoryStore (dev mode only)")
 	}
 	if closeDB != nil {
@@ -142,17 +152,21 @@ func main() {
 		}
 	}
 	catalogSvc := catalog.NewService(st)
+	billingSvc := billing.NewService(billingRepo)
 	gw := gateway.New(st, tenantSvc, cipher, &http.Client{Timeout: 60 * time.Second})
+	gw.SetBilling(billingSvc)
 
 	srv, err := api.NewServer(api.Config{
-		Store:         st,
-		Cipher:        cipher,
-		Tenants:       tenantSvc,
-		Catalog:       catalogSvc,
-		Gateway:       gw,
-		VendorAuth:    vendorAuthSvc,
-		SecureCookies: env == "prod",
-		VendorTokens:  vendorTokens,
+		Store:              st,
+		Cipher:             cipher,
+		Tenants:            tenantSvc,
+		Catalog:            catalogSvc,
+		Gateway:            gw,
+		Billing:            billingSvc,
+		OpsHubSharedSecret: strings.TrimSpace(os.Getenv("OPS_HUB_SHARED_SECRET")),
+		VendorAuth:         vendorAuthSvc,
+		SecureCookies:      env == "prod",
+		VendorTokens:       vendorTokens,
 	})
 	if err != nil {
 		log.Fatalf("platform-ops: init server: %v", err)

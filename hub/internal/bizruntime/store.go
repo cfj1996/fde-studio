@@ -15,6 +15,7 @@ type PackStore interface {
 	PutVersion(ctx context.Context, rec PackVersionRecord) error
 	GetVersion(ctx context.Context, tenantID, packID, version string) (*PackVersionRecord, error)
 	ListVersions(ctx context.Context, tenantID, packID string) ([]PackVersionRecord, error)
+	ListVersionSummaries(ctx context.Context, tenantID, packID string) ([]PackVersionSummary, error)
 	GetSlot(ctx context.Context, tenantID, packID string) (*TenantPackSlot, error)
 	ListSlots(ctx context.Context, tenantID string) ([]TenantPackSlot, error)
 	SaveSlot(ctx context.Context, slot TenantPackSlot) error
@@ -66,6 +67,7 @@ type AuditStore interface {
 type Stores struct {
 	Packs        PackStore
 	EnvConfigs   EnvConfigStore
+	MultiEnv     MultiEnvStore
 	OAuth        OAuthStore
 	KillSwitches KillSwitchStore
 	Confirm      ConfirmTokenStore

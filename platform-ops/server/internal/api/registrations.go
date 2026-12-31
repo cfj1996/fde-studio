@@ -165,6 +165,9 @@ func (s *Server) handleApproveRegistration(w http.ResponseWriter, r *http.Reques
 		s.writeRegistrationErr(w, err)
 		return
 	}
+	if s.billing != nil && !strings.EqualFold(res.Tenant.KeyMode, "byo_key") {
+		_, _ = s.billing.EnsureOnboardingGift(r.Context(), res.Tenant.ID, p.Actor)
+	}
 	s.appendAudit(r.Context(), p, "registration.approve", "registration", regID,
 		fmt.Sprintf("Approved %s -> tenant %s (%s)", res.Registration.CompanyName, res.Tenant.ID, res.Registration.Email),
 		map[string]string{"tenant_id": res.Tenant.ID, "plan": res.Tenant.Plan})

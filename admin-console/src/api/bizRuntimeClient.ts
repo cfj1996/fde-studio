@@ -1,26 +1,30 @@
 import type {
   AssignCandidateInput, BizAuditListResponse, BizAuditQuery, BizAuditRecord,
   BizPackSlotItem, BizRuntimeClientOptions, BizRuntimeErrorEnvelope, ConformanceReport,
-  KillSwitchRule, PackDiffResponse, PackVersionSummary, ProdEnvConfigView,
-  RunConformanceInput, SlotMutationResponse, TenantPackSlot, UpsertKillSwitchInput,
-  UpsertProdEnvInput,
+  DeployEnvInput, DiffChange, KillSwitchRule, PackDiffResponse, PackEnvConfigView,
+  PackEnvOverview, PackEnvRelease, PackVersionSummary, ProdEnvConfigView,
+  RunConformanceInput, SavePackEnvInput, SlotMutationResponse, TenantPackSlot,
+  UpsertKillSwitchInput, UpsertProdEnvInput,
 } from './bizRuntimeTypes';
 
 export class BizRuntimeApiError extends Error {
   readonly code: string;
   readonly status: number;
+  readonly breakingChanges?: DiffChange[];
 
-  constructor(code: string, message: string, status: number) {
+  constructor(code: string, message: string, status: number, breakingChanges?: DiffChange[]) {
     super(message);
     this.name = 'BizRuntimeApiError';
     this.code = code;
     this.status = status;
+    this.breakingChanges = breakingChanges;
   }
 }
 
 interface DemoState {
   packs: BizPackSlotItem[];
   envs: Record<string, ProdEnvConfigView>;
+  packEnvs: Record<string, PackEnvOverview[]>;
   killSwitches: KillSwitchRule[];
   audits: BizAuditRecord[];
 }
@@ -46,6 +50,25 @@ function createInitialDemoState(): DemoState {
         permission_keys_path: '/api/permission-keys', context_defaults: { store_id: 'S001' },
         allow_private_net: false, updated_by: 'admin@acme.com', updated_at: now,
       },
+    },
+    packEnvs: {
+      'kp-mall': [
+        {
+          env_id: 'test', env_class: 'test',
+          config: { pack_id: 'kp-mall', env_id: 'test', env_class: 'test', base_url: 'https://test-mall.example.com', allowed_hosts: ['test-mall.example.com'], auth_mode: 'custom_header', oauth_discovery_url: '', oauth_client_id: '', has_client_secret: false, auth_header_name: 'x-c3-token', auth_prefix: '', has_tenant_secret: true, permission_keys_path: '/api/permission-keys', context_defaults: { store_id: 'S001' }, updated_by: 'dev@acme.com', updated_at: now },
+          release: { pack_id: 'kp-mall', env_id: 'test', env_class: 'test', active_version: '0.2.0', prev_version: '0.1.0', candidate_version: '', candidate_testers: [], release_notes: '测试联调版', breaking_acknowledged: false, updated_by: 'dev@acme.com', updated_at: now },
+        },
+        {
+          env_id: 'staging', env_class: 'staging',
+          config: { pack_id: 'kp-mall', env_id: 'staging', env_class: 'staging', base_url: 'https://staging-mall.example.com', allowed_hosts: ['staging-mall.example.com'], auth_mode: 'oauth2_1', oauth_discovery_url: 'https://auth-staging.example.com/.well-known/oauth-authorization-server', oauth_client_id: 'fde-hub-staging', has_client_secret: true, auth_header_name: '', auth_prefix: '', has_tenant_secret: false, permission_keys_path: '/api/permission-keys', context_defaults: {}, updated_by: 'admin@acme.com', updated_at: now },
+          release: { pack_id: 'kp-mall', env_id: 'staging', env_class: 'staging', active_version: '0.2.0', prev_version: '', candidate_version: '', candidate_testers: [], release_notes: '', breaking_acknowledged: false, updated_by: 'admin@acme.com', updated_at: now },
+        },
+        {
+          env_id: 'prod', env_class: 'prod',
+          config: { pack_id: 'kp-mall', env_id: 'prod', env_class: 'prod', base_url: 'https://mall.example.com', allowed_hosts: ['mall.example.com', 'auth.example.com'], auth_mode: 'oauth2_1', oauth_discovery_url: 'https://auth.example.com/.well-known/oauth-authorization-server', oauth_client_id: 'fde-hub-kp-mall', has_client_secret: true, auth_header_name: '', auth_prefix: '', has_tenant_secret: false, permission_keys_path: '/api/permission-keys', context_defaults: { store_id: 'S001' }, updated_by: 'admin@acme.com', updated_at: now },
+          release: { pack_id: 'kp-mall', env_id: 'prod', env_class: 'prod', active_version: '0.1.0', prev_version: '0.0.9', candidate_version: '0.2.0', candidate_testers: ['fde_alice'], release_notes: '', breaking_acknowledged: false, updated_by: 'admin@acme.com', updated_at: now },
+        },
+      ],
     },
     killSwitches: [
       { pack_id: 'kp-mall', op_id: 'set_member_tier_prices', mode: 'readonly', source: 'manual', reason: '大促期间临时冻结会员等级调价写入', updated_by: 'admin@acme.com', updated_at: now },
@@ -113,6 +136,7 @@ export class BizRuntimeClient {
         err.error?.code ?? err.code ?? `HTTP_${res.status}`,
         err.error?.message ?? err.message ?? (res.statusText || '请求失败'),
         res.status,
+        err.error?.breaking_changes,
       );
     }
     return (await res.json()) as T;
@@ -205,6 +229,85 @@ export class BizRuntimeClient {
 
   async runConformance(packId: string, input: RunConformanceInput = {}): Promise<ConformanceReport> {
     return this.request<ConformanceReport>('POST', `/control/v2/bizruntime/packs/${encodeURIComponent(packId)}/conformance`, input, () => buildDemoConformanceReport());
+  }
+
+  async listPackEnvs(packId: string): Promise<PackEnvOverview[]> {
+    const res = await this.request<{ envs: PackEnvOverview[] }>('GET', `/control/v2/bizruntime/packs/${encodeURIComponent(packId)}/envs`, undefined, () => {
+      const existing = this.demo.packEnvs[packId];
+      if (existing) return { envs: structuredClone(existing) };
+      const mk = (id: 'test' | 'staging' | 'prod'): PackEnvOverview => ({
+        env_id: id, env_class: id,
+        config: { pack_id: packId, env_id: id, env_class: id, base_url: '', allowed_hosts: [], auth_mode: 'oauth2_1', oauth_discovery_url: '', oauth_client_id: '', has_client_secret: false, auth_header_name: '', auth_prefix: '', has_tenant_secret: false, permission_keys_path: '/api/permission-keys', context_defaults: {}, updated_by: '', updated_at: '' },
+        release: { pack_id: packId, env_id: id, env_class: id, active_version: '', prev_version: '', candidate_version: '', candidate_testers: [], release_notes: '', breaking_acknowledged: false, updated_by: '', updated_at: '' },
+      });
+      this.demo.packEnvs[packId] = [mk('test'), mk('staging'), mk('prod')];
+      return { envs: structuredClone(this.demo.packEnvs[packId]) };
+    });
+    return res.envs ?? [];
+  }
+
+  async savePackEnv(packId: string, envId: string, input: SavePackEnvInput): Promise<PackEnvConfigView> {
+    return this.request<PackEnvConfigView>('PUT', `/control/v2/bizruntime/packs/${encodeURIComponent(packId)}/envs/${encodeURIComponent(envId)}`, input, () => {
+      const list = this.demo.packEnvs[packId] ?? [];
+      const item = list.find((e) => e.env_id === envId);
+      const now = new Date().toISOString();
+      const next: PackEnvConfigView = {
+        pack_id: packId, env_id: envId, env_class: input.env_class ?? (envId === 'prod' ? 'prod' : envId === 'staging' ? 'staging' : 'test'),
+        base_url: input.base_url, allowed_hosts: [...input.allowed_hosts], auth_mode: input.auth_mode,
+        oauth_discovery_url: input.oauth_discovery_url ?? '', oauth_client_id: input.oauth_client_id ?? '',
+        has_client_secret: Boolean(input.oauth_client_secret?.trim()) || Boolean(item?.config.has_client_secret),
+        auth_header_name: input.auth_header_name ?? '', auth_prefix: input.auth_prefix ?? '',
+        has_tenant_secret: Boolean(input.tenant_secret?.trim()) || Boolean(item?.config.has_tenant_secret),
+        permission_keys_path: input.permission_keys_path || '/api/permission-keys',
+        context_defaults: { ...(input.context_defaults ?? {}) }, updated_by: 'admin@acme.com', updated_at: now,
+      };
+      if (item) item.config = next;
+      return structuredClone(next);
+    });
+  }
+
+  async deployPackEnv(packId: string, envId: string, input: DeployEnvInput): Promise<PackEnvRelease> {
+    const res = await this.request<{ release: PackEnvRelease }>('POST', `/control/v2/bizruntime/packs/${encodeURIComponent(packId)}/envs/${encodeURIComponent(envId)}/deploy`, input, () => {
+      if (envId === 'prod' && input.version.includes('-')) {
+        throw new BizRuntimeApiError('prerelease_forbidden_in_prod', '非生产版本禁止发布到生产环境', 400);
+      }
+      const list = this.demo.packEnvs[packId] ?? [];
+      const item = list.find((e) => e.env_id === envId);
+      const now = new Date().toISOString();
+      if (!item) throw new BizRuntimeApiError('not_found', '目标环境不存在', 404);
+      if (input.candidate_only) {
+        item.release.candidate_version = input.version;
+        item.release.candidate_testers = [...(input.candidate_testers ?? [])];
+      } else {
+        if (item.release.active_version && item.release.active_version !== input.version) {
+          item.release.prev_version = item.release.active_version;
+        }
+        item.release.active_version = input.version;
+      }
+      item.release.release_notes = input.release_notes ?? '';
+      item.release.updated_at = now;
+      if (envId === 'prod') {
+        const pack = this.demo.packs.find((p) => p.pack_id === packId);
+        if (pack) {
+          pack.prod_version = item.release.active_version;
+          pack.prev_prod_version = item.release.prev_version;
+        }
+      }
+      return { release: structuredClone(item.release) };
+    });
+    return res.release;
+  }
+
+  async rollbackPackEnv(packId: string, envId: string): Promise<PackEnvRelease> {
+    const res = await this.request<{ release: PackEnvRelease }>('POST', `/control/v2/bizruntime/packs/${encodeURIComponent(packId)}/envs/${encodeURIComponent(envId)}/rollback`, {}, () => {
+      const list = this.demo.packEnvs[packId] ?? [];
+      const item = list.find((e) => e.env_id === envId);
+      if (!item || !item.release.prev_version) throw new BizRuntimeApiError('no_prev_version', '该环境无上一版本可回滚', 400);
+      [item.release.active_version, item.release.prev_version] = [item.release.prev_version, item.release.active_version];
+      item.release.updated_at = new Date().toISOString();
+      return { release: structuredClone(item.release) };
+    });
+    return res.release;
   }
 
   async listKillSwitches(packId?: string): Promise<KillSwitchRule[]> {

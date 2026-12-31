@@ -40,6 +40,7 @@ type AppConfig struct {
 	AllowPersonalBYOKey     *bool
 	LLMGatewayURL           string
 	LLMGatewayKey           string
+	OpsInternalURL          string
 	Issuer                  string
 	AuthServers             []string
 	JWKSURL                 string
@@ -138,6 +139,8 @@ func BuildApp(cfg AppConfig) (*App, error) {
 		AllowPersonalBYOKey: cfg.AllowPersonalBYOKey,
 		LLMGatewayURL:       cfg.LLMGatewayURL,
 		LLMGatewayKey:       cfg.LLMGatewayKey,
+		OpsInternalURL:      cfg.OpsInternalURL,
+		OpsHubSharedSecret:  cfg.OpsHubSharedSecret,
 		LLMHTTPClient:       httpClient,
 		Sanitizer:           sanitizer,
 		Now:                 cfg.Now,

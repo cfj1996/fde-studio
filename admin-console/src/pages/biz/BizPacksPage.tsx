@@ -17,6 +17,7 @@ import type { ColumnsType } from 'antd/es/table';
 import type { BizRuntimeClient } from '../../api/bizRuntimeClient';
 import type { BizPackSlotItem, DiffChange, PackDiffResponse } from '../../api/bizRuntimeTypes';
 import { CandidateModal } from './CandidateModal';
+import { PackDetailDrawer } from './PackDetailDrawer';
 import { UploadPackModal } from './UploadPackModal';
 
 export interface BizPacksPageProps {
@@ -114,6 +115,7 @@ function PackDiffDrawer({
 }
 
 interface PackColumnHandlers {
+  onOpenDetail: (row: BizPackSlotItem) => void;
   onAssignCandidate: (row: BizPackSlotItem) => void;
   onOpenDiff: (row: BizPackSlotItem) => void;
   onPromote: (packId: string) => void;
@@ -165,6 +167,7 @@ function buildPackColumns(h: PackColumnHandlers): ColumnsType<BizPackSlotItem> {
       key: 'actions',
       render: (_, row) => (
         <Space wrap size={6}>
+          <Button size="small" type="primary" ghost data-testid={`pack-detail-${row.pack_id}`} onClick={() => h.onOpenDetail(row)}>环境与发布</Button>
           <Button size="small" onClick={() => h.onAssignCandidate(row)}>指定灰度</Button>
           <Button size="small" onClick={() => h.onOpenDiff(row)}>查看 Diff</Button>
           <Popconfirm title={`确认将 ${row.pack_id} 候选版 ${row.candidate_version} 转正？`} okText="确认转正" cancelText="取消" disabled={!row.candidate_version} onConfirm={() => h.onPromote(row.pack_id)}>
@@ -187,6 +190,7 @@ export function BizPacksPage({ client }: BizPacksPageProps) {
   const [candidatePack, setCandidatePack] = useState<BizPackSlotItem | null>(null);
   const [candidateSaving, setCandidateSaving] = useState(false);
   const [diffPack, setDiffPack] = useState<BizPackSlotItem | null>(null);
+  const [detailPack, setDetailPack] = useState<BizPackSlotItem | null>(null);
 
   const loadPacks = useCallback(async () => {
     setLoading(true);
@@ -211,6 +215,7 @@ export function BizPacksPage({ client }: BizPacksPageProps) {
   };
 
   const columns = buildPackColumns({
+    onOpenDetail: setDetailPack,
     onAssignCandidate: setCandidatePack,
     onOpenDiff: setDiffPack,
     onPromote: (id) => void runAction(async () => `${id} 已转正至正式版本 ${(await client.promoteCandidate(id)).prod_version}`),
@@ -238,6 +243,7 @@ export function BizPacksPage({ client }: BizPacksPageProps) {
         }}
       />
       <PackDiffDrawer open={Boolean(diffPack)} pack={diffPack} client={client} onClose={() => setDiffPack(null)} />
+      <PackDetailDrawer open={Boolean(detailPack)} pack={detailPack} client={client} onClose={() => setDetailPack(null)} onMutated={loadPacks} />
     </Card>
   );
 }

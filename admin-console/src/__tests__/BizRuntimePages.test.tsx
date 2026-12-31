@@ -257,8 +257,12 @@ describe('App HubTabRouter — navigates unified FDE Hub workspaces', () => {
 
     expect(await screen.findByText('业务包与灰度发布')).toBeInTheDocument();
 
-    fireEvent.click(within(nav).getByText('生产环境与 OAuth'));
-    expect(await screen.findByText('生产环境严禁手填员工 Token')).toBeInTheDocument();
+    // 环境与认证已收归进「业务包详情」抽屉（跟着包走）
+    fireEvent.click(await screen.findByTestId('pack-detail-kp-mall'));
+    expect(await screen.findByText(/一包一平台 · 环境与认证跟着业务包走/)).toBeInTheDocument();
+    const saveEnvBtn = await screen.findByTestId('save-pack-env-btn');
+    fireEvent.click(saveEnvBtn);
+    expect(await screen.findByText(/已保存 kp-mall \[test\] 环境与认证配置/)).toBeInTheDocument();
 
     fireEvent.click(within(nav).getByText('熔断与漂移'));
     expect(await screen.findByText('熔断与漂移自动停用（Kill-Switch）')).toBeInTheDocument();

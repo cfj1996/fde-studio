@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cfj1996/fde-studio/hub/internal/control"
+	"github.com/cfj1996/fde-studio/hub/internal/security"
 	"github.com/cfj1996/fde-studio/hub/pkg/engine"
 )
 
@@ -29,25 +30,42 @@ var (
 
 // ControlHandler serves the /control/v2/bizruntime/* HTTP control-plane endpoints.
 type ControlHandler struct {
-	packs  *PackService
-	oauth  *OAuthService
-	stores *Stores
-	auth   control.AdminAuthenticator
-	now    func() time.Time
+	packs          *PackService
+	oauth          *OAuthService
+	releases       *ReleaseService
+	stores         *Stores
+	auth           control.AdminAuthenticator
+	strictProdSSRF bool
+	now            func() time.Time
 }
 
 type controlAuthedFunc func(w http.ResponseWriter, r *http.Request, tenantID, actor string)
 
 // NewControlHandler constructs a ControlHandler wired to BizPack services, stores, and admin auth.
 func NewControlHandler(packs *PackService, oauth *OAuthService, stores *Stores, auth control.AdminAuthenticator) *ControlHandler {
+	var relSvc *ReleaseService
+	if stores != nil && stores.MultiEnv != nil && packs != nil {
+		var cipher *security.EnvelopeCipher
+		if oauth != nil {
+			cipher = oauth.cipher
+		}
+		relSvc = NewReleaseService(stores, packs, cipher, true, nil)
+	}
 	return &ControlHandler{
-		packs:  packs,
-		oauth:  oauth,
-		stores: stores,
-		auth:   auth,
-		now:    func() time.Time { return time.Now().UTC() },
+		packs:    packs,
+		oauth:    oauth,
+		releases: relSvc,
+		stores:   stores,
+		auth:     auth,
+		now:      func() time.Time { return time.Now().UTC() },
 	}
 }
+
+// SetReleaseService overrides the ReleaseService (e.g., to disable allowPrivateNonProd in prod).
+func (h *ControlHandler) SetReleaseService(rel *ReleaseService) { h.releases = rel }
+
+// SetStrictProdSSRF forbids tenant-controlled allow_private_net even on legacy /env endpoints.
+func (h *ControlHandler) SetStrictProdSSRF(strict bool) { h.strictProdSSRF = strict }
 
 // RegisterRoutes mounts all 13 /control/v2/bizruntime/* endpoints onto mux.
 func (h *ControlHandler) RegisterRoutes(mux *http.ServeMux) {
@@ -64,6 +82,7 @@ func (h *ControlHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("PUT /control/v2/bizruntime/kill-switches", h.withRoles(rolesAdminMutate, h.handleUpsertKillSwitch))
 	mux.Handle("DELETE /control/v2/bizruntime/kill-switches", h.withRoles(rolesAdminMutate, h.handleDeleteKillSwitch))
 	mux.Handle("GET /control/v2/bizruntime/audit", h.withRoles(rolesAdminRead, h.handleQueryAudit))
+	h.registerMultiEnvRoutes(mux)
 }
 
 func (h *ControlHandler) withRoles(allowed []control.AdminRole, next controlAuthedFunc) http.Handler {
@@ -103,15 +122,38 @@ func (h *ControlHandler) handleListPacks(w http.ResponseWriter, r *http.Request,
 }
 
 func (h *ControlHandler) handleUploadPack(w http.ResponseWriter, r *http.Request, tenantID, actor string) {
+	targetEnv := strings.TrimSpace(r.URL.Query().Get("target_env"))
+	autoDeploy := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("auto_deploy")), "true")
+	releaseNotes := strings.TrimSpace(r.URL.Query().Get("release_notes"))
+	if targetEnv != "" {
+		normEnv, envClass, err := NormalizeEnvIDAndClass(targetEnv, "")
+		if err != nil {
+			writeReleaseDomainError(w, err)
+			return
+		}
+		targetEnv = normEnv
+		if autoDeploy && envClass == EnvClassProd {
+			writeReleaseDomainError(w, ErrProdAutoDeployForbidden)
+			return
+		}
+	}
 	archiveBytes, status, code, msg := readPackUploadBytes(w, r)
 	if status != 0 {
 		writeControlError(w, status, code, msg)
 		return
 	}
-	summary, err := h.packs.UploadAndVerifyPack(r.Context(), tenantID, archiveBytes, actor)
+	summary, err := h.packs.UploadAndVerifyPackWithNotes(r.Context(), tenantID, archiveBytes, releaseNotes, actor)
 	if err != nil {
-		writeControlDomainError(w, err)
+		writeReleaseDomainError(w, err)
 		return
+	}
+	if autoDeploy && targetEnv != "" && h.releases != nil {
+		if _, depErr := h.releases.DeployToEnv(r.Context(), tenantID, summary.PackID, targetEnv, DeployEnvRequest{
+			Version: summary.Version, ReleaseNotes: releaseNotes, ConfirmBreaking: true,
+		}, actor); depErr != nil {
+			writeReleaseDomainError(w, depErr)
+			return
+		}
 	}
 	writeControlJSON(w, http.StatusCreated, summary)
 }
@@ -204,6 +246,10 @@ func (h *ControlHandler) handleSaveProdEnv(w http.ResponseWriter, r *http.Reques
 	var req SaveProdEnvRequest
 	if err := json.Unmarshal(rawBytes, &req); err != nil {
 		writeControlError(w, http.StatusBadRequest, "invalid_input", "invalid environment config payload")
+		return
+	}
+	if h.strictProdSSRF && req.AllowPrivateNet {
+		writeReleaseDomainError(w, ErrPrivateNetForbidden)
 		return
 	}
 	view, err := h.oauth.SaveProdEnvConfig(r.Context(), tenantID, packID, req, actor)

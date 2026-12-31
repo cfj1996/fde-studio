@@ -169,6 +169,25 @@ func (a *API) handleStudioLLMChat(w http.ResponseWriter, r *http.Request, admin 
 	upReq.Header.Set("Content-Type", "application/json")
 	upReq.Header.Set("X-Tenant-ID", normalizeTenantID(admin.TenantID))
 	upReq.Header.Set("Authorization", "Bearer "+gwKey)
+	if uid := strings.TrimSpace(admin.UserID); uid != "" {
+		upReq.Header.Set("X-FDE-User-ID", uid)
+		actorName := strings.TrimSpace(admin.DisplayName)
+		if actorName == "" {
+			actorName = uid
+		}
+		upReq.Header.Set("X-FDE-Actor-Name", actorName)
+	}
+	if packID := strings.TrimSpace(r.Header.Get("X-Pack-ID")); packID != "" {
+		upReq.Header.Set("X-Pack-ID", packID)
+	}
+	clientApp := strings.TrimSpace(r.Header.Get("X-Client-App"))
+	if clientApp == "" {
+		clientApp = "studio"
+	}
+	upReq.Header.Set("X-Client-App", clientApp)
+	if reqID := strings.TrimSpace(r.Header.Get("X-Request-ID")); reqID != "" {
+		upReq.Header.Set("X-Request-ID", reqID)
+	}
 
 	client := a.cfg.LLMHTTPClient
 	if client == nil {

@@ -2,6 +2,9 @@ export interface BizRuntimeErrorEnvelope {
   error?: {
     code?: string;
     message?: string;
+    from_version?: string;
+    to_version?: string;
+    breaking_changes?: DiffChange[];
   };
   code?: string;
   message?: string;
@@ -12,6 +15,8 @@ export interface PackVersionSummary {
   version: string;
   bundle_sha256: string;
   security_epoch: number;
+  release_notes?: string;
+  prerelease?: boolean;
   uploaded_by: string;
   uploaded_at: string;
 }
@@ -157,6 +162,73 @@ export interface BizAuditQuery {
 export interface BizAuditListResponse {
   items: BizAuditRecord[];
   total: number;
+}
+
+export type PackEnvClass = 'test' | 'sandbox' | 'staging' | 'prod';
+export type PackEnvAuthMode = 'oauth2_1' | 'tenant_secret' | 'custom_header' | 'none';
+
+export interface PackEnvConfigView {
+  pack_id: string;
+  env_id: string;
+  env_class: PackEnvClass;
+  base_url: string;
+  allowed_hosts: string[];
+  auth_mode: PackEnvAuthMode;
+  oauth_discovery_url: string;
+  oauth_client_id: string;
+  has_client_secret: boolean;
+  auth_header_name: string;
+  auth_prefix: string;
+  has_tenant_secret: boolean;
+  permission_keys_path: string;
+  context_defaults: Record<string, string>;
+  updated_by: string;
+  updated_at: string;
+}
+
+export interface SavePackEnvInput {
+  env_class?: PackEnvClass;
+  base_url: string;
+  allowed_hosts: string[];
+  auth_mode: PackEnvAuthMode;
+  oauth_discovery_url?: string;
+  oauth_client_id?: string;
+  oauth_client_secret?: string;
+  auth_header_name?: string;
+  auth_prefix?: string;
+  tenant_secret?: string;
+  permission_keys_path?: string;
+  context_defaults?: Record<string, string>;
+}
+
+export interface PackEnvRelease {
+  pack_id: string;
+  env_id: string;
+  env_class: PackEnvClass;
+  active_version: string;
+  prev_version: string;
+  candidate_version: string;
+  candidate_testers: string[];
+  release_notes: string;
+  breaking_acknowledged: boolean;
+  updated_by: string;
+  updated_at: string;
+}
+
+export interface PackEnvOverview {
+  env_id: string;
+  env_class: PackEnvClass;
+  config: PackEnvConfigView;
+  release: PackEnvRelease;
+}
+
+export interface DeployEnvInput {
+  version: string;
+  env_class?: PackEnvClass;
+  candidate_only?: boolean;
+  candidate_testers?: string[];
+  release_notes?: string;
+  confirm_breaking?: boolean;
 }
 
 export interface BizRuntimeClientOptions {

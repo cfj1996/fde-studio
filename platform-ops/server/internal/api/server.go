@@ -10,8 +10,10 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/cfj1996/fde-studio/platform-ops/server/internal/billing"
 	"github.com/cfj1996/fde-studio/platform-ops/server/internal/catalog"
 	"github.com/cfj1996/fde-studio/platform-ops/server/internal/crypto"
 	"github.com/cfj1996/fde-studio/platform-ops/server/internal/gateway"
@@ -44,8 +46,10 @@ type Config struct {
 	Cipher        *crypto.EnvelopeCipher
 	Tenants       *tenant.Service
 	Catalog       *catalog.Service
-	Gateway       *gateway.Gateway
-	VendorAuth    *vendorauth.Service
+	Gateway            *gateway.Gateway
+	Billing            *billing.Service
+	OpsHubSharedSecret string
+	VendorAuth         *vendorauth.Service
 	Discoverer    *modelregistry.Registry
 	SecureCookies bool
 	VendorTokens  map[string]VendorPrincipal // raw vendor token -> principal
@@ -59,8 +63,12 @@ type Server struct {
 	cipher        *crypto.EnvelopeCipher
 	tenants       *tenant.Service
 	catalog       *catalog.Service
-	gateway       *gateway.Gateway
-	vendorAuth    *vendorauth.Service
+	gateway            *gateway.Gateway
+	billing            *billing.Service
+	opsHubSharedSecret string
+	hmacNonceMu        sync.Mutex
+	hmacNonces         map[string]int64
+	vendorAuth         *vendorauth.Service
 	discoverer    *modelregistry.Registry
 	secureCookies bool
 	vendorByHash  map[string]VendorPrincipal
@@ -90,18 +98,25 @@ func NewServer(cfg Config) (*Server, error) {
 	if disc == nil {
 		disc = modelregistry.NewDefaultRegistry(nil)
 	}
+	billingSvc := cfg.Billing
+	if billingSvc == nil {
+		billingSvc = billing.NewService(billing.NewMemoryRepository())
+	}
 	s := &Server{
-		store:         cfg.Store,
-		cipher:        cfg.Cipher,
-		tenants:       cfg.Tenants,
-		catalog:       cfg.Catalog,
-		gateway:       cfg.Gateway,
-		vendorAuth:    cfg.VendorAuth,
-		discoverer:    disc,
-		secureCookies: cfg.SecureCookies,
-		vendorByHash:  vendorByHash,
-		now:           nowFn,
-		mux:           http.NewServeMux(),
+		store:              cfg.Store,
+		cipher:             cfg.Cipher,
+		tenants:            cfg.Tenants,
+		catalog:            cfg.Catalog,
+		gateway:            cfg.Gateway,
+		billing:            billingSvc,
+		opsHubSharedSecret: strings.TrimSpace(cfg.OpsHubSharedSecret),
+		hmacNonces:         make(map[string]int64),
+		vendorAuth:         cfg.VendorAuth,
+		discoverer:         disc,
+		secureCookies:      cfg.SecureCookies,
+		vendorByHash:       vendorByHash,
+		now:                nowFn,
+		mux:                http.NewServeMux(),
 	}
 	s.registerRoutes()
 	return s, nil
@@ -192,6 +207,9 @@ func (s *Server) registerRoutes() {
 
 	// Vendor Control Plane: Multimodal Provider Accounts, Remote Model Discovery, CNY Pricing & Scenes
 	s.registerRegistryRoutes()
+
+	// Commercial Billing: CNY Ledger, Retail Pricing, Packages, Corporate Orders & Hub HMAC Proxy
+	s.registerBillingRoutes()
 }
 
 func (s *Server) setRefreshCookie(w http.ResponseWriter, rawRT string) {
@@ -489,6 +507,9 @@ func (s *Server) handleCreateTenant(w http.ResponseWriter, r *http.Request, p Ve
 	if err != nil {
 		writeServiceError(w, err)
 		return
+	}
+	if s.billing != nil && !strings.EqualFold(res.Tenant.KeyMode, "byo_key") {
+		_, _ = s.billing.EnsureOnboardingGift(r.Context(), res.Tenant.ID, p.Actor)
 	}
 	s.appendAudit(r.Context(), p, "tenant.provision", "tenant", res.Tenant.ID,
 		fmt.Sprintf("Provisioned tenant %s (%s, key_mode=%s)", res.Tenant.Name, res.Tenant.Plan, res.Tenant.KeyMode),

@@ -257,10 +257,9 @@ func (g *Gateway) handleSceneChatCompletions(w http.ResponseWriter, r *http.Requ
 			return
 		}
 
+		w.Header().Set("X-Request-ID", g.requestIDFrom(r))
 		w.Header().Set("X-Gateway-Scene", sc.Code)
 		w.Header().Set("X-Gateway-Provider", cand.account.ID)
-		w.Header().Set("X-Gateway-Vendor", cand.account.Vendor)
-		w.Header().Set("X-Gateway-Model", cand.model.RemoteModelID)
 		if thinkingLevel != "" {
 			w.Header().Set("X-Gateway-Thinking-Level", thinkingLevel)
 		}
@@ -315,6 +314,7 @@ func (g *Gateway) handleSceneChatCompletions(w http.ResponseWriter, r *http.Requ
 			FailoverUsed:     failoverUsed,
 			CreatedAt:        g.now().UTC(),
 		})
+		g.meterAndDebitBilling(ctx, r, ten, sc.Code, usage, costUSD, 0, 0)
 		return
 	}
 

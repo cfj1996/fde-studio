@@ -10,9 +10,10 @@ import {
 
 export interface FlowLangEditorPaneProps {
   packTitle: string;
+  envKeys?: string[];
 }
 
-export function FlowLangEditorPane({ packTitle }: FlowLangEditorPaneProps) {
+export function FlowLangEditorPane({ packTitle, envKeys = [] }: FlowLangEditorPaneProps) {
   const [apiSrc, setApiSrc] = useState(DEFAULT_FLOWLANG_API_SRC);
   const [flowSrc, setFlowSrc] = useState(DEFAULT_FLOWLANG_FLOW_SRC);
   const [compileRes, setCompileRes] = useState<FlowLangCompileResponse | null>(null);
@@ -82,6 +83,16 @@ export function FlowLangEditorPane({ packTitle }: FlowLangEditorPaneProps) {
             {compiling ? '校验中...' : '静态校验与执行计划'}
           </button>
         </div>
+        {envKeys.length > 0 && (
+          <div className="tag-list">
+            <span className="muted small">一键插入环境变量：</span>
+            {envKeys.map((k) => (
+              <button key={k} type="button" className="bp-env-chip mono" onClick={() => setFlowSrc((prev) => `${prev}\n// 使用环境变量: env.${k}`)}>
+                env.{k}
+              </button>
+            ))}
+          </div>
+        )}
         <textarea
           aria-label="FlowLang 编排源码"
           value={flowSrc}

@@ -20,11 +20,13 @@ type draftKey struct{ tenantID, draftID string }
 
 // MemoryStore is a concurrency-safe in-memory implementation of all seven BizPack v0.2 stores.
 type MemoryStore struct {
-	mu            sync.RWMutex
-	versions      map[versionKey]PackVersionRecord
-	slots         map[tenantPackKey]TenantPackSlot
-	envConfigs    map[tenantPackKey]ProdEnvConfig
-	oauthStates   map[string]OAuthStateRecord
+	mu              sync.RWMutex
+	versions        map[versionKey]PackVersionRecord
+	slots           map[tenantPackKey]TenantPackSlot
+	envConfigs      map[tenantPackKey]ProdEnvConfig
+	packEnvConfigs  map[packEnvKey]PackEnvConfig
+	packEnvReleases map[packEnvKey]PackEnvRelease
+	oauthStates     map[string]OAuthStateRecord
 	oauthBindings map[bindingKey]EmployeeOAuthBinding
 	killSwitches  map[killSwitchKey]KillSwitchRule
 	confirmTokens map[string]engine.ConfirmRecord
@@ -36,10 +38,12 @@ type MemoryStore struct {
 // NewMemoryStore constructs an initialized concurrency-safe MemoryStore.
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
-		versions:      make(map[versionKey]PackVersionRecord),
-		slots:         make(map[tenantPackKey]TenantPackSlot),
-		envConfigs:    make(map[tenantPackKey]ProdEnvConfig),
-		oauthStates:   make(map[string]OAuthStateRecord),
+		versions:        make(map[versionKey]PackVersionRecord),
+		slots:           make(map[tenantPackKey]TenantPackSlot),
+		envConfigs:      make(map[tenantPackKey]ProdEnvConfig),
+		packEnvConfigs:  make(map[packEnvKey]PackEnvConfig),
+		packEnvReleases: make(map[packEnvKey]PackEnvRelease),
+		oauthStates:     make(map[string]OAuthStateRecord),
 		oauthBindings: make(map[bindingKey]EmployeeOAuthBinding),
 		killSwitches:  make(map[killSwitchKey]KillSwitchRule),
 		confirmTokens: make(map[string]engine.ConfirmRecord),
@@ -51,12 +55,13 @@ func NewMemoryStore() *MemoryStore {
 // NewMemoryStores returns a Stores bundle backed by one shared MemoryStore.
 func NewMemoryStores() *Stores {
 	m := NewMemoryStore()
-	return &Stores{Packs: m, EnvConfigs: m, OAuth: m, KillSwitches: m, Confirm: m, Drafts: m, Audits: m}
+	return &Stores{Packs: m, EnvConfigs: m, MultiEnv: m, OAuth: m, KillSwitches: m, Confirm: m, Drafts: m, Audits: m}
 }
 
 var (
 	_ PackStore         = (*MemoryStore)(nil)
 	_ EnvConfigStore    = (*MemoryStore)(nil)
+	_ MultiEnvStore     = (*MemoryStore)(nil)
 	_ OAuthStore        = (*MemoryStore)(nil)
 	_ KillSwitchStore   = (*MemoryStore)(nil)
 	_ ConfirmTokenStore = (*MemoryStore)(nil)

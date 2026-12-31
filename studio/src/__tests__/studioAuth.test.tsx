@@ -199,7 +199,7 @@ describe('StudioAuthModal', () => {
   it('prefills dev credentials only in development mode and stays empty in production/test', () => {
     expect(resolveDefaultDevCredentials(true, 'development')).toEqual({
       email: 'fed-test1@qq.com',
-      password: 'FdeDev123456!',
+      password: 'Aa123456',
     });
     expect(resolveDefaultDevCredentials(false, 'production')).toEqual({
       email: '',

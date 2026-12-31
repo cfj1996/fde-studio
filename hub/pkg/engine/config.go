@@ -46,6 +46,11 @@ type TokenProvider interface {
 	AccessToken(ctx context.Context, p Principal, packID string) (string, error)
 }
 
+// SecretProvider supplies per-tenant static credentials (strictly separated from per-user OAuth tokens).
+type SecretProvider interface {
+	TenantSecret(ctx context.Context, tenantID, packID, connectorID, key string) (string, error)
+}
+
 // DriftReporter notifies the control plane when upstream schema or contract drift trips an operation.
 type DriftReporter interface {
 	ReportDrift(ctx context.Context, tenantID, packID, opID, reason string)
@@ -91,6 +96,7 @@ type AuditSink interface {
 // RuntimeConfig configures outbound sandboxing, CEL budgets, confirmation secrets, and control-plane hooks.
 type RuntimeConfig struct {
 	BaseURL            string
+	ConnectorBaseURLs  map[string]string
 	AllowedHosts       []string
 	AllowPrivateNet    bool
 	ConfirmSecret      []byte
@@ -99,6 +105,7 @@ type RuntimeConfig struct {
 	HTTPTimeout        time.Duration
 	DriftTripThreshold int
 	Tokens             TokenProvider
+	Secrets            SecretProvider
 	KillSwitch         KillSwitch
 	Audit              AuditSink
 	Drift              DriftReporter

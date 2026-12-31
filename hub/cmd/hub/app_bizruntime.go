@@ -99,12 +99,18 @@ func initHubBizRuntime(
 		return nil, fmt.Errorf("hub: init bizruntime service: %w", err)
 	}
 
+	ctrlHandler := bizruntime.NewControlHandler(packs, oauth, stores, adminAuth)
+	allowPrivNonProd := strings.EqualFold(cfg.Env, "dev") || strings.EqualFold(cfg.Env, "test")
+	relSvc := bizruntime.NewReleaseService(stores, packs, cipher, allowPrivNonProd, cfg.Now)
+	ctrlHandler.SetReleaseService(relSvc)
+	ctrlHandler.SetStrictProdSSRF(strings.EqualFold(cfg.Env, "prod"))
+
 	return &hubBizRuntime{
 		Stores:  stores,
 		Packs:   packs,
 		OAuth:   oauth,
 		Runtime: runtimeSvc,
-		Control: bizruntime.NewControlHandler(packs, oauth, stores, adminAuth),
+		Control: ctrlHandler,
 		API:     bizruntime.NewRuntimeHandler(runtimeSvc, oauth, &sessionEmployeeAuthenticator{sessions: sessionMgr}),
 	}, nil
 }

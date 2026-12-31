@@ -65,6 +65,8 @@ type PackVersionRecord struct {
 	SecurityEpoch int                        `json:"security_epoch"`
 	Manifest      bizpack.ArchiveManifest    `json:"manifest"`
 	Attestation   bizpack.ArchiveAttestation `json:"attestation"`
+	ReleaseNotes  string                     `json:"release_notes,omitempty"`
+	Prerelease    bool                       `json:"prerelease"`
 	UploadedBy    string                     `json:"uploaded_by"`
 	UploadedAt    time.Time                  `json:"uploaded_at"`
 }
@@ -75,6 +77,8 @@ type PackVersionSummary struct {
 	Version       string    `json:"version"`
 	BundleSHA256  string    `json:"bundle_sha256"`
 	SecurityEpoch int       `json:"security_epoch"`
+	ReleaseNotes  string    `json:"release_notes,omitempty"`
+	Prerelease    bool      `json:"prerelease"`
 	UploadedBy    string    `json:"uploaded_by"`
 	UploadedAt    time.Time `json:"uploaded_at"`
 }
@@ -86,6 +90,8 @@ func (r PackVersionRecord) Summary() PackVersionSummary {
 		Version:       r.Version,
 		BundleSHA256:  r.BundleSHA256,
 		SecurityEpoch: r.SecurityEpoch,
+		ReleaseNotes:  r.ReleaseNotes,
+		Prerelease:    r.Prerelease || IsPrerelease(r.Version),
 		UploadedBy:    r.UploadedBy,
 		UploadedAt:    r.UploadedAt,
 	}

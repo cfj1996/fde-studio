@@ -218,8 +218,15 @@ func walkFlowExpr(node flowlang.Expr, visit func(flowlang.Expr)) {
 }
 
 func (e *exprChecker) checkManifestExprs(m Manifest) {
-	e.checkOptExpr(m.Auth.UserIDExpr, "manifest.auth.user_id_expr", "", false, "data", "resp", "ctx")
-	e.checkOptExpr(m.Auth.KeysExpr, "manifest.auth.keys_expr", "", false, "data", "resp", "ctx")
+	e.checkOptExpr(m.Auth.UserIDExpr, "manifest.auth.user_id_expr", "", false, "data", "resp", "ctx", "env")
+	e.checkOptExpr(m.Auth.KeysExpr, "manifest.auth.keys_expr", "", false, "data", "resp", "ctx", "env")
+	for _, cid := range sortedMapKeys(m.Connectors) {
+		conn := m.Connectors[cid]
+		for _, hk := range sortedMapKeys(conn.Headers) {
+			p := fmt.Sprintf("manifest.connectors[%s].headers[%s]", cid, hk)
+			e.checkReqExpr(conn.Headers[hk], p, "", false, "ctx", "env", "params")
+		}
+	}
 }
 
 func (e *exprChecker) checkSharedExprs(sharedList []Shared) {
@@ -230,7 +237,7 @@ func (e *exprChecker) checkSharedExprs(sharedList []Shared) {
 			hdrMap := s.HeadersProfiles[profKey]
 			for _, hk := range sortedMapKeys(hdrMap) {
 				p := fmt.Sprintf("%s.headers_profiles[%s][%s]", base, profKey, hk)
-				e.checkReqExpr(hdrMap[hk], p, ns, false, "ctx", "params")
+				e.checkReqExpr(hdrMap[hk], p, ns, false, "ctx", "env", "params")
 			}
 		}
 		for _, envKey := range sortedMapKeys(s.Envelopes) {
@@ -287,7 +294,7 @@ func (e *exprChecker) checkRequestLayerExprs(p *Pack) {
 	for i, req := range p.Requests {
 		base := fmt.Sprintf("requests[%s]", elemKey(req.ID, i))
 		ns := sharedNamespace(req.ID)
-		reqScope := []string{"params", "ctx", "page"}
+		reqScope := []string{"params", "ctx", "env", "page"}
 		for _, k := range sortedMapKeys(req.PathParams) {
 			e.checkReqExpr(req.PathParams[k], fmt.Sprintf("%s.path_params[%s]", base, k), ns, false, reqScope...)
 		}

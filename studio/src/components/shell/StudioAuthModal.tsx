@@ -26,7 +26,7 @@ export function resolveDefaultDevCredentials(
   }
   return {
     email: String(import.meta.env.VITE_DEV_EMAIL || 'fed-test1@qq.com'),
-    password: String(import.meta.env.VITE_DEV_PASSWORD || 'FdeDev123456!'),
+    password: String(import.meta.env.VITE_DEV_PASSWORD || 'Aa123456'),
   };
 }
 

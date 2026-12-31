@@ -170,20 +170,22 @@ func (r *RequestExecutor) Execute(ctx context.Context, p Principal, reqID string
 	if err != nil {
 		return nil, err
 	}
+	normEnv := nonNilMap(envCtx)
 	evalVars := map[string]any{
 		"params": evalParams,
-		"env":    nonNilMap(envCtx),
+		"env":    normEnv,
+		"ctx":    normEnv,
 	}
-	httpReq, err := r.buildHTTPRequest(ctx, p, req, params, evalVars, envCtx, idempotencyKey)
+	httpReq, secrets, err := r.buildHTTPRequest(ctx, p, req, params, evalVars, envCtx, idempotencyKey)
 	if err != nil {
-		return nil, err
+		return nil, redactSecretsInError(err, secrets...)
 	}
 	resp, err := r.httpClient.Do(httpReq)
 	if resp != nil && resp.Body != nil {
 		defer resp.Body.Close()
 	}
 	if err != nil {
-		return nil, fmt.Errorf("engine: execute request %q: %w", reqID, err)
+		return nil, redactSecretsInError(fmt.Errorf("engine: execute request %q: %w", reqID, err), secrets...)
 	}
 	rawBody, err := readBoundedBody(resp.Body, r.maxRespBytes)
 	if err != nil {
@@ -259,26 +261,43 @@ func (r *RequestExecutor) checkKillSwitch(ctx context.Context, p Principal, req 
 	}
 }
 
-func (r *RequestExecutor) buildHTTPRequest(ctx context.Context, p Principal, req *bizpack.Request, rawParams, evalVars, envCtx map[string]any, idempotencyKey string) (*http.Request, error) {
+func (r *RequestExecutor) buildHTTPRequest(ctx context.Context, p Principal, req *bizpack.Request, rawParams, evalVars, envCtx map[string]any, idempotencyKey string) (*http.Request, []string, error) {
+	conn, effectiveBaseURL, err := r.resolveRequestConnector(req)
+	if err != nil {
+		return nil, nil, err
+	}
 	pathVals, err := r.evalStringMap(ctx, req.PathParams, evalVars)
 	if err != nil {
-		return nil, fmt.Errorf("engine: eval path_params for %q: %w", req.ID, err)
+		return nil, nil, fmt.Errorf("engine: eval path_params for %q: %w", req.ID, err)
 	}
-	targetURL, err := buildRequestURL(r.baseURL, req.Path, pathVals)
+	targetURL, err := buildRequestURL(effectiveBaseURL, req.Path, pathVals)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	hdr := make(http.Header)
 	qVals := url.Values{}
-	if err := r.applyHeadersAndContext(ctx, p, req, evalVars, envCtx, idempotencyKey, hdr, qVals); err != nil {
-		return nil, err
+	authBinding := r.resolveEffectiveAuthBinding(req, conn)
+	rawSecret, formattedSecret, err := r.resolveAuthCredential(ctx, p, req, authBinding)
+	if err != nil {
+		return nil, nil, err
+	}
+	secrets := []string{rawSecret, formattedSecret}
+	if err := r.applyHeadersAndContextInternal(ctx, req, conn, evalVars, envCtx, idempotencyKey, hdr, qVals); err != nil {
+		return nil, secrets, err
 	}
 	if err := r.applyQueryExprs(ctx, req, evalVars, qVals); err != nil {
-		return nil, err
+		return nil, secrets, err
+	}
+	if err := injectAuthIntoHeaderOrQuery(authBinding, formattedSecret, hdr, qVals); err != nil {
+		return nil, secrets, err
 	}
 	bodyBytes, contentType, err := r.buildRequestBody(ctx, req, rawParams, evalVars, idempotencyKey, qVals)
 	if err != nil {
-		return nil, err
+		return nil, secrets, err
+	}
+	bodyBytes, contentType, err = injectAuthIntoBody(authBinding, formattedSecret, bodyBytes, contentType)
+	if err != nil {
+		return nil, secrets, err
 	}
 	targetURL.RawQuery = qVals.Encode()
 
@@ -288,17 +307,36 @@ func (r *RequestExecutor) buildHTTPRequest(ctx context.Context, p Principal, req
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, strings.ToUpper(strings.TrimSpace(req.Method)), targetURL.String(), bodyReader)
 	if err != nil {
-		return nil, fmt.Errorf("engine: construct http request %q: %w", req.ID, err)
+		return nil, secrets, fmt.Errorf("engine: construct http request %q: %w", req.ID, err)
 	}
 	httpReq.Header = hdr
 	if contentType != "" {
 		httpReq.Header.Set("Content-Type", contentType)
 	}
-	return httpReq, nil
+	return httpReq, secrets, nil
 }
 
 func (r *RequestExecutor) applyHeadersAndContext(ctx context.Context, p Principal, req *bizpack.Request, evalVars, envCtx map[string]any, idempotencyKey string, hdr http.Header, qVals url.Values) error {
+	conn, _, err := r.resolveRequestConnector(req)
+	if err != nil {
+		return err
+	}
+	if err := r.applyHeadersAndContextInternal(ctx, req, conn, evalVars, envCtx, idempotencyKey, hdr, qVals); err != nil {
+		return err
+	}
+	binding := r.resolveEffectiveAuthBinding(req, conn)
+	_, formatted, err := r.resolveAuthCredential(ctx, p, req, binding)
+	if err != nil {
+		return err
+	}
+	return injectAuthIntoHeaderOrQuery(binding, formatted, hdr, qVals)
+}
+
+func (r *RequestExecutor) applyHeadersAndContextInternal(ctx context.Context, req *bizpack.Request, conn *bizpack.ConnectorDef, evalVars, envCtx map[string]any, idempotencyKey string, hdr http.Header, qVals url.Values) error {
 	profileID := req.HeadersProfile
+	if profileID == "" && conn != nil && conn.HeadersProfile != "" {
+		profileID = conn.HeadersProfile
+	}
 	if profileID == "" {
 		profileID = r.pack.Manifest.Defaults.HeadersProfile
 	}
@@ -308,6 +346,11 @@ func (r *RequestExecutor) applyHeadersAndContext(ctx context.Context, p Principa
 			return fmt.Errorf("engine: unknown headers_profile %q", profileID)
 		}
 		if err := r.evalHeadersInto(ctx, profile, evalVars, hdr); err != nil {
+			return err
+		}
+	}
+	if conn != nil && len(conn.Headers) > 0 {
+		if err := r.evalHeadersInto(ctx, conn.Headers, evalVars, hdr); err != nil {
 			return err
 		}
 	}
@@ -335,18 +378,6 @@ func (r *RequestExecutor) applyHeadersAndContext(ctx context.Context, p Principa
 	if req.Idempotency != nil && strings.EqualFold(strings.TrimSpace(req.Idempotency.Mode), "header") && idempotencyKey != "" && req.Idempotency.Key != "" {
 		if err := setDeclaredHeader(hdr, req.Idempotency.Key, idempotencyKey); err != nil {
 			return err
-		}
-	}
-	if r.cfg.Tokens != nil {
-		tok, err := r.cfg.Tokens.AccessToken(ctx, p, r.pack.Manifest.ID)
-		if err != nil {
-			return fmt.Errorf("engine: fetch upstream access token: %w", err)
-		}
-		if tok != "" {
-			if err := validateHeaderKV("Authorization", "Bearer "+tok); err != nil {
-				return err
-			}
-			hdr.Set("Authorization", "Bearer "+tok)
 		}
 	}
 	return nil

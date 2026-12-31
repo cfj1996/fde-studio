@@ -32,6 +32,7 @@ func hasSliceID[T any](items []T, target string, idFn func(T) string) bool {
 
 func validateReferences(p *Pack, idx *packIndex, c *issueCollector) {
 	validateManifestRefs(p.Manifest, idx, c)
+	validateConnectorsAndAuthBindings(p, idx, c)
 	validateSharedRefs(p.Shared, idx, c)
 	validateRequestLayerRefs(p, idx, c)
 	validateObjectAndMappingRefs(p, idx, c)

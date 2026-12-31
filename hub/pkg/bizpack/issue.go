@@ -33,6 +33,8 @@ const (
 	CodeResolutionIncomplete = "resolution_incomplete"     // Task 5
 	CodeEvidenceMissing      = "evidence_missing"          // Task 3 & Task 5
 	CodeUnapprovedLocalEv    = "unapproved_local_evidence" // Task 5
+	CodeInvalidAuthBinding   = "invalid_auth_binding"
+	CodeQuerySecretWarning   = "query_secret_warning"
 )
 
 type issueCollector struct {

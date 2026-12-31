@@ -2,10 +2,10 @@ import {
   BookOpen,
   Boxes,
   FileSearch,
-  KeyRound,
   ShieldAlert,
   UserPlus,
   Users,
+  Wallet,
 } from 'lucide-react';
 import type { BizRuntimeClient } from '../api/bizRuntimeClient';
 import type { ControlPlaneClient } from '../api/controlClient';
@@ -18,12 +18,14 @@ import { BizAuditPage } from '../pages/biz/BizAuditPage';
 import { BizEnvOAuthPage } from '../pages/biz/BizEnvOAuthPage';
 import { BizKillSwitchPage } from '../pages/biz/BizKillSwitchPage';
 import { BizPacksPage } from '../pages/biz/BizPacksPage';
+import { BillingCenterPage } from '../pages/billing/BillingCenterPage';
 
 export type WorkspaceTab =
   | 'biz-packs'
   | 'biz-env-oauth'
   | 'biz-kill-switch'
   | 'biz-audit'
+  | 'billing'
   | 'knowledge'
   | 'accounts'
   | 'identity';
@@ -33,6 +35,7 @@ export const VALID_HUB_TABS: WorkspaceTab[] = [
   'biz-env-oauth',
   'biz-kill-switch',
   'biz-audit',
+  'billing',
   'knowledge',
   'accounts',
   'identity',
@@ -41,6 +44,7 @@ export const VALID_HUB_TABS: WorkspaceTab[] = [
 export function readHubTabFromHash(fallback: WorkspaceTab): WorkspaceTab {
   if (typeof window === 'undefined') return fallback;
   const raw = window.location.hash.replace(/^#\/?/, '').split('?')[0] as WorkspaceTab;
+  if (raw === 'biz-env-oauth') return 'biz-packs';
   return VALID_HUB_TABS.includes(raw) ? raw : fallback;
 }
 
@@ -75,11 +79,7 @@ export function HubSidebarNav({ activeTab, status, onSelectTab }: HubSidebarNavP
     <nav className="sidebar-nav">
       <NavButton active={activeTab === 'biz-packs'} onClick={() => onSelectTab('biz-packs')}>
         <Boxes size={16} />
-        <span>业务包与灰度</span>
-      </NavButton>
-      <NavButton active={activeTab === 'biz-env-oauth'} onClick={() => onSelectTab('biz-env-oauth')}>
-        <KeyRound size={16} />
-        <span>生产环境与 OAuth</span>
+        <span>业务包与环境发布</span>
       </NavButton>
       <NavButton active={activeTab === 'biz-kill-switch'} onClick={() => onSelectTab('biz-kill-switch')}>
         <ShieldAlert size={16} />
@@ -91,6 +91,10 @@ export function HubSidebarNav({ activeTab, status, onSelectTab }: HubSidebarNavP
       <NavButton active={activeTab === 'biz-audit'} onClick={() => onSelectTab('biz-audit')}>
         <FileSearch size={16} />
         <span>两阶段审计</span>
+      </NavButton>
+      <NavButton active={activeTab === 'billing'} onClick={() => onSelectTab('billing')}>
+        <Wallet size={16} />
+        <span>账单与额度</span>
       </NavButton>
       <NavButton active={activeTab === 'knowledge'} onClick={() => onSelectTab('knowledge')}>
         <BookOpen size={16} />
@@ -131,6 +135,9 @@ export function HubWorkspaceContent({
       {activeTab === 'biz-env-oauth' && <BizEnvOAuthPage client={bizClient} />}
       {activeTab === 'biz-kill-switch' && <BizKillSwitchPage client={bizClient} />}
       {activeTab === 'biz-audit' && <BizAuditPage client={bizClient} />}
+      {activeTab === 'billing' && (
+        <BillingCenterPage accessToken={authToken === 'bypass' ? null : authToken} mode={mode} />
+      )}
       {activeTab === 'knowledge' && <KnowledgeBasePage client={client} onDataMutated={onDataMutated} />}
       {activeTab === 'accounts' && (
         <AccountsPage accessToken={authToken === 'bypass' ? null : authToken} mode={mode} />

@@ -21,6 +21,20 @@ export interface LoginPageProps {
   onOpenRegister?: () => void;
 }
 
+export function resolveDefaultHubDevCredentials(
+  isDev: boolean = Boolean(import.meta.env.DEV),
+  mode: string = String(import.meta.env.MODE ?? ''),
+): { tenant_id: string; email: string; password: string } {
+  if (!isDev || mode === 'test') {
+    return { tenant_id: '', email: '', password: '' };
+  }
+  return {
+    tenant_id: String(import.meta.env.VITE_DEV_HUB_TENANT_ID || 'ten_ad64db096e2552f1'),
+    email: String(import.meta.env.VITE_DEV_HUB_EMAIL || 'test1@qq.com'),
+    password: String(import.meta.env.VITE_DEV_HUB_PASSWORD || 'Aa123456'),
+  };
+}
+
 export function LoginPage({
   defaultTenantId,
   defaultEmail,
@@ -28,6 +42,7 @@ export function LoginPage({
   onEnterDemo,
   onOpenRegister,
 }: LoginPageProps) {
+  const defaultCreds = resolveDefaultHubDevCredentials();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [requireTenant, setRequireTenant] = useState(false);
@@ -117,9 +132,9 @@ export function LoginPage({
           <Form
             layout="vertical"
             initialValues={{
-              tenant_id: defaultTenantId || '',
-              email: defaultEmail || '',
-              password: '',
+              tenant_id: defaultTenantId || defaultCreds.tenant_id,
+              email: defaultEmail || defaultCreds.email,
+              password: defaultCreds.password,
             }}
             onFinish={handleFinish}
             requiredMark={false}
