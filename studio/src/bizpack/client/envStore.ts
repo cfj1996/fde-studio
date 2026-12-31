@@ -7,13 +7,7 @@
  */
 
 import type { LocalEnvView, ProjectEnvironmentProfile } from '../bizPackStudioTypes';
-
-const ENVS_STORAGE_KEY = 'fde_studio_bizpack_envs_v1';
-
-interface PersistedEnvEntry {
-  environments: ProjectEnvironmentProfile[];
-  activeEnvId: string;
-}
+import { loadAppEnvironments, saveAppEnvironments, type PersistedEnvEntry } from './appStateBridge';
 
 export function createDefaultLocalEnv(baseUrl = '', name = '本地环境', hasToken = false): ProjectEnvironmentProfile {
   return {
@@ -61,38 +55,26 @@ export function assertPublishableEnvironment(targetEnv?: ProjectEnvironmentProfi
 }
 
 export function loadPersistedEnvMap(): Record<string, PersistedEnvEntry> {
-  if (typeof window === 'undefined' || !window.localStorage) return {};
-  try {
-    const raw = window.localStorage.getItem(ENVS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, PersistedEnvEntry>) : {};
-  } catch {
-    return {};
-  }
+  return loadAppEnvironments();
 }
 
 export function savePersistedEnvMap(map: Record<string, PersistedEnvEntry>): void {
-  if (typeof window === 'undefined' || !window.localStorage) return;
-  try {
-    // Strip any accidental secret fields before saving non-secret metadata
-    const sanitized: Record<string, PersistedEnvEntry> = {};
-    for (const [packDir, entry] of Object.entries(map)) {
-      sanitized[packDir] = {
-        activeEnvId: entry.activeEnvId,
-        environments: entry.environments.map((env) => ({
-          id: env.id,
-          name: env.name,
-          kind: env.kind,
-          baseUrl: env.baseUrl,
-          hubUrl: env.hubUrl,
-          authBinding: env.authBinding ? { ...env.authBinding } : undefined,
-          contextDefaults: { ...(env.contextDefaults ?? {}) },
-          hasToken: Boolean(env.hasToken),
-          updatedAt: env.updatedAt,
-        })),
-      };
-    }
-    window.localStorage.setItem(ENVS_STORAGE_KEY, JSON.stringify(sanitized));
-  } catch { /* ignore storage quota errors */ }
+  const sanitized: Record<string, PersistedEnvEntry> = {};
+  for (const [packDir, entry] of Object.entries(map)) {
+    sanitized[packDir] = {
+      activeEnvId: entry.activeEnvId,
+      environments: entry.environments.map((env) => ({
+        id: env.id,
+        name: env.name,
+        kind: env.kind,
+        baseUrl: env.baseUrl,
+        hubUrl: env.hubUrl,
+        authBinding: env.authBinding ? { ...env.authBinding } : undefined,
+        contextDefaults: { ...(env.contextDefaults ?? {}) },
+        hasToken: Boolean(env.hasToken),
+        updatedAt: env.updatedAt,
+      })),
+    };
+  }
+  saveAppEnvironments(sanitized);
 }

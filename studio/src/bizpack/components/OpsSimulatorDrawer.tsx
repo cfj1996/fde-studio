@@ -4,6 +4,9 @@ import {
   A2UIViewRenderer,
   type A2UIViewActionPayload,
   type DraftRowPatch,
+  type UploadMediaResult,
+  type ValueSetQueryParams,
+  type ValueSetQueryResult,
 } from '@fde/a2ui-kit';
 import '@fde/a2ui-kit/styles.css';
 import type {
@@ -11,7 +14,10 @@ import type {
   SimTraceStep,
   SimulateTurnRequest,
   SimulateTurnResponse,
+  SimulateUploadRequest,
+  SimulateValueSetRequest,
 } from '../bizPackStudioTypes';
+import { toSimulateValueSetRequest } from '../client/simulateAssetsClient';
 
 export interface OpsSimulatorDrawerProps {
   packDir: string;
@@ -23,6 +29,8 @@ export interface OpsSimulatorDrawerProps {
   onToggleFullscreen: () => void;
   onOpenLocalEnv: () => void;
   onSimulateTurn: (req: SimulateTurnRequest) => Promise<SimulateTurnResponse>;
+  onSimulateValueSet?: (req: SimulateValueSetRequest) => Promise<ValueSetQueryResult>;
+  onSimulateUpload?: (req: SimulateUploadRequest, file: File) => Promise<UploadMediaResult>;
 }
 
 interface SimChatItem { id: string; role: 'ops' | 'agent'; text: string; }
@@ -61,10 +69,12 @@ interface SimPreviewPanelProps {
   onFinishDraft: () => Promise<void> | void;
   onConfirmExecute: (token: string) => void;
   onViewAction: (payload: A2UIViewActionPayload) => void;
+  onQueryValueSet?: (params: ValueSetQueryParams) => Promise<ValueSetQueryResult>;
+  onUploadMedia?: (channelId: string, file: File) => Promise<UploadMediaResult>;
 }
 
 function SimPreviewPanel({
-  lastResp, busy, onPatchDraft, onPatchRows, onFinishDraft, onConfirmExecute, onViewAction,
+  lastResp, busy, onPatchDraft, onPatchRows, onFinishDraft, onConfirmExecute, onViewAction, onQueryValueSet, onUploadMedia,
 }: SimPreviewPanelProps) {
   if (!lastResp) return null;
   return (
@@ -83,6 +93,8 @@ function SimPreviewPanel({
             onPatchDraft={onPatchDraft}
             onPatchRows={onPatchRows}
             onFinishDraft={onFinishDraft}
+            onQueryValueSet={onQueryValueSet}
+            onUploadMedia={onUploadMedia}
           />
         </div>
       ) : lastResp.a2ui_form ? (
@@ -140,6 +152,8 @@ interface SimChatColumnProps {
   onFinishDraft: () => Promise<void> | void;
   onConfirmExecute: (token: string) => void;
   onViewAction: (payload: A2UIViewActionPayload) => void;
+  onQueryValueSet?: (params: ValueSetQueryParams) => Promise<ValueSetQueryResult>;
+  onUploadMedia?: (channelId: string, file: File) => Promise<UploadMediaResult>;
 }
 
 function SimChatColumn(p: SimChatColumnProps) {
@@ -172,6 +186,8 @@ function SimChatColumn(p: SimChatColumnProps) {
         onFinishDraft={p.onFinishDraft}
         onConfirmExecute={p.onConfirmExecute}
         onViewAction={p.onViewAction}
+        onQueryValueSet={p.onQueryValueSet}
+        onUploadMedia={p.onUploadMedia}
       />
     </div>
   );
@@ -179,7 +195,7 @@ function SimChatColumn(p: SimChatColumnProps) {
 
 export function OpsSimulatorDrawer({
   packDir, localEnv, open, fullscreen, inline = false,
-  onToggleOpen, onToggleFullscreen, onOpenLocalEnv, onSimulateTurn,
+  onToggleOpen, onToggleFullscreen, onOpenLocalEnv, onSimulateTurn, onSimulateValueSet, onSimulateUpload,
 }: OpsSimulatorDrawerProps) {
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState<SimChatItem[]>([]);
@@ -224,6 +240,32 @@ export function OpsSimulatorDrawer({
     return resp.raw_a2ui_form?.revision;
   };
 
+  const handleQueryValueSet = onSimulateValueSet
+    ? (params: ValueSetQueryParams) =>
+        onSimulateValueSet(
+          toSimulateValueSetRequest(packDir, params, {
+            sessionId,
+            baseUrl: localEnv.baseUrl,
+            contextParams: localEnv.contextDefaults,
+          }),
+        )
+    : undefined;
+
+  const handleUploadMedia = onSimulateUpload
+    ? (channelId: string, file: File) =>
+        onSimulateUpload(
+          {
+            pack_dir: packDir,
+            session_id: sessionId,
+            base_url: localEnv.baseUrl || undefined,
+            context_params: localEnv.contextDefaults,
+            channel_id: channelId,
+            filename: file.name,
+          },
+          file,
+        )
+    : undefined;
+
   const chatCol = (
     <SimChatColumn
       messages={messages} input={input} busy={busy} lastResp={lastResp}
@@ -234,6 +276,8 @@ export function OpsSimulatorDrawer({
       onFinishDraft={async () => { await runTurn({ message: '完成填写', finish_draft: true }, '完成表单填写'); }}
       onConfirmExecute={(token) => void runTurn({ message: lastResp?.confirm?.title || '确认保存', confirm_token: token }, '点击确认保存')}
       onViewAction={(payload) => void runTurn({ message: `${payload.label} (${payload.opId})` }, payload.label)}
+      onQueryValueSet={handleQueryValueSet}
+      onUploadMedia={handleUploadMedia}
     />
   );
 

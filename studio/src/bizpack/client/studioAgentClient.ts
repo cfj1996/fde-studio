@@ -12,8 +12,7 @@ import type {
   StudioAiActionCard,
   StudioAiActionKind,
 } from '../bizPackStudioTypes';
-
-const MCP_STORAGE_KEY = 'fde_studio_bizpack_mcp_v1';
+import { loadAppMcpServers, saveAppMcpServers } from './appStateBridge';
 
 const ALLOWED_ACTION_KINDS = new Set<StudioAiActionKind>([
   'upsert_environment',
@@ -272,23 +271,9 @@ export async function runStudioAgentTurn(req: StudioAgentRequest): Promise<Studi
 }
 
 export function loadPersistedMcpServers(packDir: string): McpServerConfig[] {
-  if (typeof window === 'undefined' || !window.localStorage) return [];
-  try {
-    const raw = window.localStorage.getItem(MCP_STORAGE_KEY);
-    if (!raw) return [];
-    const map = JSON.parse(raw) as Record<string, McpServerConfig[]>;
-    return Array.isArray(map?.[packDir]) ? map[packDir] : [];
-  } catch {
-    return [];
-  }
+  return loadAppMcpServers(packDir);
 }
 
 export function savePersistedMcpServers(packDir: string, servers: McpServerConfig[]): void {
-  if (typeof window === 'undefined' || !window.localStorage) return;
-  try {
-    const raw = window.localStorage.getItem(MCP_STORAGE_KEY);
-    const map = (raw ? JSON.parse(raw) : {}) as Record<string, McpServerConfig[]>;
-    map[packDir] = servers;
-    window.localStorage.setItem(MCP_STORAGE_KEY, JSON.stringify(map));
-  } catch { /* ignore */ }
+  saveAppMcpServers(packDir, servers);
 }

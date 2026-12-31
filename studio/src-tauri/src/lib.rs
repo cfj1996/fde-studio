@@ -1,3 +1,4 @@
+pub mod app_state_store;
 pub mod bizpack_studio;
 pub mod git_ops;
 pub mod git_ops_scan;
@@ -173,7 +174,9 @@ pub fn run() {
             bizpack_studio::commands::bizpack_import_openapi,
             bizpack_studio::commands::bizpack_import_har_or_curl,
             bizpack_studio::commands::bizpack_rescan_evidence,
-            bizpack_studio::commands::bizpack_upload_to_hub
+            bizpack_studio::commands::bizpack_upload_to_hub,
+            app_state_store::studio_load_app_state,
+            app_state_store::studio_save_app_state
         ])
         .run(tauri::generate_context!())
         .expect("error while running FDE Studio Tauri application");

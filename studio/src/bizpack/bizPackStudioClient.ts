@@ -14,6 +14,10 @@ import {
   loadPersistedEnvMap, savePersistedEnvMap,
 } from './client/envStore';
 import {
+  hydrateStudioAppState, loadAppProjects, saveAppProjects,
+} from './client/appStateBridge';
+import { createSimulateAssetMethods } from './client/simulateAssetsClient';
+import {
   normalizeSimulateTurnResponse, parseHarOrCurlFallback, parseOpenApiFallback,
   parseRoutesFallback, type RawSimResponse,
 } from './client/importFallbacks';
@@ -36,7 +40,6 @@ export interface BizPackClientOptions {
   persistProjects?: boolean;
 }
 
-const PROJECTS_STORAGE_KEY = 'fde_studio_bizpack_projects_v1';
 const isTauriRuntime = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 async function resolveTauriInvoke(override?: BizPackTauriInvoke): Promise<BizPackTauriInvoke | null> {
@@ -64,17 +67,6 @@ interface ClientStore {
   getBaseUrl(packDir: string): string | undefined;
 }
 
-function loadPersistedProjects(): BizPackProjectSummary[] {
-  if (typeof window === 'undefined' || !window.localStorage) return [];
-  try {
-    const raw = window.localStorage.getItem(PROJECTS_STORAGE_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? (parsed as BizPackProjectSummary[]) : [];
-  } catch {
-    return [];
-  }
-}
-
 function createClientStore(options: BizPackClientOptions): ClientStore {
   const tauri = isTauriRuntime();
   const persist = options.persistProjects ?? tauri;
@@ -83,13 +75,25 @@ function createClientStore(options: BizPackClientOptions): ClientStore {
   const workspaces = new Map<string, BizPackWorkspaceSnapshot>();
   const environments = new Map<string, { list: ProjectEnvironmentProfile[]; activeEnvId: string }>();
 
+  const applyPersistedState = (loadedProjects: BizPackProjectSummary[], loadedEnvs: ReturnType<typeof loadPersistedEnvMap>) => {
+    for (const p of loadedProjects) {
+      if (p?.packDir && !projects.has(p.packDir)) projects.set(p.packDir, p);
+    }
+    for (const [dir, entry] of Object.entries(loadedEnvs)) {
+      if (!environments.has(dir)) {
+        environments.set(dir, { list: ensureEnvironmentsList(entry.environments), activeEnvId: entry.activeEnvId || 'env_local' });
+      }
+    }
+  };
+
   if (persist) {
-    for (const p of loadPersistedProjects()) {
-      if (p?.packDir) projects.set(p.packDir, p);
-    }
-    for (const [dir, entry] of Object.entries(loadPersistedEnvMap())) {
-      environments.set(dir, { list: ensureEnvironmentsList(entry.environments), activeEnvId: entry.activeEnvId || 'env_local' });
-    }
+    applyPersistedState(loadAppProjects(), loadPersistedEnvMap());
+    void resolveTauriInvoke(options.tauriInvoke).then((inv) => {
+      if (!inv) return;
+      void hydrateStudioAppState(inv).then((snap) => {
+        applyPersistedState(snap.projects, snap.environments);
+      });
+    });
   } else if (seedDemo) {
     const demoWs = createKpMallWorkspaceSnapshot();
     projects.set(KP_MALL_PACK_DIR, createKpMallProjectSummary());
@@ -104,8 +108,8 @@ function createClientStore(options: BizPackClientOptions): ClientStore {
   const localBaseUrls = new Map<string, string>();
 
   const saveProjects = (): void => {
-    if (!persist || typeof window === 'undefined' || !window.localStorage) return;
-    try { window.localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify([...projects.values()])); } catch { /* ignore */ }
+    if (!persist) return;
+    saveAppProjects([...projects.values()]);
   };
 
   const persistEnvs = (): void => {
@@ -368,6 +372,7 @@ function createEngineMethods(
       const raw = await callServer<RawSimResponse>('/studio/v2/simulate/turn', payload, req.pack_dir, () => buildDemoSimulateTurn(payload));
       return normalizeSimulateTurnResponse(raw);
     },
+    ...createSimulateAssetMethods(callServer, store.getBaseUrl),
   };
 }
 

@@ -27,6 +27,8 @@ func NewHandler(svc *Service) http.Handler {
 	h.mux.HandleFunc("/studio/v2/oauth-conformance", h.handleOAuthConformance)
 	h.mux.HandleFunc("/studio/v2/pack", h.handlePack)
 	h.mux.HandleFunc("/studio/v2/simulate/turn", h.handleSimulateTurn)
+	h.mux.HandleFunc("/studio/v2/simulate/value-sets", h.handleSimulateValueSet)
+	h.mux.HandleFunc("/studio/v2/simulate/uploads", h.handleSimulateUpload)
 	h.mux.HandleFunc("/studio/v2/flowlang/protocol", h.handleFlowLangProtocol)
 	h.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "studio endpoint not found")

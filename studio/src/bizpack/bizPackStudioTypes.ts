@@ -256,6 +256,29 @@ export interface SimulateTurnResponse {
   trace: SimTraceStep[];
 }
 
+export interface SimulateValueSetRequest {
+  pack_dir: string;
+  session_id?: string;
+  base_url?: string;
+  context_params?: Record<string, string>;
+  value_set_id: string;
+  q?: string;
+  parent_id?: string;
+  cursor?: string;
+  limit?: number;
+  ids?: string[];
+  deps?: Record<string, string>;
+}
+
+export interface SimulateUploadRequest {
+  pack_dir: string;
+  session_id?: string;
+  base_url?: string;
+  context_params?: Record<string, string>;
+  channel_id: string;
+  filename?: string;
+}
+
 export interface BizPackStudioClient {
   listProjects(): Promise<BizPackProjectSummary[]>;
   createProject(name: string, packDir: string, localEnv?: CreateProjectLocalEnvInput): Promise<BizPackProjectSummary>;
@@ -285,4 +308,6 @@ export interface BizPackStudioClient {
   runOAuthConformance(discoveryUrl: string, baseUrl: string, clientId: string): Promise<OAuthConformanceReport>;
   buildPack(packDir: string, previousPackDir?: string): Promise<PackBuildResponse>;
   simulateTurn(req: SimulateTurnRequest): Promise<SimulateTurnResponse>;
+  simulateValueSet?(req: SimulateValueSetRequest): Promise<import('@fde/a2ui-kit').ValueSetQueryResult>;
+  simulateUpload?(req: SimulateUploadRequest, file: File): Promise<import('@fde/a2ui-kit').UploadMediaResult>;
 }

@@ -170,6 +170,8 @@ export function RightWorkbenchPane({
               onToggleFullscreen={() => {}}
               onOpenLocalEnv={onOpenLocalEnv}
               onSimulateTurn={(req) => client.simulateTurn(req)}
+              onSimulateValueSet={client.simulateValueSet ? (req) => client.simulateValueSet!(req) : undefined}
+              onSimulateUpload={client.simulateUpload ? (req, file) => client.simulateUpload!(req, file) : undefined}
             />
           )}
 
