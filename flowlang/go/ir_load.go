@@ -34,10 +34,11 @@ func LoadCompiledIR(irJSON []byte, catalog EndpointCatalog, policy *CheckPolicy)
 	if _, cycle := buildFetchDAGStages(ff.Flow.Fetches); len(cycle) > 0 {
 		return nil, fmt.Errorf("flowlang: FlowIR contains fetch cycle: %s", strings.Join(cycle, " -> "))
 	}
-	stages := buildExplicitFetchStages(normalizeFlowSteps(ff.Flow))
+	steps := normalizeFlowSteps(ff.Flow)
+	stages := buildExplicitFetchStages(steps)
 	sum := sha256.Sum256(jcs)
 	digest := "sha256:" + hex.EncodeToString(sum[:])
-	plan := buildPlanFromIR(&ir, stages, digest)
+	plan := buildPlanFromIR(&ir, steps, stages, digest)
 	return &CompiledFlow{
 		file:         ff,
 		catalog:      catalog,
@@ -229,6 +230,7 @@ func irFetchesToDecls(fetches []irFetch) ([]FetchDecl, error) {
 			ID:         f.ID,
 			EndpointID: f.EndpointID,
 			When:       whenExpr,
+			TimeoutMs:  f.TimeoutMs,
 			OnError:    f.OnError,
 			Transform:  clauses,
 		}
@@ -318,8 +320,9 @@ func irCommitToDecl(c *irCommit) (*CommitDecl, error) {
 	return &CommitDecl{EndpointID: c.EndpointID, With: obj, When: wh}, nil
 }
 
-func buildPlanFromIR(ir *canonicalClosureIR, stages [][]FetchDecl, digest string) *ExecutionPlan {
+func buildPlanFromIR(ir *canonicalClosureIR, steps []FlowStep, stages [][]FetchDecl, digest string) *ExecutionPlan {
 	planStages := make([][]PlanCall, 0, len(stages)+1)
+	degradable := collectDegradableFetches(steps)
 	worstRead := 0
 	for _, st := range stages {
 		calls := make([]PlanCall, 0, len(st))
@@ -330,7 +333,7 @@ func buildPlanFromIR(ir *canonicalClosureIR, stages [][]FetchDecl, digest string
 			calls = append(calls, PlanCall{
 				NodeID: fd.ID, Kind: "fetch", EndpointID: fd.EndpointID,
 				Protocol: snap.Protocol, Effect: snap.Effect, WorstCaseCalls: wc,
-				Concurrency: maxInt(1, batchConc(fd)), Degradable: fd.OnError == "null",
+				Concurrency: maxInt(1, batchConc(fd)), Degradable: degradable[fd.ID],
 			})
 		}
 		planStages = append(planStages, calls)

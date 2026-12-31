@@ -503,3 +503,145 @@ flow store_risk_check {
 }
 ```
 
+---
+
+## 范例 7：全链路容错与早退（`timeout_ms` + 阶段化 `rules` + `return when` + `parallel` 强弱混排）
+
+**场景**：单查主单（`timeout_ms` + `on_error: null`）→ 阶段化 `rules` 拦截不存在订单（0 下游请求、0 写，并自动将 `order` 窄化为非空）→ `return when` 幂等早退已退款订单 → `parallel` 强弱混排并行拉取强依赖支付单与弱依赖物流单 → 写前全量 `rules` → `commit` 提交退款。
+
+```flowlang-api:refund_resilience.api
+connector oms {
+  protocol: http
+}
+
+type RefundOrder {
+  id: string
+  status: string
+  last_refund_no?: string
+}
+
+type PayRecord {
+  tx_id: string
+  status: string
+  amount_fen: int
+}
+
+type ShipTrack {
+  carrier: string
+  status: string
+}
+
+type RefundReceipt {
+  refund_no: string
+}
+
+endpoint oms.order.detail {
+  connector: oms
+  effect: read
+  method: GET
+  path: "/orders/{id}"
+  input { id: string }
+  output: RefundOrder
+}
+
+endpoint oms.pay.detail {
+  connector: oms
+  effect: read
+  method: GET
+  path: "/payments/{order_id}"
+  input { order_id: string }
+  output: PayRecord
+}
+
+endpoint oms.ship.track {
+  connector: oms
+  effect: read
+  method: GET
+  path: "/shipments/{order_id}"
+  input { order_id: string }
+  output: ShipTrack
+}
+
+endpoint oms.refund.submit {
+  connector: oms
+  effect: write
+  method: POST
+  path: "/refunds"
+  input {
+    order_id: string
+    tx_id: string
+    amount_fen: int
+    reason: string
+  }
+  output: RefundReceipt
+}
+```
+
+```flowlang-flow:safe_refund_exit.flow
+import oms from "./refund_resilience.api"
+
+/// 阶段化 rules 早退、幂等 return when 与并行强弱混排的退款编排
+@title("安全退款编排")
+flow safe_refund_exit {
+  inputs {
+    order_id: string
+    reason: string
+  }
+
+  fetch order = oms.order.detail {
+    with { id: input.order_id }
+    timeout_ms: 1500
+    on_error: null
+  }
+
+  rules {
+    order_exists: {
+      check: order != null
+      message: "未找到订单 " + input.order_id
+    }
+  }
+
+  return when order.status == "refunded" {
+    order_id: order.id
+    status: "already_refunded"
+    refund_no: order.last_refund_no ?? "RF-HIST"
+    carrier: "N/A"
+  }
+
+  parallel {
+    timeout_ms: 2000
+    fetch payment  = oms.pay.detail { with { order_id: order.id } }
+    fetch shipment = oms.ship.track { with { order_id: order.id }, timeout_ms: 800, on_error: null }
+  }
+
+  rules {
+    settled_only: {
+      check: payment.status == "settled"
+      message: "支付单尚未结算，无法主动退款"
+    }
+    not_delivered: {
+      check: (shipment?.status ?? "none") != "delivered"
+      message: "已签收订单需走退货退款流程"
+    }
+  }
+
+  commit {
+    call: oms.refund.submit
+    with {
+      order_id: order.id
+      tx_id: payment.tx_id
+      amount_fen: payment.amount_fen
+      reason: input.reason
+    }
+  }
+
+  output {
+    order_id: order.id
+    status: "refund_submitted"
+    refund_no: commit.output.refund_no
+    carrier: shipment?.carrier ?? "暂未揽收"
+  }
+}
+```
+
+

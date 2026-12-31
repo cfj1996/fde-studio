@@ -61,49 +61,73 @@
         }
       }
     },
-    "fetches": {
+    "steps": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "endpoint_id"],
+        "required": ["kind"],
         "additionalProperties": false,
         "properties": {
-          "id": { "type": "string" },
-          "endpoint_id": { "type": "string" },
-          "with": {},
-          "when": {},
-          "on_error": { "type": "string", "enum": ["fail", "null"] },
-          "max_pages": { "type": "integer", "minimum": 1 },
-          "for_each_batch": { "type": "object" },
-          "transform": { "type": "array" }
+          "kind": { "type": "string", "enum": ["fetch", "parallel", "let", "view", "rules", "return"] },
+          "fetch": { "$ref": "#/$defs/irFetch" },
+          "parallel": {
+            "type": "object",
+            "required": ["fetches"],
+            "additionalProperties": false,
+            "properties": {
+              "concurrency": { "type": "integer", "minimum": 1 },
+              "timeout_ms": { "type": "integer", "minimum": 1 },
+              "min_ok": { "type": "integer", "minimum": 1 },
+              "on_error": { "type": "string", "enum": ["fail_fast", "settle"] },
+              "fetches": { "type": "array", "items": { "$ref": "#/$defs/irFetch" } }
+            }
+          },
+          "let": {
+            "type": "object",
+            "required": ["id"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string" },
+              "expr": {},
+              "fields": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["key", "val"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "key": { "type": "string" },
+                    "val": {}
+                  }
+                }
+              }
+            }
+          },
+          "view": { "$ref": "#/$defs/irView" },
+          "rules": { "type": "array", "items": { "$ref": "#/$defs/irRule" } },
+          "return": {
+            "type": "object",
+            "required": ["when", "value"],
+            "additionalProperties": false,
+            "properties": {
+              "when": {},
+              "value": {}
+            }
+          }
         }
       }
+    },
+    "fetches": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/irFetch" }
     },
     "views": {
       "type": "array",
-      "items": {
-        "type": "object",
-        "required": ["id", "source", "clauses"],
-        "additionalProperties": false,
-        "properties": {
-          "id": { "type": "string" },
-          "source": { "type": "string" },
-          "clauses": { "type": "array" }
-        }
-      }
+      "items": { "$ref": "#/$defs/irView" }
     },
     "rules": {
       "type": "array",
-      "items": {
-        "type": "object",
-        "required": ["id", "check"],
-        "additionalProperties": false,
-        "properties": {
-          "id": { "type": "string" },
-          "check": {},
-          "message": {}
-        }
-      }
+      "items": { "$ref": "#/$defs/irRule" }
     },
     "output": { "type": "object" },
     "commit": {
@@ -132,9 +156,62 @@
           "output": {}
         }
       }
+    },
+    "extern_funcs": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["name", "return"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string" },
+          "params": { "type": "array", "items": { "type": "string" } },
+          "return": { "type": "string" },
+          "clears_taint": { "type": "boolean" },
+          "deterministic": { "type": "boolean" },
+          "version": { "type": "string" },
+          "cost": { "type": "integer", "minimum": 0 }
+        }
+      }
     }
   },
   "$defs": {
+    "irFetch": {
+      "type": "object",
+      "required": ["id", "endpoint_id"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "endpoint_id": { "type": "string" },
+        "with": {},
+        "when": {},
+        "timeout_ms": { "type": "integer", "minimum": 1 },
+        "on_error": { "type": "string", "enum": ["fail", "null"] },
+        "max_pages": { "type": "integer", "minimum": 1 },
+        "for_each_batch": { "type": "object" },
+        "transform": { "type": "array" }
+      }
+    },
+    "irView": {
+      "type": "object",
+      "required": ["id", "source", "clauses"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "source": { "type": "string" },
+        "clauses": { "type": "array" }
+      }
+    },
+    "irRule": {
+      "type": "object",
+      "required": ["id", "check"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "check": {},
+        "message": {}
+      }
+    },
     "irField": {
       "type": "object",
       "required": ["name", "type"],

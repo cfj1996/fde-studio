@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 )
 
 // cancelGroup is a zero-dependency stdlib bounded-concurrency errgroup with first-error cancellation.
@@ -203,14 +204,15 @@ func walkClauseRefs(cl Clause, onIdent func(string)) {
 	}
 }
 
-func (r *Runtime) execFetchNode(ctx context.Context, env *evalEnv, principal Principal, cat EndpointCatalog, fd FetchDecl) (Value, error) {
+func (r *Runtime) execFetchNode(flowCtx, stepCtx context.Context, env *evalEnv, principal Principal, cat EndpointCatalog, fd FetchDecl) (Value, error) {
+	nodeID := "fetch:" + fd.ID
 	if fd.When != nil {
 		okVal, err := env.eval(fd.When)
 		if err != nil {
-			return NullValue(), err
+			return NullValue(), wrapRuntimeEvalErr(nodeID, err)
 		}
 		if okVal.Kind != ValBool {
-			return NullValue(), fmt.Errorf("flowlang: fetch %q when must evaluate to bool", fd.ID)
+			return NullValue(), wrapRuntimeEvalErr(nodeID, fmt.Errorf("flowlang: fetch %q when must evaluate to bool", fd.ID))
 		}
 		if !okVal.Bool {
 			return NullValue(), nil
@@ -218,32 +220,48 @@ func (r *Runtime) execFetchNode(ctx context.Context, env *evalEnv, principal Pri
 	}
 	ep, ok := cat.LookupEndpoint(fd.EndpointID)
 	if !ok {
-		return NullValue(), fmt.Errorf("flowlang: unknown endpoint %q on fetch %q", fd.EndpointID, fd.ID)
+		return NullValue(), wrapRuntimeEvalErr(nodeID, fmt.Errorf("flowlang: unknown endpoint %q on fetch %q", fd.EndpointID, fd.ID))
 	}
 	if ep.Effect != EffectRead {
-		return NullValue(), fmt.Errorf("flowlang: fetch %q cannot invoke non-read endpoint %q (%s)", fd.ID, ep.ID, ep.Effect)
+		return NullValue(), wrapRuntimeEvalErr(nodeID, fmt.Errorf("flowlang: fetch %q cannot invoke non-read endpoint %q (%s)", fd.ID, ep.ID, ep.Effect))
+	}
+	nodeCtx := stepCtx
+	if fd.TimeoutMs > 0 {
+		var cancel context.CancelFunc
+		nodeCtx, cancel = context.WithTimeout(stepCtx, time.Duration(fd.TimeoutMs)*time.Millisecond)
+		defer cancel()
+	}
+	nodeEnv := env
+	if nodeCtx != env.ctx {
+		cp := *env
+		cp.ctx = nodeCtx
+		nodeEnv = &cp
 	}
 
 	var val Value
 	var err error
 	switch {
 	case fd.ForEachBatch != nil:
-		val, err = r.execBatchedFetch(ctx, env, principal, ep, fd)
+		val, err = r.execBatchedFetch(nodeCtx, nodeEnv, principal, ep, fd)
 	case fd.Paginate != nil:
-		val, err = r.execPaginatedFetch(ctx, env, principal, ep, fd)
+		val, err = r.execPaginatedFetch(nodeCtx, nodeEnv, principal, ep, fd)
 	default:
-		val, err = r.execSingleFetch(ctx, env, principal, ep, fd)
+		val, err = r.execSingleFetch(nodeCtx, nodeEnv, principal, ep, fd)
 	}
 	if err != nil {
-		if fd.OnError == "null" {
+		fe, recoverable := classifyFetchError(flowCtx, nodeCtx, nodeID, fd.EndpointID, err)
+		if fd.OnError == "null" && recoverable {
+			env.budget.RecordDegraded(DegradedFetch{
+				NodeID: nodeID, EndpointID: fd.EndpointID, Category: fe.Category, Reason: fe.Message,
+			})
 			return NullValue(), nil
 		}
-		return NullValue(), err
+		return NullValue(), fe
 	}
 	if len(fd.Transform) > 0 {
-		val, err = applyFetchTransform(env, val, fd.Paginate != nil, fd.Transform)
+		val, err = applyFetchTransform(nodeEnv, val, fd.Paginate != nil, fd.Transform)
 		if err != nil {
-			return NullValue(), err
+			return NullValue(), wrapRuntimeEvalErr(nodeID, err)
 		}
 	}
 	return val, nil
@@ -276,7 +294,7 @@ func (r *Runtime) execSingleFetch(ctx context.Context, env *evalEnv, principal P
 	}
 	params, err := evalWithParams(env, fd.With)
 	if err != nil {
-		return NullValue(), err
+		return NullValue(), wrapRuntimeEvalErr("fetch:"+fd.ID, err)
 	}
 	resp, err := r.transport.Invoke(ctx, TransportRequest{
 		Principal: principal,
@@ -295,7 +313,7 @@ func (r *Runtime) execSingleFetch(ctx context.Context, env *evalEnv, principal P
 func (r *Runtime) execPaginatedFetch(ctx context.Context, env *evalEnv, principal Principal, ep *EndpointSpec, fd FetchDecl) (Value, error) {
 	params, err := evalWithParams(env, fd.With)
 	if err != nil {
-		return NullValue(), err
+		return NullValue(), wrapRuntimeEvalErr("fetch:"+fd.ID, err)
 	}
 	pageSize := 50
 	if ps, ok := params["page_size"]; ok && ps.Kind == ValInt && ps.Int > 0 {
@@ -407,7 +425,7 @@ func collectBatchSlices(env *evalEnv, fd FetchDecl) ([][]Value, error) {
 func (r *Runtime) execBatchedFetch(ctx context.Context, env *evalEnv, principal Principal, ep *EndpointSpec, fd FetchDecl) (Value, error) {
 	batches, err := collectBatchSlices(env, fd)
 	if err != nil {
-		return NullValue(), err
+		return NullValue(), wrapRuntimeEvalErr("fetch:"+fd.ID, err)
 	}
 	if len(batches) == 0 {
 		return ListValue(nil), nil
@@ -434,7 +452,7 @@ func (r *Runtime) execBatchedFetch(ctx context.Context, env *evalEnv, principal 
 			bEnv.globals = bGlobals
 			params, err := evalWithParams(&bEnv, fd.With)
 			if err != nil {
-				return err
+				return wrapRuntimeEvalErr("fetch:"+fd.ID, err)
 			}
 			resp, err := r.transport.Invoke(bctx, TransportRequest{
 				Principal: principal,
@@ -466,19 +484,4 @@ func (r *Runtime) execBatchedFetch(ctx context.Context, env *evalEnv, principal 
 		return NullValue(), err
 	}
 	return ListValue(merged), nil
-}
-
-func evalWithParams(env *evalEnv, obj *ObjectLitExpr) (map[string]Value, error) {
-	out := make(map[string]Value)
-	if obj == nil {
-		return out, nil
-	}
-	for _, f := range obj.Fields {
-		v, err := env.eval(f.Val)
-		if err != nil {
-			return nil, err
-		}
-		out[f.Key] = v
-	}
-	return out, nil
 }

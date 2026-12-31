@@ -97,6 +97,7 @@ const (
 	TokLet          TokenKind = "let"
 	TokView         TokenKind = "view"
 	TokRules        TokenKind = "rules"
+	TokReturn       TokenKind = "return"
 	TokOutput       TokenKind = "output"
 	TokCommit       TokenKind = "commit"
 	TokWith         TokenKind = "with"
@@ -149,6 +150,7 @@ var keywords = map[string]TokenKind{
 	"let":            TokLet,
 	"view":           TokView,
 	"rules":          TokRules,
+	"return":         TokReturn,
 	"output":         TokOutput,
 	"commit":         TokCommit,
 	"with":           TokWith,

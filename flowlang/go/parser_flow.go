@@ -122,7 +122,13 @@ func (p *parser) parseFlowDecl(doc string, anns []AnnotationSpec) FlowDecl {
 			vdCopy := vd
 			fl.Steps = append(fl.Steps, FlowStep{Kind: "view", View: &vdCopy})
 		case TokRules:
-			fl.Rules = append(fl.Rules, p.parseRulesBlock()...)
+			rs := p.parseRulesBlock()
+			fl.Rules = append(fl.Rules, rs...)
+			fl.Steps = append(fl.Steps, FlowStep{Kind: "rules", Rules: rs})
+		case TokReturn:
+			ret := p.parseReturnStep()
+			retCopy := ret
+			fl.Steps = append(fl.Steps, FlowStep{Kind: "return", Return: &retCopy})
 		case TokOutput:
 			out := p.parseOutputDecl()
 			fl.Output = &out
@@ -134,7 +140,7 @@ func (p *parser) parseFlowDecl(doc string, anns []AnnotationSpec) FlowDecl {
 			fl.Commit = &c
 		default:
 			t := p.advance()
-			p.addErr(CodeSyntaxUnexpected, t.Span, fmt.Sprintf("unexpected token %q in flow block", t.Text), "expected inputs, fetch, parallel, let, view, rules, output, or commit")
+			p.addErr(CodeSyntaxUnexpected, t.Span, fmt.Sprintf("unexpected token %q in flow block", t.Text), "expected inputs, fetch, parallel, let, view, rules, return, output, or commit")
 		}
 	}
 	end, _ := p.expect(TokRBrace)
@@ -176,9 +182,21 @@ func (p *parser) parseFetchDecl(doc string, anns []AnnotationSpec) FetchDecl {
 		case TokTransform:
 			p.advance()
 			fd.Transform = p.parseClauseBlock()
+		case TokIdent:
+			if p.cur().Text == "timeout_ms" {
+				p.advance()
+				p.expect(TokColon)
+				fd.TimeoutMs = p.parseIntLit()
+			} else {
+				t := p.advance()
+				p.addErr(CodeSyntaxUnexpected, t.Span, fmt.Sprintf("unexpected attribute %q in fetch block", t.Text), "expected with, when, timeout_ms, on_error, paginate, for_each_batch, or transform")
+			}
 		default:
 			t := p.advance()
 			p.addErr(CodeSyntaxUnexpected, t.Span, fmt.Sprintf("unexpected attribute %q in fetch block", t.Text), "")
+		}
+		if p.cur().Kind == TokComma {
+			p.advance()
 		}
 		p.skipSep()
 	}

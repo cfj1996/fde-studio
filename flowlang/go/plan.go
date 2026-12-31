@@ -109,6 +109,7 @@ func buildPlanInputs(cf *CheckedFlow) []PlanInput {
 
 func buildPlanStages(cf *CheckedFlow) ([][]PlanCall, int, int) {
 	stages := make([][]PlanCall, 0, len(cf.stages)+1)
+	degradable := collectDegradableFetches(normalizeFlowSteps(cf.file.Flow))
 	worstRead := 0
 	for _, st := range cf.stages {
 		calls := make([]PlanCall, 0, len(st))
@@ -123,7 +124,7 @@ func buildPlanStages(cf *CheckedFlow) ([][]PlanCall, int, int) {
 			calls = append(calls, PlanCall{
 				NodeID: fd.ID, Kind: "fetch", EndpointID: fd.EndpointID,
 				Protocol: proto, Effect: eff, WorstCaseCalls: wc,
-				Concurrency: maxInt(1, batchConc(fd)), Degradable: fd.OnError == "null", Doc: fd.Doc,
+				Concurrency: maxInt(1, batchConc(fd)), Degradable: degradable[fd.ID], Doc: fd.Doc,
 			})
 		}
 		stages = append(stages, calls)

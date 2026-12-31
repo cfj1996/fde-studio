@@ -267,7 +267,7 @@ func (h *HTTPTransport) Invoke(ctx context.Context, req TransportRequest) (*Tran
 		return nil, fmt.Errorf("flowlang: response body exceeds %d bytes", limit)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("flowlang: http status %d", resp.StatusCode)
+		return nil, HTTPStatusError(resp.StatusCode, "")
 	}
 	val, err := DecodeJSONValue(raw)
 	if err != nil {

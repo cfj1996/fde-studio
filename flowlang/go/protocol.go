@@ -21,6 +21,7 @@ type ProtocolResponse struct {
 	Result      any          `json:"result,omitempty"`
 	Diagnostics []Diagnostic `json:"diagnostics,omitempty"`
 	Error       string       `json:"error,omitempty"`
+	ErrorDetail *FlowError   `json:"error_detail,omitempty"`
 }
 
 type protoParseParams struct {

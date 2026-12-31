@@ -108,8 +108,9 @@ flow <flow_name> {
 
   fetch <id> = <endpoint_id> {           // 默认按书写顺序串行执行（所见即所得）
     with { <param>: <expr>, ... }        // 传给端点的入参
-    when: <bool_expr>                    // 可选：条件跳过
-    on_error: fail | null                // 可选：失败降级策略（默认 fail）
+    when: <bool_expr>                    // 可选：条件跳过（结果为 null，静态类型 T?）
+    timeout_ms: 1500                     // 可选：单节点总超时（毫秒，受 MaxWallTime 钳制）
+    on_error: fail | null                // 可选：仅降级可恢复故障（5xx/429/404/超时）为 null，绝不吞 401/403/400/预算超限/取消
     paginate { max_pages: 10 }           // 可选：有界分页（必须设上限）
     for_each_batch {                     // 可选：有界批量拉取（from 支持前序 fetch / view / let 列表）
       from: <upstream_list_id>
@@ -126,9 +127,10 @@ flow <flow_name> {
   parallel {                             // 显式并发块：块内只读 fetch 并发执行，禁止同级互相引用
     concurrency: 3                       // 可选：最大并发度上限（0 表示按分支数并发）
     timeout_ms: 2000                     // 可选：并行块整体超时（毫秒）
-    on_error: fail_fast | settle         // 可选：fail_fast 立即取消其余分支（默认）；settle 失败分支降级为 null（类型自动变为 T?）
+    min_ok: 2                            // 可选：满 K 个非空成功立即取消其余分支推进（竞速 min_ok: 1 / 法定人数 min_ok: K；分支全标 T?）
+    on_error: fail_fast | settle         // 可选：fail_fast 下支持强弱混排（单分支设 on_error: null 降级不打断整组）；settle 全部容错（不可与 min_ok 混用）
     fetch <id_a> = <ep_a> { with { ... } }
-    fetch <id_b> = <ep_b> { with { ... } }
+    fetch <id_b> = <ep_b> { with { ... }, timeout_ms: 500, on_error: null }
   }
 
   let <id> = <expr>                      // 形式 A：单值中间绑定（零 I/O）
@@ -141,14 +143,18 @@ flow <flow_name> {
     <clauses...>
   }
 
-  rules {                                // 写前全量护栏校验（收集全部违规，失败则 0 写）
+  rules {                                // 有序业务护栏步骤：可放在任意步骤间就地短路拦截（Status="blocked"，0 写），通过后对 x != null 自动静态非空窄化
     <rule_id>: {
       check: <bool_expr>
       message: <string_expr>
     }
   }
 
-  output { <key>: <expr>, ... }          // 形式 A：组合对象输出
+  return when <bool_expr> {              // 有序正常早退步骤（如幂等已退款）：Status="ok", EarlyExit=true, 0 写；输出结构与主 output 统一且强制过污点审计
+    <key>: <expr>, ...
+  }
+
+  output { <key>: <expr>, ... }          // 形式 A：组合对象输出（含 commit 时可访问 commit.output）
   // 或 output <source_id> { <clauses...> }  // 形式 B：直接对源执行子句输出
 
   commit {                               // 可选：唯一写提交边界（强制经 CommitGate + 两阶段审计）
@@ -159,7 +165,10 @@ flow <flow_name> {
 }
 ```
 
-> **执行顺序（所见即所得）**：`flow` 内的 `fetch`、`parallel`、`let`、`view` **严格按从上到下的声明顺序依次执行**，天然保护脆弱的传统 ERP/CRM 接口不被意外打并发。仅当显式包裹在 `parallel { ... }` 块内时，其中的只读 `fetch` 才会并发执行，并受 `concurrency` / `timeout_ms` / `on_error` 治理。
+> **执行顺序与错误退出模型（所见即所得）**：
+> - `flow` 内的 `fetch`、`parallel`、`let`、`view`、`rules`、`return when` **严格按从上到下的声明顺序依次执行**，天然保护脆弱的传统 ERP/CRM 接口不被意外打并发。
+> - **Fatal vs Recoverable 硬隔离**：预算超限（`BudgetExceededError`）、外层请求取消 / 总墙钟超时、认证失效（HTTP 401/403）、契约拒收（HTTP 400/422）与表达式求值错误均属 **Fatal**，任何 `on_error: null` / `settle` 绝不允许吞噬；每次可恢复降级都会记录在 `ExecutionTrace.DegradedFetches` 中。
+> - **0 写早退保证**：任意阶段 `rules` 不通过返回 `Status: "blocked"`，命中 `return when` 返回 `Status: "ok", EarlyExit: true`，均立刻短路后续步骤并保证 **0 写**（`Run` 与 `DryRun` 行为 100% 一致）。
 
 ### 5.1 视图与变换子句（Clauses）
 

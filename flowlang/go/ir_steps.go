@@ -3,16 +3,24 @@ package flowlang
 import "fmt"
 
 type irStep struct {
-	Kind     string      `json:"kind"` // "fetch" | "parallel" | "let" | "view"
+	Kind     string      `json:"kind"` // "fetch" | "parallel" | "let" | "view" | "rules" | "return"
 	Fetch    *irFetch    `json:"fetch,omitempty"`
 	Parallel *irParallel `json:"parallel,omitempty"`
 	Let      *irLet      `json:"let,omitempty"`
 	View     *irView     `json:"view,omitempty"`
+	Rules    []irRule    `json:"rules,omitempty"`
+	Return   *irReturn   `json:"return,omitempty"`
+}
+
+type irReturn struct {
+	When  any `json:"when"`
+	Value any `json:"value"`
 }
 
 type irParallel struct {
 	Concurrency int       `json:"concurrency,omitempty"`
 	TimeoutMs   int       `json:"timeout_ms,omitempty"`
+	MinOK       int       `json:"min_ok,omitempty"`
 	OnError     string    `json:"on_error,omitempty"`
 	Fetches     []irFetch `json:"fetches"`
 }
@@ -33,14 +41,20 @@ func hasExtendedSteps(fl *FlowDecl) bool {
 		return false
 	}
 	seenView := false
+	seenRules := false
 	for _, st := range fl.Steps {
 		switch st.Kind {
-		case "parallel", "let":
+		case "parallel", "let", "return":
 			return true
 		case "view":
+			if seenRules {
+				return true
+			}
 			seenView = true
+		case "rules":
+			seenRules = true
 		case "fetch":
-			if seenView {
+			if seenView || seenRules {
 				return true
 			}
 		}
@@ -67,6 +81,7 @@ func buildIRSteps(fl *FlowDecl) []irStep {
 					Parallel: &irParallel{
 						Concurrency: st.Parallel.Concurrency,
 						TimeoutMs:   st.Parallel.TimeoutMs,
+						MinOK:       st.Parallel.MinOK,
 						OnError:     st.Parallel.OnError,
 						Fetches:     buildIRFetches(st.Parallel.Fetches),
 					},
@@ -87,6 +102,17 @@ func buildIRSteps(fl *FlowDecl) []irStep {
 			if st.View != nil {
 				v := buildIRViews([]ViewDecl{*st.View})[0]
 				out = append(out, irStep{Kind: "view", View: &v})
+			}
+		case "rules":
+			if len(st.Rules) > 0 {
+				out = append(out, irStep{Kind: "rules", Rules: buildIRRules(st.Rules)})
+			}
+		case "return":
+			if st.Return != nil {
+				out = append(out, irStep{
+					Kind:   "return",
+					Return: &irReturn{When: exprToIR(st.Return.When), Value: exprToIR(st.Return.Value)},
+				})
 			}
 		}
 	}
@@ -121,6 +147,7 @@ func irStepsToFlowSteps(steps []irStep) ([]FlowStep, error) {
 			pd := ParallelDecl{
 				Concurrency: st.Parallel.Concurrency,
 				TimeoutMs:   st.Parallel.TimeoutMs,
+				MinOK:       st.Parallel.MinOK,
 				OnError:     st.Parallel.OnError,
 				Fetches:     fds,
 			}
@@ -144,6 +171,25 @@ func irStepsToFlowSteps(steps []irStep) ([]FlowStep, error) {
 			}
 			vd := vds[0]
 			out = append(out, FlowStep{Kind: "view", View: &vd})
+		case "rules":
+			rds, err := irRulesToDecls(st.Rules)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, FlowStep{Kind: "rules", Rules: rds})
+		case "return":
+			if st.Return == nil {
+				continue
+			}
+			wh, err := irToExpr(st.Return.When)
+			if err != nil {
+				return nil, err
+			}
+			val, err := irToExpr(st.Return.Value)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, FlowStep{Kind: "return", Return: &ReturnStep{When: wh, Value: val}})
 		default:
 			return nil, fmt.Errorf("flowlang: unknown FlowIR step kind %q", st.Kind)
 		}

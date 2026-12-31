@@ -44,20 +44,25 @@ flow my_flow {
     page_size: int = 50
   }
 
-  // Steps (fetch / parallel / let / view) run strictly top-to-bottom.
+  // Steps (fetch / parallel / let / view / rules / return when) run strictly top-to-bottom.
   // Use parallel { ... } to run independent read fetches concurrently:
   parallel {
     concurrency: 2                  // optional cap
     timeout_ms: 2000                // optional block timeout
-    on_error: fail_fast             // fail_fast (default) | settle (marks branches T?)
+    // min_ok: 2                    // optional quorum/race (1..N); marks branches T?, cancels rest on hit
+    on_error: fail_fast             // fail_fast (default, supports strong/weak mix) | settle (marks branches T?)
     fetch orders = erp.orders.list {
       with { status: "paid", page_size: input.page_size }
       when: input.page_size > 0      // optional
-      on_error: fail                 // fail | null
+      timeout_ms: 1500               // optional single-node timeout
+      on_error: fail                 // fail | null (never swallows 401/403/400/budget/cancel!)
       paginate { max_pages: 10 }     // bounded!
     }
-    fetch stores = erp.stores.all { with {} }
+    fetch stores = erp.stores.all { with {}, timeout_ms: 500, on_error: null } // weak branch
   }
+
+  // Staged rules short-circuit immediately (Status="blocked", 0 writes) & auto-narrow `x != null`!
+  // Normal early exit: `return when size(orders.items) == 0 { items: [], total: 0 }` (0 writes, taint-checked)
 
   // Scoped sequential summary (inner fields can reference earlier fields; outer sees only `summary`):
   let summary {
@@ -98,11 +103,11 @@ flow my_flow {
     take input.page_size
   }
 
-  rules {                          // optional; collects ALL violations, 0 writes on failure
+  rules {                          // optional; collects ALL violations in block, 0 writes on failure
     non_empty: { check: size(enriched) > 0, message: "No matching orders" }
   }
 
-  output {                         // or: output enriched { select { ... } }
+  output {                         // or: output enriched { select { ... } } (commit.output available after commit)
     items: enriched
     total: orders.total
   }

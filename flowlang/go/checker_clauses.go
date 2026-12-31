@@ -19,6 +19,9 @@ func (fc *flowChecker) baseFlowVars() StaticEnv {
 	for k, t := range fc.letTypes {
 		vars[k] = t
 	}
+	if fc.commitType != nil {
+		vars["commit"] = fc.commitType
+	}
 	return vars
 }
 
@@ -49,6 +52,9 @@ func (fc *flowChecker) checkFetch(fd FetchDecl) {
 		wt := fc.inferExpr(fd.When, scope)
 		fc.requireBool(fd.When.GetSpan(), wt, "fetch.when")
 		scope = scope.withNarrowed(extractNonNullWhenTrue(fd.When))
+	}
+	if fd.TimeoutMs < 0 {
+		fc.diags = append(fc.diags, newErrorDiag(CodeBudgetUnbounded, fd.Span, fmt.Sprintf("fetch %q timeout_ms must be >= 0, got %d", fd.ID, fd.TimeoutMs), ""))
 	}
 	if fd.OnError != "" && fd.OnError != "fail" && fd.OnError != "null" {
 		fc.diags = append(fc.diags, newErrorDiag(CodeTypeMismatch, fd.Span, fmt.Sprintf("invalid fetch on_error %q (expected fail or null)", fd.OnError), ""))

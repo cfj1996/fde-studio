@@ -50,11 +50,18 @@ type flowChecker struct {
 	fetchTypes      map[string]*Type
 	viewTypes       map[string]*Type
 	letTypes        map[string]*Type
+	commitType      *Type
 	usedEndpoints   map[string]*EndpointSpec
 	usedExternFuncs map[string]FuncManifest
 	usedFeatures    map[string]bool
 	taintTraces     []TaintTrace
+	earlyReturns    []earlyReturnSpec
 	diags           []Diagnostic
+}
+
+type earlyReturnSpec struct {
+	typ  *Type
+	span Span
 }
 
 // CheckFlow performs complete zero-network syntax/semantic/type/security validation on file.
@@ -110,14 +117,18 @@ func newFlowChecker(file *FlowFile, cat EndpointCatalog, policy CheckPolicy, bui
 
 func (fc *flowChecker) checkFlowBody(steps []FlowStep, stages [][]FetchDecl) *Type {
 	fc.checkOrderedSteps(steps)
-	for _, rd := range fc.file.Flow.Rules {
-		fc.checkRule(rd)
-	}
 	var outType *Type = NullType()
 	if fc.file.Flow.Commit != nil {
 		fc.checkCommit(fc.file.Flow.Commit)
 		if ep, ok := fc.catalog.LookupEndpoint(fc.file.Flow.Commit.EndpointID); ok && ep.Output != nil {
 			outType = ep.Output.Clone()
+			cOut := ep.Output.Clone()
+			if fc.file.Flow.Commit.When != nil {
+				cOut = cOut.AsNullable()
+			}
+			fc.commitType = NewObjectType("CommitResult", map[string]FieldSpec{
+				"output": {Type: cOut, Optional: cOut.Nullable},
+			})
 		}
 	}
 	if fc.file.Flow.Output != nil {
@@ -125,6 +136,7 @@ func (fc *flowChecker) checkFlowBody(steps []FlowStep, stages [][]FetchDecl) *Ty
 	}
 	fc.checkWorstCaseBudget(stages)
 	fc.auditOutputSensitivity(outType, fc.file.Flow.Span)
+	outType = fc.unifyEarlyReturns(outType)
 	return outType
 }
 
@@ -294,6 +306,10 @@ func (fc *flowChecker) checkASTBudget() {
 			for _, lf := range st.Let.Fields {
 				visit(lf.Val)
 			}
+		}
+		if st.Kind == "return" && st.Return != nil {
+			visit(st.Return.When)
+			visit(st.Return.Value)
 		}
 	}
 	for _, r := range fl.Rules {

@@ -35,6 +35,8 @@ type ExecutionBudget struct {
 
 	truncMu   sync.Mutex
 	truncated []string
+	degraded  []DegradedFetch
+	frozen    bool
 }
 
 // NewExecutionBudget creates a concurrency-safe budget enforcing compile-time and runtime limits.
@@ -120,12 +122,38 @@ func (b *ExecutionBudget) RecordTruncation(nodeID string) {
 	}
 	b.truncMu.Lock()
 	defer b.truncMu.Unlock()
+	if b.frozen {
+		return
+	}
 	for _, existing := range b.truncated {
 		if existing == nodeID {
 			return
 		}
 	}
 	b.truncated = append(b.truncated, nodeID)
+}
+
+// RecordDegraded records a recoverable fetch degradation (on_error: null / settle / min_ok cancel).
+func (b *ExecutionBudget) RecordDegraded(d DegradedFetch) {
+	if b == nil || d.NodeID == "" {
+		return
+	}
+	b.truncMu.Lock()
+	defer b.truncMu.Unlock()
+	if b.frozen {
+		return
+	}
+	b.degraded = append(b.degraded, d)
+}
+
+// FreezeTrace locks trace slices against late writes from detached canceled min_ok goroutines.
+func (b *ExecutionBudget) FreezeTrace() {
+	if b == nil {
+		return
+	}
+	b.truncMu.Lock()
+	b.frozen = true
+	b.truncMu.Unlock()
 }
 
 // TruncatedFetches returns a sorted copy of fetch node IDs that truncated data.
@@ -141,6 +169,22 @@ func (b *ExecutionBudget) TruncatedFetches() []string {
 	out := make([]string, len(b.truncated))
 	copy(out, b.truncated)
 	sort.Strings(out)
+	return out
+}
+
+// DegradedFetches returns a deterministic copy of recorded degraded fetches.
+func (b *ExecutionBudget) DegradedFetches() []DegradedFetch {
+	if b == nil {
+		return nil
+	}
+	b.truncMu.Lock()
+	defer b.truncMu.Unlock()
+	if len(b.degraded) == 0 {
+		return nil
+	}
+	out := make([]DegradedFetch, len(b.degraded))
+	copy(out, b.degraded)
+	sort.Slice(out, func(i, j int) bool { return out[i].NodeID < out[j].NodeID })
 	return out
 }
 

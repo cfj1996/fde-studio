@@ -36,9 +36,13 @@ Whenever you create, edit, review, or debug **`.api`**, **`.flow`**, or **FlowLa
 7. **Money precision**:
    - Always use `decimal` (or integer fen + `decimal` conversion) for prices and amounts; never rely on binary float rounding.
 8. **Explicit concurrency (`parallel`) & scoped aggregation (`let`)**:
-   - Top-level steps (`fetch`, `parallel`, `let`, `view`) execute **strictly sequentially from top to bottom** (WYSIWYG).
-   - Wrap independent read-only `fetch` nodes in `parallel { concurrency: 3; timeout_ms: 2000; on_error: fail_fast | settle; fetch ... }` when concurrency is desired; sibling branches inside `parallel` cannot reference each other, and `on_error: settle` marks branch results as nullable `T?`.
-   - Use `let x = expr` or scoped sequential `let summary { a: ..., b: a + 1 }` to compute intermediate aggregates before passing values into subsequent `fetch`, `view`, `rules`, `commit`, or `output`.
+   - Top-level steps (`fetch`, `parallel`, `let`, `view`, `rules`, `return when`) execute **strictly sequentially from top to bottom** (WYSIWYG).
+   - Wrap independent read-only `fetch` nodes in `parallel { concurrency: 3; timeout_ms: 2000; min_ok: 2; on_error: fail_fast | settle; fetch ... }` when concurrency is desired; sibling branches cannot reference each other. Under default `fail_fast`, mark optional branches `on_error: null` for strong/weak mixing; `min_ok: k` cancels remaining branches once `k` non-null results succeed (and marks all branches `T?`; cannot combine with `settle` or branch `on_error: null`).
+   - Use `let x = expr` or scoped sequential `let summary { a: ..., b: a + 1 }` for intermediate calculations.
+9. **Resilience & 0-write early exit (NO `try`/`catch`/`guard`/`stop`)**:
+   - Single `fetch` supports `timeout_ms: <int>` and `on_error: fail | null` (degrades ONLY recoverable 5xx/429/404/timeout errors and logs `Trace.DegradedFetches`; NEVER swallows Fatal 401/403/400/budget/cancel).
+   - Place `rules { ... }` at any step to short-circuit with `Status="blocked"` (0 writes) and auto-narrow `x != null` for subsequent steps.
+   - Use `return when <cond> { ... }` for normal business early exit (`Status="ok", EarlyExit=true`, 0 writes); its fields must unify with `output` and pass `@pii`/`@confidential` taint checks.
 
 ---
 

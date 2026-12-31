@@ -131,8 +131,8 @@ func (e *CELEvaluator) Eval(ctx context.Context, rawExpr string, vars map[string
 		if evalErr := evalCtx.Err(); evalErr != nil {
 			return nil, fmt.Errorf("engine: eval timed out after %s: %w", e.timeout, evalErr)
 		}
-		lowerErr := strings.ToLower(err.Error())
-		if strings.Contains(lowerErr, "step budget") || strings.Contains(lowerErr, "eval_steps") {
+		var budgetErr *flowlang.BudgetExceededError
+		if errors.As(err, &budgetErr) && budgetErr.Resource == "eval_steps" {
 			return nil, fmt.Errorf("engine: eval cost/step limit exceeded: %w", err)
 		}
 		return nil, fmt.Errorf("engine: eval: %w", err)

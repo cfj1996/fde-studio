@@ -67,6 +67,7 @@ type irFetch struct {
 	EndpointID   string `json:"endpoint_id"`
 	With         any    `json:"with,omitempty"`
 	When         any    `json:"when,omitempty"`
+	TimeoutMs    int    `json:"timeout_ms,omitempty"`
 	OnError      string `json:"on_error,omitempty"`
 	MaxPages     int    `json:"max_pages,omitempty"`
 	ForEachBatch any    `json:"for_each_batch,omitempty"`
@@ -173,6 +174,7 @@ func buildIRFetches(fetches []FetchDecl) []irFetch {
 			EndpointID: fd.EndpointID,
 			With:       exprToIR(fd.With),
 			When:       exprToIR(fd.When),
+			TimeoutMs:  fd.TimeoutMs,
 			OnError:    fd.OnError,
 			Transform:  clausesToIR(fd.Transform),
 		}

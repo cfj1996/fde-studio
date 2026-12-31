@@ -50,8 +50,10 @@ func (p *parser) parseParallelAttr(pd *ParallelDecl) {
 		pd.Concurrency = p.parseIntLit()
 	case "timeout_ms":
 		pd.TimeoutMs = p.parseIntLit()
+	case "min_ok":
+		pd.MinOK = p.parseIntLit()
 	default:
-		p.addErr(CodeSyntaxUnexpected, k.Span, fmt.Sprintf("unknown parallel option %q", k.Text), "expected concurrency, timeout_ms, or on_error")
+		p.addErr(CodeSyntaxUnexpected, k.Span, fmt.Sprintf("unknown parallel option %q", k.Text), "expected concurrency, timeout_ms, min_ok, or on_error")
 		p.parseExpr(1)
 	}
 }
@@ -73,4 +75,26 @@ func (p *parser) parseLetDecl(doc string, anns []AnnotationSpec) LetDecl {
 	ld.Expr = expr
 	ld.Span = MergeSpan(start.Span, spanOf(expr, idTok.Span))
 	return ld
+}
+
+func (p *parser) parseReturnStep() ReturnStep {
+	start := p.advance() // return
+	p.expect(TokWhen)
+	cond := p.parseExpr(1)
+	p.skipSep()
+	var val Expr
+	if p.cur().Kind == TokLBrace {
+		val = p.parseObjectLit()
+	} else {
+		if p.cur().Kind == TokColon {
+			p.advance()
+			p.skipSep()
+		}
+		val = p.parseExpr(1)
+	}
+	return ReturnStep{
+		When:  cond,
+		Value: val,
+		Span:  MergeSpan(start.Span, spanOf(val, spanOf(cond, start.Span))),
+	}
 }

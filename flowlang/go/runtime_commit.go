@@ -2,7 +2,6 @@ package flowlang
 
 import (
 	"context"
-	"errors"
 	"fmt"
 )
 
@@ -23,7 +22,11 @@ func (r *Runtime) execCommit(ctx context.Context, env *evalEnv, flow *CompiledFl
 		return nil, err
 	}
 	if r.commitGate == nil {
-		return nil, errors.New("flowlang: commit blocked fail-closed (no CommitGate configured)")
+		return nil, &FlowError{
+			Code: "E_RT_COMMIT_DENIED", Category: ErrCatCommitDenied,
+			Message: "flowlang: commit blocked fail-closed (no CommitGate configured)",
+			NodeID:  "commit", EndpointID: cd.EndpointID, Certainty: "definite",
+		}
 	}
 	gateErr := r.commitGate.AuthorizeCommit(ctx, CommitGateRequest{
 		Principal:  req.Principal,
@@ -38,14 +41,22 @@ func (r *Runtime) execCommit(ctx context.Context, env *evalEnv, flow *CompiledFl
 			Phase: "write_intent", Principal: req.Principal, FlowName: flow.file.Flow.Name,
 			IRDigest: flow.digest, EndpointID: cd.EndpointID, Status: "denied", Error: gateErr.Error(), Timestamp: r.now().UTC(),
 		})
-		return nil, fmt.Errorf("flowlang: commit denied by CommitGate: %w", gateErr)
+		return nil, &FlowError{
+			Code: "E_RT_COMMIT_DENIED", Category: ErrCatCommitDenied,
+			Message: fmt.Sprintf("flowlang: commit denied by CommitGate: %v", gateErr),
+			NodeID:  "commit", EndpointID: cd.EndpointID, Certainty: "definite", Cause: gateErr,
+		}
 	}
 	if r.auditSink != nil {
 		if err := r.auditSink.Record(ctx, AuditEvent{
 			Phase: "write_intent", Principal: req.Principal, FlowName: flow.file.Flow.Name,
 			IRDigest: flow.digest, EndpointID: cd.EndpointID, Status: "pending", Timestamp: r.now().UTC(),
 		}); err != nil {
-			return nil, fmt.Errorf("flowlang: write_intent audit failed (fail-closed): %w", err)
+			return nil, &FlowError{
+				Code: "E_RT_COMMIT_DENIED", Category: ErrCatCommitDenied,
+				Message: fmt.Sprintf("flowlang: write_intent audit failed (fail-closed): %v", err),
+				NodeID:  "commit", EndpointID: cd.EndpointID, Certainty: "definite", Cause: err,
+			}
 		}
 	}
 	if err := env.budget.ChargeWriteCall(); err != nil {
@@ -61,7 +72,7 @@ func (r *Runtime) execCommit(ctx context.Context, env *evalEnv, flow *CompiledFl
 			Phase: "write_result", Principal: req.Principal, FlowName: flow.file.Flow.Name,
 			IRDigest: flow.digest, EndpointID: cd.EndpointID, Status: "failed", Error: err.Error(), Timestamp: r.now().UTC(),
 		})
-		return nil, err
+		return nil, classifyCommitTransportError(cd.EndpointID, err)
 	}
 	r.recordAuditBestEffort(ctx, AuditEvent{
 		Phase: "write_result", Principal: req.Principal, FlowName: flow.file.Flow.Name,

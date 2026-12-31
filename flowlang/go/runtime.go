@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 )
 
@@ -34,34 +33,45 @@ type CommitOutcome struct {
 	Output     Value  `json:"output"`
 }
 
-// ExecutionTrace captures runtime timing, truncation markers, and budget usage.
+// ExecutionTrace captures runtime timing, truncation/degradation markers, and budget usage.
 type ExecutionTrace struct {
-	DurationMS       int64          `json:"duration_ms"`
-	Budget           BudgetSnapshot `json:"budget"`
-	TruncatedFetches []string       `json:"truncated_fetches,omitempty"`
+	DurationMS       int64           `json:"duration_ms"`
+	Budget           BudgetSnapshot  `json:"budget"`
+	TruncatedFetches []string        `json:"truncated_fetches,omitempty"`
+	DegradedFetches  []DegradedFetch `json:"degraded_fetches,omitempty"`
 }
 
 func (r *Runtime) buildTrace(start time.Time, budget *ExecutionBudget) ExecutionTrace {
+	budget.FreezeTrace()
 	return ExecutionTrace{
 		DurationMS:       r.now().Sub(start).Milliseconds(),
 		Budget:           budget.Snapshot(),
 		TruncatedFetches: budget.TruncatedFetches(),
+		DegradedFetches:  budget.DegradedFetches(),
 	}
 }
 
 // RunResult is returned by Runtime.Run.
 type RunResult struct {
+	Status         RunStatus       `json:"status"`
+	EarlyExit      bool            `json:"early_exit,omitempty"`
+	StoppedAt      string          `json:"stopped_at,omitempty"`
 	Output         Value           `json:"output"`
 	RuleViolations []RuleViolation `json:"rule_violations,omitempty"`
 	CommitOutcome  *CommitOutcome  `json:"commit_outcome,omitempty"`
+	Error          *FlowError      `json:"error,omitempty"`
 	Trace          ExecutionTrace  `json:"trace"`
 }
 
 // DryRunResult is returned by Runtime.DryRun with guaranteed zero write invocations.
 type DryRunResult struct {
+	Status         RunStatus       `json:"status"`
+	EarlyExit      bool            `json:"early_exit,omitempty"`
+	StoppedAt      string          `json:"stopped_at,omitempty"`
 	Output         Value           `json:"output"`
 	RuleViolations []RuleViolation `json:"rule_violations,omitempty"`
 	PlannedCommit  *PlannedCommit  `json:"planned_commit,omitempty"`
+	Error          *FlowError      `json:"error,omitempty"`
 	Trace          ExecutionTrace  `json:"trace"`
 }
 
@@ -107,21 +117,32 @@ func (r *Runtime) Run(ctx context.Context, flow *CompiledFlow, req RunRequest) (
 	runCtx, cancel := context.WithTimeout(ensureCtx(ctx), r.limits.MaxWallTime)
 	defer cancel()
 
-	env, budget, violations, err := r.prepareFlowState(runCtx, flow, req)
+	env, budget, out, err := r.prepareFlowState(runCtx, flow, req)
 	if err != nil {
-		return nil, err
+		fe := classifyFlowError(runCtx, err)
+		return &RunResult{Status: StatusFailed, Error: fe, Trace: r.buildTrace(start, budget)}, fe
 	}
-	res := &RunResult{RuleViolations: violations}
-	if len(violations) > 0 {
-		res.Trace = r.buildTrace(start, budget)
-		return res, nil
+	if len(out.violations) > 0 {
+		return &RunResult{
+			Status: StatusBlocked, StoppedAt: out.stoppedAt,
+			RuleViolations: out.violations, Trace: r.buildTrace(start, budget),
+		}, nil
+	}
+	if out.earlyExit {
+		return &RunResult{
+			Status: StatusOK, EarlyExit: true, StoppedAt: out.stoppedAt,
+			Output: out.output, Trace: r.buildTrace(start, budget),
+		}, nil
 	}
 
+	res := &RunResult{Status: StatusOK}
 	fl := flow.file.Flow
 	if fl.Commit != nil {
 		outcome, err := r.execCommit(runCtx, env, flow, req, fl.Commit)
 		if err != nil {
-			return nil, err
+			fe := classifyFlowError(runCtx, err)
+			res.Status, res.Error, res.Trace = StatusFailed, fe, r.buildTrace(start, budget)
+			return res, fe
 		}
 		res.CommitOutcome = outcome
 		if outcome != nil {
@@ -131,7 +152,9 @@ func (r *Runtime) Run(ctx context.Context, flow *CompiledFlow, req RunRequest) (
 	if fl.Output != nil {
 		outVal, err := r.execOutput(env, fl.Output)
 		if err != nil {
-			return nil, err
+			fe := classifyFlowError(runCtx, err)
+			res.Status, res.Error, res.Trace = StatusFailed, fe, r.buildTrace(start, budget)
+			return res, fe
 		}
 		res.Output = outVal
 	} else if res.CommitOutcome != nil {
@@ -153,29 +176,49 @@ func (r *Runtime) DryRun(ctx context.Context, flow *CompiledFlow, req RunRequest
 	runCtx, cancel := context.WithTimeout(ensureCtx(ctx), r.limits.MaxWallTime)
 	defer cancel()
 
-	env, budget, violations, err := r.prepareFlowState(runCtx, flow, req)
+	env, budget, out, err := r.prepareFlowState(runCtx, flow, req)
 	if err != nil {
-		return nil, err
+		fe := classifyFlowError(runCtx, err)
+		return &DryRunResult{Status: StatusFailed, Error: fe, Trace: r.buildTrace(start, budget)}, fe
 	}
-	res := &DryRunResult{RuleViolations: violations}
+	if len(out.violations) > 0 {
+		return &DryRunResult{
+			Status: StatusBlocked, StoppedAt: out.stoppedAt,
+			RuleViolations: out.violations, Trace: r.buildTrace(start, budget),
+		}, nil
+	}
+	if out.earlyExit {
+		return &DryRunResult{
+			Status: StatusOK, EarlyExit: true, StoppedAt: out.stoppedAt,
+			Output: out.output, Trace: r.buildTrace(start, budget),
+		}, nil
+	}
+
+	res := &DryRunResult{Status: StatusOK}
 	fl := flow.file.Flow
-	if len(violations) == 0 && fl.Commit != nil {
+	if fl.Commit != nil {
 		shouldCommit, err := evalOptionalBool(env, fl.Commit.When, true)
 		if err != nil {
-			return nil, err
+			fe := classifyFlowError(runCtx, err)
+			res.Status, res.Error, res.Trace = StatusFailed, fe, r.buildTrace(start, budget)
+			return res, fe
 		}
 		if shouldCommit {
 			payload, err := evalWithParams(env, fl.Commit.With)
 			if err != nil {
-				return nil, err
+				fe := classifyFlowError(runCtx, err)
+				res.Status, res.Error, res.Trace = StatusFailed, fe, r.buildTrace(start, budget)
+				return res, fe
 			}
 			res.PlannedCommit = &PlannedCommit{EndpointID: fl.Commit.EndpointID, Payload: payload}
 		}
 	}
-	if len(violations) == 0 && fl.Output != nil && fl.Commit == nil {
+	if fl.Output != nil && fl.Commit == nil {
 		outVal, err := r.execOutput(env, fl.Output)
 		if err != nil {
-			return nil, err
+			fe := classifyFlowError(runCtx, err)
+			res.Status, res.Error, res.Trace = StatusFailed, fe, r.buildTrace(start, budget)
+			return res, fe
 		}
 		res.Output = outVal
 	}
@@ -217,7 +260,7 @@ func (r *Runtime) EvalExpr(ctx context.Context, expr *CompiledExpr, vars map[str
 	return env.eval(expr.expr)
 }
 
-func (r *Runtime) prepareFlowState(ctx context.Context, flow *CompiledFlow, req RunRequest) (*evalEnv, *ExecutionBudget, []RuleViolation, error) {
+func (r *Runtime) prepareFlowState(ctx context.Context, flow *CompiledFlow, req RunRequest) (*evalEnv, *ExecutionBudget, stepOutcome, error) {
 	budget := NewExecutionBudget(flow.policy.MaxReadCalls, flow.policy.MaxWriteCalls, r.limits)
 	env := &evalEnv{
 		ctx:      ctx,
@@ -232,58 +275,17 @@ func (r *Runtime) prepareFlowState(ctx context.Context, flow *CompiledFlow, req 
 	}
 	inputMap, err := r.bindAndValidateInputs(env, flow, req.Inputs)
 	if err != nil {
-		return nil, budget, nil, err
+		return nil, budget, stepOutcome{}, err
 	}
 	env.globals["input"] = MapValue(inputMap)
 	fetchBag := make(map[string]Value, len(flow.file.Flow.Fetches))
 	env.globals["fetch"] = MapValue(fetchBag)
 
-	if err := r.execFlowSteps(ctx, env, req.Principal, flow.catalog, flow.file.Flow, fetchBag); err != nil {
-		return nil, budget, nil, err
-	}
-	violations, err := evalAllRules(env, flow.file.Flow.Rules)
+	out, err := r.execFlowSteps(ctx, env, req.Principal, flow.catalog, flow.file.Flow, fetchBag)
 	if err != nil {
-		return nil, budget, nil, err
+		return nil, budget, stepOutcome{}, err
 	}
-	return env, budget, violations, nil
-}
-
-func (r *Runtime) runFetchStage(ctx context.Context, env *evalEnv, principal Principal, cat EndpointCatalog, stage []FetchDecl, fetchBag map[string]Value) error {
-	if len(stage) == 1 {
-		val, err := r.execFetchNode(ctx, env, principal, cat, stage[0])
-		if err != nil {
-			return err
-		}
-		env.globals[stage[0].ID] = val
-		fetchBag[stage[0].ID] = val
-		return nil
-	}
-	var mu sync.Mutex
-	stageResults := make(map[string]Value, len(stage))
-	cg := newCancelGroup(ctx, len(stage))
-	for _, fd := range stage {
-		decl := fd
-		cg.Go(func(sctx context.Context) error {
-			fEnv := *env
-			fEnv.ctx = sctx
-			val, err := r.execFetchNode(sctx, &fEnv, principal, cat, decl)
-			if err != nil {
-				return err
-			}
-			mu.Lock()
-			stageResults[decl.ID] = val
-			mu.Unlock()
-			return nil
-		})
-	}
-	if err := cg.Wait(); err != nil {
-		return err
-	}
-	for k, v := range stageResults {
-		env.globals[k] = v
-		fetchBag[k] = v
-	}
-	return nil
+	return env, budget, out, nil
 }
 
 func (r *Runtime) execOutput(env *evalEnv, out *OutputDecl) (Value, error) {
@@ -303,4 +305,19 @@ func (r *Runtime) execOutput(env *evalEnv, out *OutputDecl) (Value, error) {
 		return NullValue(), err
 	}
 	return ListValue(resRows), nil
+}
+
+func evalWithParams(env *evalEnv, obj *ObjectLitExpr) (map[string]Value, error) {
+	out := make(map[string]Value)
+	if obj == nil {
+		return out, nil
+	}
+	for _, f := range obj.Fields {
+		v, err := env.eval(f.Val)
+		if err != nil {
+			return nil, err
+		}
+		out[f.Key] = v
+	}
+	return out, nil
 }

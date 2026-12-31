@@ -133,19 +133,29 @@ type FlowDecl struct {
 	Span        Span
 }
 
-// FlowStep represents one ordered step in a flow body: fetch, parallel, let, or view.
+// FlowStep represents one ordered step in a flow body: fetch, parallel, let, view, rules, or return.
 type FlowStep struct {
-	Kind     string // "fetch" | "parallel" | "let" | "view"
+	Kind     string // "fetch" | "parallel" | "let" | "view" | "rules" | "return"
 	Fetch    *FetchDecl
 	Parallel *ParallelDecl
 	Let      *LetDecl
 	View     *ViewDecl
+	Rules    []RuleDecl
+	Return   *ReturnStep
 }
 
-// ParallelDecl declares an explicit concurrent fetch group with bounded concurrency, timeout, and error mode.
+// ReturnStep declares a conditional early exit returning an isomorphic output expression (zero writes).
+type ReturnStep struct {
+	When  Expr
+	Value Expr
+	Span  Span
+}
+
+// ParallelDecl declares an explicit concurrent fetch group with bounded concurrency, timeout, min_ok, and error mode.
 type ParallelDecl struct {
 	Concurrency int
 	TimeoutMs   int
+	MinOK       int
 	OnError     string // "" | "fail_fast" | "settle"
 	Fetches     []FetchDecl
 	Doc         string
@@ -169,6 +179,7 @@ type FetchDecl struct {
 	EndpointID   string
 	With         *ObjectLitExpr
 	When         Expr
+	TimeoutMs    int
 	OnError      string // "" | "fail" | "null"
 	Paginate     *PaginateDecl
 	ForEachBatch *ForEachBatchDecl
