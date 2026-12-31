@@ -125,7 +125,7 @@
         "properties": {
           "id": { "type": "string" },
           "protocol": { "type": "string" },
-          "effect": { "type": "string", "enum": ["read", "write"] },
+          "effect": { "type": "string", "enum": ["read", "write", "destructive"] },
           "method": { "type": "string" },
           "path": { "type": "string" },
           "input": {},

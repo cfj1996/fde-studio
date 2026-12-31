@@ -248,6 +248,9 @@ flow batch_test {
 		if resTrunc.Output.Map["store_count"].Int != 2 {
 			t.Fatalf("expected truncated 2 stores, got %+v", resTrunc.Output.Map)
 		}
+		if len(resTrunc.Trace.TruncatedFetches) != 1 || resTrunc.Trace.TruncatedFetches[0] != "stores" {
+			t.Fatalf("expected ExecutionTrace.TruncatedFetches=[stores], got %+v", resTrunc.Trace.TruncatedFetches)
+		}
 	})
 }
 

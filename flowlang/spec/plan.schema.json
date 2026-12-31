@@ -48,7 +48,7 @@
             "kind": { "type": "string", "enum": ["fetch", "commit"] },
             "endpoint_id": { "type": "string" },
             "protocol": { "type": "string" },
-            "effect": { "type": "string", "enum": ["read", "write"] },
+            "effect": { "type": "string", "enum": ["read", "write", "destructive"] },
             "worst_case_calls": { "type": "integer", "minimum": 1 },
             "concurrency": { "type": "integer", "minimum": 1 },
             "degradable": { "type": "boolean" },

@@ -195,6 +195,28 @@ func TestE2EOrdersWithStoreAggregation(t *testing.T) {
 	if _, hasPhone := rows[1].Map["store"].Map["contact_phone"]; hasPhone {
 		t.Fatal("store.contact_phone must be omitted")
 	}
+
+	// Verify T050: CompileFlow -> MarshalJCS -> LoadCompiledIR -> Runtime.Run produces identical output
+	irBytes, err := compiled.MarshalJCS()
+	if err != nil {
+		t.Fatalf("MarshalJCS failed: %v", err)
+	}
+	reloaded, err := LoadCompiledIR(irBytes, compiled.catalog, nil)
+	if err != nil {
+		t.Fatalf("LoadCompiledIR failed: %v", err)
+	}
+	if reloaded.Digest() != compiled.Digest() {
+		t.Fatalf("reloaded digest %s != %s", reloaded.Digest(), compiled.Digest())
+	}
+	resReloaded, err := rt.Run(context.Background(), reloaded, RunRequest{
+		Inputs: map[string]any{"status": "paid", "min_yuan": "10.00"},
+	})
+	if err != nil {
+		t.Fatalf("reloaded Run failed: %v", err)
+	}
+	if !resReloaded.Output.Equal(res.Output) {
+		t.Fatalf("LoadCompiledIR execution output diverged:\n got: %+v\nwant: %+v", resReloaded.Output, res.Output)
+	}
 }
 
 type stubCommitGate struct {

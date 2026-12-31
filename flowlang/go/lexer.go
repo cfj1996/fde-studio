@@ -251,94 +251,80 @@ func (l *lexer) scanIdent(m posMark) Token {
 	return Token{Kind: LookupKeyword(text), Text: text, Span: l.spanFrom(m)}
 }
 
+var singleCharTokens = map[rune]TokenKind{
+	'{': TokLBrace, '}': TokRBrace, '(': TokLParen, ')': TokRParen,
+	'[': TokLBracket, ']': TokRBracket, ',': TokComma, ':': TokColon,
+	';': TokSemi, '.': TokDot, '@': TokAt, '+': TokPlus,
+	'*': TokStar, '/': TokSlash, '%': TokMod,
+}
+
 func (l *lexer) scanPunctOrOp(m posMark) Token {
 	ch := l.advance()
-	next := l.peekByte(0)
-	switch ch {
-	case '{':
-		return Token{Kind: TokLBrace, Text: "{", Span: l.spanFrom(m)}
-	case '}':
-		return Token{Kind: TokRBrace, Text: "}", Span: l.spanFrom(m)}
-	case '(':
-		return Token{Kind: TokLParen, Text: "(", Span: l.spanFrom(m)}
-	case ')':
-		return Token{Kind: TokRParen, Text: ")", Span: l.spanFrom(m)}
-	case '[':
-		return Token{Kind: TokLBracket, Text: "[", Span: l.spanFrom(m)}
-	case ']':
-		return Token{Kind: TokRBracket, Text: "]", Span: l.spanFrom(m)}
-	case ',':
-		return Token{Kind: TokComma, Text: ",", Span: l.spanFrom(m)}
-	case ':':
-		return Token{Kind: TokColon, Text: ":", Span: l.spanFrom(m)}
-	case ';':
-		return Token{Kind: TokSemi, Text: ";", Span: l.spanFrom(m)}
-	case '.':
-		return Token{Kind: TokDot, Text: ".", Span: l.spanFrom(m)}
-	case '@':
-		return Token{Kind: TokAt, Text: "@", Span: l.spanFrom(m)}
-	case '+':
-		return Token{Kind: TokPlus, Text: "+", Span: l.spanFrom(m)}
-	case '*':
-		return Token{Kind: TokStar, Text: "*", Span: l.spanFrom(m)}
-	case '/':
-		return Token{Kind: TokSlash, Text: "/", Span: l.spanFrom(m)}
-	case '%':
-		return Token{Kind: TokMod, Text: "%", Span: l.spanFrom(m)}
-	case '-':
-		if next == '>' {
-			l.advance()
-			return Token{Kind: TokArrow, Text: "->", Span: l.spanFrom(m)}
-		}
-		return Token{Kind: TokMinus, Text: "-", Span: l.spanFrom(m)}
-	case '?':
-		if next == '.' {
-			l.advance()
-			return Token{Kind: TokOptDot, Text: "?.", Span: l.spanFrom(m)}
-		}
-		if next == '?' {
-			l.advance()
-			return Token{Kind: TokCoalesce, Text: "??", Span: l.spanFrom(m)}
-		}
-		return Token{Kind: TokQuestion, Text: "?", Span: l.spanFrom(m)}
-	case '=':
-		if next == '=' {
-			l.advance()
-			return Token{Kind: TokEq, Text: "==", Span: l.spanFrom(m)}
-		}
-		return Token{Kind: TokAssign, Text: "=", Span: l.spanFrom(m)}
-	case '!':
-		if next == '=' {
-			l.advance()
-			return Token{Kind: TokNeq, Text: "!=", Span: l.spanFrom(m)}
-		}
-		return Token{Kind: TokBang, Text: "!", Span: l.spanFrom(m)}
-	case '<':
-		if next == '=' {
-			l.advance()
-			return Token{Kind: TokLte, Text: "<=", Span: l.spanFrom(m)}
-		}
-		return Token{Kind: TokLt, Text: "<", Span: l.spanFrom(m)}
-	case '>':
-		if next == '=' {
-			l.advance()
-			return Token{Kind: TokGte, Text: ">=", Span: l.spanFrom(m)}
-		}
-		return Token{Kind: TokGt, Text: ">", Span: l.spanFrom(m)}
-	case '&':
-		if next == '&' {
-			l.advance()
-			return Token{Kind: TokAnd, Text: "&&", Span: l.spanFrom(m)}
-		}
-	case '|':
-		if next == '|' {
-			l.advance()
-			return Token{Kind: TokOr, Text: "||", Span: l.spanFrom(m)}
-		}
+	if kind, ok := singleCharTokens[ch]; ok {
+		return Token{Kind: kind, Text: string(ch), Span: l.spanFrom(m)}
+	}
+	if tok, ok := l.scanCompoundOp(ch, l.peekByte(0), m); ok {
+		return tok
 	}
 	span := l.spanFrom(m)
 	l.diags = append(l.diags, newErrorDiag(CodeSyntaxUnexpected, span, fmt.Sprintf("unexpected character %q", ch), ""))
 	return Token{Kind: TokIllegal, Text: string(ch), Span: span}
+}
+
+func (l *lexer) scanCompoundOp(ch rune, next byte, m posMark) (Token, bool) {
+	switch ch {
+	case '-':
+		if next == '>' {
+			l.advance()
+			return Token{Kind: TokArrow, Text: "->", Span: l.spanFrom(m)}, true
+		}
+		return Token{Kind: TokMinus, Text: "-", Span: l.spanFrom(m)}, true
+	case '?':
+		if next == '.' {
+			l.advance()
+			return Token{Kind: TokOptDot, Text: "?.", Span: l.spanFrom(m)}, true
+		}
+		if next == '?' {
+			l.advance()
+			return Token{Kind: TokCoalesce, Text: "??", Span: l.spanFrom(m)}, true
+		}
+		return Token{Kind: TokQuestion, Text: "?", Span: l.spanFrom(m)}, true
+	case '=':
+		if next == '=' {
+			l.advance()
+			return Token{Kind: TokEq, Text: "==", Span: l.spanFrom(m)}, true
+		}
+		return Token{Kind: TokAssign, Text: "=", Span: l.spanFrom(m)}, true
+	case '!':
+		if next == '=' {
+			l.advance()
+			return Token{Kind: TokNeq, Text: "!=", Span: l.spanFrom(m)}, true
+		}
+		return Token{Kind: TokBang, Text: "!", Span: l.spanFrom(m)}, true
+	case '<':
+		if next == '=' {
+			l.advance()
+			return Token{Kind: TokLte, Text: "<=", Span: l.spanFrom(m)}, true
+		}
+		return Token{Kind: TokLt, Text: "<", Span: l.spanFrom(m)}, true
+	case '>':
+		if next == '=' {
+			l.advance()
+			return Token{Kind: TokGte, Text: ">=", Span: l.spanFrom(m)}, true
+		}
+		return Token{Kind: TokGt, Text: ">", Span: l.spanFrom(m)}, true
+	case '&':
+		if next == '&' {
+			l.advance()
+			return Token{Kind: TokAnd, Text: "&&", Span: l.spanFrom(m)}, true
+		}
+	case '|':
+		if next == '|' {
+			l.advance()
+			return Token{Kind: TokOr, Text: "||", Span: l.spanFrom(m)}, true
+		}
+	}
+	return Token{}, false
 }
 
 func isIdentStart(r rune) bool {

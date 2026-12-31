@@ -339,6 +339,7 @@ func (r *Runtime) execPaginatedFetch(ctx context.Context, env *evalEnv, principa
 		}
 		if page == fd.Paginate.MaxPages && resp.HasMore {
 			truncated = true
+			env.budget.RecordTruncation(fd.ID)
 		}
 	}
 	return MapValue(map[string]Value{
@@ -349,15 +350,15 @@ func (r *Runtime) execPaginatedFetch(ctx context.Context, env *evalEnv, principa
 	}), nil
 }
 
-func (r *Runtime) execBatchedFetch(ctx context.Context, env *evalEnv, principal Principal, ep *EndpointSpec, fd FetchDecl) (Value, error) {
+func collectBatchSlices(env *evalEnv, fd FetchDecl) ([][]Value, error) {
 	fb := fd.ForEachBatch
 	srcVal, ok := env.globals[fb.From]
 	if !ok {
-		return NullValue(), fmt.Errorf("flowlang: for_each_batch source %q not found", fb.From)
+		return nil, fmt.Errorf("flowlang: for_each_batch source %q not found", fb.From)
 	}
 	srcRows, err := extractRowsFromGlobal(srcVal)
 	if err != nil {
-		return NullValue(), err
+		return nil, err
 	}
 	picked := make([]Value, 0, len(srcRows))
 	seen := make(map[string]bool)
@@ -376,14 +377,15 @@ func (r *Runtime) execBatchedFetch(ctx context.Context, env *evalEnv, principal 
 		picked = append(picked, v)
 	}
 	if len(picked) == 0 {
-		return ListValue(nil), nil
+		return nil, nil
 	}
 	maxItems := fb.BatchSize * fb.MaxBatches
 	if len(picked) > maxItems {
 		if fb.OnOverflow == "truncate" {
 			picked = picked[:maxItems]
+			env.budget.RecordTruncation(fd.ID)
 		} else {
-			return NullValue(), fmt.Errorf("flowlang: for_each_batch %q overflow: %d items exceed batch_size(%d)*max_batches(%d)=%d", fd.ID, len(picked), fb.BatchSize, fb.MaxBatches, maxItems)
+			return nil, fmt.Errorf("flowlang: for_each_batch %q overflow: %d items exceed batch_size(%d)*max_batches(%d)=%d", fd.ID, len(picked), fb.BatchSize, fb.MaxBatches, maxItems)
 		}
 	}
 	var batches [][]Value
@@ -394,15 +396,25 @@ func (r *Runtime) execBatchedFetch(ctx context.Context, env *evalEnv, principal 
 		}
 		batches = append(batches, picked[i:end])
 	}
+	return batches, nil
+}
+
+func (r *Runtime) execBatchedFetch(ctx context.Context, env *evalEnv, principal Principal, ep *EndpointSpec, fd FetchDecl) (Value, error) {
+	batches, err := collectBatchSlices(env, fd)
+	if err != nil {
+		return NullValue(), err
+	}
+	if len(batches) == 0 {
+		return ListValue(nil), nil
+	}
 	results := make([][]Value, len(batches))
-	conc := fb.Concurrency
+	conc := fd.ForEachBatch.Concurrency
 	if conc <= 0 {
 		conc = 1
 	}
 	cg := newCancelGroup(ctx, conc)
 	for idx, batch := range batches {
-		batchIdx := idx
-		batchSlice := batch
+		batchIdx, batchSlice := idx, batch
 		cg.Go(func(bctx context.Context) error {
 			if err := env.budget.ChargeReadCall(); err != nil {
 				return err

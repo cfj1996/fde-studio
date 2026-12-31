@@ -218,3 +218,15 @@ Task T009: flowlang/go/policy.go
 ### Notes
 - 每个里程碑结束必须运行 `cd flowlang/go && go test -race ./...` 与 `bash scripts/check-file-size.sh flowlang/go`，确保单文件永不突破 500 行（目标 ≤ 400 行）；
 - `flowlang/go/go.mod` 严守零外部依赖，且在 Phase 8 强制通过 `GOOS=wasip1 GOARCH=wasm go build ./...`。
+
+---
+
+## Phase 9: Convergence
+
+- [X] T049 CRITICAL: Split the 6 non-test Go functions exceeding 80 lines (`CheckFlow`, `buildCanonicalClosureIR`, `scanPunctOrOp`, `BuildExecutionPlan`, `measureExpr`, `execBatchedFetch`) into cohesive sub-helpers ≤ 80 lines each in `flowlang/go/` per Constitution VI (contradicts)
+- [X] T050 Update `LoadCompiledIR` in `flowlang/go/ir_jcs.go` to return an executable `(*CompiledFlow, error)` matching `contracts/go-api-and-spi.md` §4 (reconstructing AST/DAG stages from canonical JCS IR with digest and endpoint-drift checks) and add an E2E `CompileFlow -> MarshalJCS -> LoadCompiledIR -> Runtime.Run` test per FR-015 & `contracts/go-api-and-spi.md` §4 (partial)
+- [X] T051 Add `"destructive"` to the `effect` enum in `flowlang/spec/ir.schema.json` and `flowlang/spec/plan.schema.json`, and add static/schema tests verifying `effect: destructive` is rejected in `fetch` and allowed in top-level `commit` per FR-002 & `data-model.md` §3 (contradicts)
+- [X] T052 Add `TruncatedFetches []string` (or truncation markers) to `ExecutionTrace` in `flowlang/go/runtime.go` and record `for_each_batch` (`on_overflow: truncate`) and `paginate` truncations in `flowlang/go/runtime_dag.go`, with assertions in `flowlang/go/redteam_security_test.go` per `spec.md` Edge Cases (partial)
+- [X] T053 Thread the active `AnnotationRegistry` into `semanticAnnsToIR` in `flowlang/go/ir_jcs.go` (replacing hardcoded `DefaultAnnotations()`) and add end-to-end tests for host-injected custom `BuiltinRegistry` and custom `AnnotationRegistry` (including `AffectsDigest` behavior) per FR-009, FR-019 & US5 (partial)
+- [X] T054 Record `TaintTrace{Disposition: "masked"}` in `flowlang/go/checker_expr.go` when a `ClearsTaint` built-in (`mask`/`mask_phone`/`mask_email`) sanitizes a sensitive expression so `ExecutionPlan.SensitiveLineage` reports `masked` alongside `omitted` and `exposed` per FR-014 & `data-model.md` §4.2 (partial)
+- [X] T055 Add a black-box write-flow (`rules` + `DryRun` + `CommitGate`) golden fixture under `flowlang/spec/conformance/runtime/` and wire it in `flowlang/go/conformance_test.go` per `plan.md` §Project Structure (partial)

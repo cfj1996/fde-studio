@@ -2,6 +2,8 @@ package flowlang
 
 import (
 	"fmt"
+	"sort"
+	"sync"
 	"sync/atomic"
 )
 
@@ -30,6 +32,9 @@ type ExecutionBudget struct {
 	writeCalls atomic.Int64
 	evalSteps  atomic.Int64
 	memBytes   atomic.Int64
+
+	truncMu   sync.Mutex
+	truncated []string
 }
 
 // NewExecutionBudget creates a concurrency-safe budget enforcing compile-time and runtime limits.
@@ -106,6 +111,37 @@ func (b *ExecutionBudget) CheckAttachFanout(count int) error {
 		return &BudgetExceededError{Resource: "attach_fanout_per_row", Current: int64(count), Limit: int64(b.maxAttachFanout)}
 	}
 	return nil
+}
+
+// RecordTruncation marks a fetch node as having truncated results (paginate or on_overflow: truncate).
+func (b *ExecutionBudget) RecordTruncation(nodeID string) {
+	if b == nil || nodeID == "" {
+		return
+	}
+	b.truncMu.Lock()
+	defer b.truncMu.Unlock()
+	for _, existing := range b.truncated {
+		if existing == nodeID {
+			return
+		}
+	}
+	b.truncated = append(b.truncated, nodeID)
+}
+
+// TruncatedFetches returns a sorted copy of fetch node IDs that truncated data.
+func (b *ExecutionBudget) TruncatedFetches() []string {
+	if b == nil {
+		return nil
+	}
+	b.truncMu.Lock()
+	defer b.truncMu.Unlock()
+	if len(b.truncated) == 0 {
+		return nil
+	}
+	out := make([]string, len(b.truncated))
+	copy(out, b.truncated)
+	sort.Strings(out)
+	return out
 }
 
 // BudgetSnapshot captures current consumption for ExecutionTrace reporting.

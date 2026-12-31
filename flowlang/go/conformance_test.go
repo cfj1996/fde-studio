@@ -26,6 +26,21 @@ type conformanceFixture struct {
 	Inputs             map[string]any             `json:"inputs"`
 	TransportResponses map[string]json.RawMessage `json:"transport_responses"`
 	ExpectOutput       json.RawMessage            `json:"expect_output"`
+	WriteEndpointID    string                     `json:"write_endpoint_id"`
+	WriteCases         []conformanceWriteCase     `json:"write_cases"`
+}
+
+type conformanceWriteCase struct {
+	Name                  string                     `json:"name"`
+	Mode                  string                     `json:"mode"` // "run" | "dry_run"
+	Gate                  string                     `json:"gate"` // "none" | "deny" | "allow"
+	Inputs                map[string]any             `json:"inputs"`
+	TransportResponses    map[string]json.RawMessage `json:"transport_responses"`
+	ExpectViolations      int                        `json:"expect_violations"`
+	ExpectPlannedEndpoint string                     `json:"expect_planned_endpoint"`
+	ExpectError           bool                       `json:"expect_error"`
+	ExpectWriteCalls      int                        `json:"expect_write_calls"`
+	ExpectOutput          json.RawMessage            `json:"expect_output"`
 }
 
 type conformanceSpanExpect struct {
@@ -81,8 +96,8 @@ func TestCrossLanguageConformanceSuite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("walk conformance dir: %v", err)
 	}
-	if len(fixturePaths) < 5 {
-		t.Fatalf("expected at least 5 conformance fixtures, found %d", len(fixturePaths))
+	if len(fixturePaths) < 6 {
+		t.Fatalf("expected at least 6 conformance fixtures, found %d", len(fixturePaths))
 	}
 
 	for _, path := range fixturePaths {
@@ -107,6 +122,8 @@ func TestCrossLanguageConformanceSuite(t *testing.T) {
 				runEvalExprConformance(t, fx)
 			case "runtime_flow":
 				runRuntimeFlowConformance(t, fx)
+			case "runtime_write_flow":
+				runRuntimeWriteFlowConformance(t, fx)
 			default:
 				t.Fatalf("unknown conformance fixture kind %q", fx.Kind)
 			}
@@ -284,5 +301,80 @@ func runRuntimeFlowConformance(t *testing.T, fx conformanceFixture) {
 	}
 	if string(gotJCS) != string(wantJCS) {
 		t.Fatalf("runtime output mismatch:\n got: %s\nwant: %s", string(gotJCS), string(wantJCS))
+	}
+}
+
+func runRuntimeWriteFlowConformance(t *testing.T, fx conformanceFixture) {
+	t.Helper()
+	compiled, diags := CompileFlow(fx.Filename, fx.Src, CheckOptions{
+		SourceLoader: MapSourceLoader{Files: fx.Files},
+	})
+	if HasErrors(diags) || compiled == nil {
+		t.Fatalf("compile failed: %v", diags)
+	}
+	for _, tc := range fx.WriteCases {
+		tc := tc
+		t.Run(tc.Name, func(t *testing.T) {
+			writeCalls := 0
+			handlers := make(map[string]func(context.Context, TransportRequest) (*TransportResponse, error), len(tc.TransportResponses))
+			for epID, rawResp := range tc.TransportResponses {
+				val, err := DecodeJSONValue(rawResp)
+				if err != nil {
+					t.Fatalf("decode mock transport %s: %v", epID, err)
+				}
+				epKey, vCopy := epID, val
+				handlers[epKey] = func(_ context.Context, _ TransportRequest) (*TransportResponse, error) {
+					if epKey == fx.WriteEndpointID {
+						writeCalls++
+					}
+					return &TransportResponse{Data: vCopy}, nil
+				}
+			}
+			var gate CommitGate
+			switch tc.Gate {
+			case "allow":
+				gate = &stubCommitGate{}
+			case "deny":
+				gate = &stubCommitGate{err: context.Canceled}
+			}
+			rt, err := NewRuntime(RuntimeConfig{Transport: &MemoryTransport{Handlers: handlers}, CommitGate: gate})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.Mode == "dry_run" {
+				dr, err := rt.DryRun(context.Background(), compiled, RunRequest{Inputs: tc.Inputs})
+				if err != nil {
+					t.Fatalf("DryRun failed: %v", err)
+				}
+				if tc.ExpectPlannedEndpoint != "" && (dr.PlannedCommit == nil || dr.PlannedCommit.EndpointID != tc.ExpectPlannedEndpoint) {
+					t.Fatalf("expected PlannedCommit %q, got %+v", tc.ExpectPlannedEndpoint, dr.PlannedCommit)
+				}
+			} else {
+				res, err := rt.Run(context.Background(), compiled, RunRequest{Inputs: tc.Inputs})
+				if tc.ExpectError {
+					if err == nil {
+						t.Fatal("expected Run error, got nil")
+					}
+				} else {
+					if err != nil {
+						t.Fatalf("Run failed: %v", err)
+					}
+					if len(res.RuleViolations) != tc.ExpectViolations {
+						t.Fatalf("violations = %d, want %d", len(res.RuleViolations), tc.ExpectViolations)
+					}
+					if len(tc.ExpectOutput) > 0 {
+						gotWire, _ := res.Output.MarshalWireJSON()
+						gotJCS, _ := canonicalizeJCS(gotWire)
+						wantJCS, _ := canonicalizeJCS(tc.ExpectOutput)
+						if string(gotJCS) != string(wantJCS) {
+							t.Fatalf("output mismatch: got %s, want %s", string(gotJCS), string(wantJCS))
+						}
+					}
+				}
+			}
+			if writeCalls != tc.ExpectWriteCalls {
+				t.Fatalf("write calls = %d, want %d", writeCalls, tc.ExpectWriteCalls)
+			}
+		})
 	}
 }

@@ -34,10 +34,19 @@ type CommitOutcome struct {
 	Output     Value  `json:"output"`
 }
 
-// ExecutionTrace captures runtime timing and budget usage.
+// ExecutionTrace captures runtime timing, truncation markers, and budget usage.
 type ExecutionTrace struct {
-	DurationMS int64          `json:"duration_ms"`
-	Budget     BudgetSnapshot `json:"budget"`
+	DurationMS       int64          `json:"duration_ms"`
+	Budget           BudgetSnapshot `json:"budget"`
+	TruncatedFetches []string       `json:"truncated_fetches,omitempty"`
+}
+
+func (r *Runtime) buildTrace(start time.Time, budget *ExecutionBudget) ExecutionTrace {
+	return ExecutionTrace{
+		DurationMS:       r.now().Sub(start).Milliseconds(),
+		Budget:           budget.Snapshot(),
+		TruncatedFetches: budget.TruncatedFetches(),
+	}
 }
 
 // RunResult is returned by Runtime.Run.
@@ -104,7 +113,7 @@ func (r *Runtime) Run(ctx context.Context, flow *CompiledFlow, req RunRequest) (
 	}
 	res := &RunResult{RuleViolations: violations}
 	if len(violations) > 0 {
-		res.Trace = ExecutionTrace{DurationMS: r.now().Sub(start).Milliseconds(), Budget: budget.Snapshot()}
+		res.Trace = r.buildTrace(start, budget)
 		return res, nil
 	}
 
@@ -128,7 +137,7 @@ func (r *Runtime) Run(ctx context.Context, flow *CompiledFlow, req RunRequest) (
 	} else if res.CommitOutcome != nil {
 		res.Output = res.CommitOutcome.Output
 	}
-	res.Trace = ExecutionTrace{DurationMS: r.now().Sub(start).Milliseconds(), Budget: budget.Snapshot()}
+	res.Trace = r.buildTrace(start, budget)
 	return res, nil
 }
 
@@ -170,7 +179,7 @@ func (r *Runtime) DryRun(ctx context.Context, flow *CompiledFlow, req RunRequest
 		}
 		res.Output = outVal
 	}
-	res.Trace = ExecutionTrace{DurationMS: r.now().Sub(start).Milliseconds(), Budget: budget.Snapshot()}
+	res.Trace = r.buildTrace(start, budget)
 	return res, nil
 }
 

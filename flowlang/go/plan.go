@@ -65,14 +65,35 @@ func BuildExecutionPlan(cf *CheckedFlow) (*ExecutionPlan, error) {
 		return nil, errors.New("flowlang: nil CheckedFlow")
 	}
 	fl := cf.file.Flow
-	title := ""
-	for _, ann := range fl.Annotations {
+	stages, worstRead, worstWrite := buildPlanStages(cf)
+	return &ExecutionPlan{
+		FlowName:            fl.Name,
+		Title:               extractFlowTitle(fl.Annotations),
+		Doc:                 fl.Doc,
+		Inputs:              buildPlanInputs(cf),
+		OutputType:          cf.outputType.String(),
+		Stages:              stages,
+		WorstCaseReadCalls:  worstRead,
+		WorstCaseWriteCalls: worstWrite,
+		HasCommit:           fl.Commit != nil,
+		SensitiveLineage:    sortTaintTraces(cf.taintTraces),
+		DynamicWarnings:     cf.dynamicWarnings,
+		Dependencies:        InspectDependencies(cf),
+	}, nil
+}
+
+func extractFlowTitle(anns []AnnotationSpec) string {
+	for _, ann := range anns {
 		if ann.Name == "title" && len(ann.Pos) > 0 && ann.Pos[0].Kind == ValString {
-			title = ann.Pos[0].Str
+			return ann.Pos[0].Str
 		}
 	}
-	inputs := make([]PlanInput, 0, len(fl.Inputs))
-	for _, fd := range fl.Inputs {
+	return ""
+}
+
+func buildPlanInputs(cf *CheckedFlow) []PlanInput {
+	inputs := make([]PlanInput, 0, len(cf.file.Flow.Inputs))
+	for _, fd := range cf.file.Flow.Inputs {
 		spec := cf.inputType.Fields[fd.Name]
 		inputs = append(inputs, PlanInput{
 			Name:        fd.Name,
@@ -83,86 +104,55 @@ func BuildExecutionPlan(cf *CheckedFlow) (*ExecutionPlan, error) {
 			Annotations: fd.Annotations,
 		})
 	}
+	return inputs
+}
 
+func buildPlanStages(cf *CheckedFlow) ([][]PlanCall, int, int) {
 	stages := make([][]PlanCall, 0, len(cf.stages)+1)
 	worstRead := 0
 	for _, st := range cf.stages {
 		calls := make([]PlanCall, 0, len(st))
 		for _, fd := range st {
 			ep := cf.usedEndpoints[fd.EndpointID]
-			proto := "http"
-			eff := EffectRead
+			proto, eff := "http", EffectRead
 			if ep != nil {
-				proto = ep.Protocol
-				eff = ep.Effect
+				proto, eff = ep.Protocol, ep.Effect
 			}
 			wc := worstCaseFetchCalls(fd)
 			worstRead += wc
-			conc := 1
-			if fd.ForEachBatch != nil && fd.ForEachBatch.Concurrency > 0 {
-				conc = fd.ForEachBatch.Concurrency
-			}
 			calls = append(calls, PlanCall{
-				NodeID:         fd.ID,
-				Kind:           "fetch",
-				EndpointID:     fd.EndpointID,
-				Protocol:       proto,
-				Effect:         eff,
-				WorstCaseCalls: wc,
-				Concurrency:    conc,
-				Degradable:     fd.OnError == "null",
-				Doc:            fd.Doc,
+				NodeID: fd.ID, Kind: "fetch", EndpointID: fd.EndpointID,
+				Protocol: proto, Effect: eff, WorstCaseCalls: wc,
+				Concurrency: maxInt(1, batchConc(fd)), Degradable: fd.OnError == "null", Doc: fd.Doc,
 			})
 		}
 		stages = append(stages, calls)
 	}
-
 	worstWrite := 0
-	hasCommit := fl.Commit != nil
-	if hasCommit {
+	if cd := cf.file.Flow.Commit; cd != nil {
 		worstWrite = 1
-		ep := cf.usedEndpoints[fl.Commit.EndpointID]
-		proto := "http"
-		eff := EffectWrite
-		if ep != nil {
-			proto = ep.Protocol
-			eff = ep.Effect
+		proto, eff := "http", EffectWrite
+		if ep := cf.usedEndpoints[cd.EndpointID]; ep != nil {
+			proto, eff = ep.Protocol, ep.Effect
 		}
 		stages = append(stages, []PlanCall{{
-			NodeID:         "commit",
-			Kind:           "commit",
-			EndpointID:     fl.Commit.EndpointID,
-			Protocol:       proto,
-			Effect:         eff,
-			WorstCaseCalls: 1,
-			Concurrency:    1,
-			Doc:            fl.Commit.Doc,
+			NodeID: "commit", Kind: "commit", EndpointID: cd.EndpointID,
+			Protocol: proto, Effect: eff, WorstCaseCalls: 1, Concurrency: 1, Doc: cd.Doc,
 		}})
 	}
+	return stages, worstRead, worstWrite
+}
 
-	traces := make([]TaintTrace, len(cf.taintTraces))
-	copy(traces, cf.taintTraces)
+func sortTaintTraces(in []TaintTrace) []TaintTrace {
+	traces := make([]TaintTrace, len(in))
+	copy(traces, in)
 	sort.Slice(traces, func(i, j int) bool {
 		if traces[i].FieldPath != traces[j].FieldPath {
 			return traces[i].FieldPath < traces[j].FieldPath
 		}
 		return traces[i].Disposition < traces[j].Disposition
 	})
-
-	return &ExecutionPlan{
-		FlowName:            fl.Name,
-		Title:               title,
-		Doc:                 fl.Doc,
-		Inputs:              inputs,
-		OutputType:          cf.outputType.String(),
-		Stages:              stages,
-		WorstCaseReadCalls:  worstRead,
-		WorstCaseWriteCalls: worstWrite,
-		HasCommit:           hasCommit,
-		SensitiveLineage:    traces,
-		DynamicWarnings:     cf.dynamicWarnings,
-		Dependencies:        InspectDependencies(cf),
-	}, nil
+	return traces
 }
 
 // InspectDependencies extracts sorted endpoints, features, and touched sensitive fields.
@@ -205,91 +195,81 @@ func measureExpr(e Expr) (nodes int, depth int) {
 	}
 	switch n := e.(type) {
 	case *LiteralExpr:
-		if n == nil {
-			return 0, 0
-		}
-		return 1, 1
+		return measureLeaf(n != nil)
 	case *IdentExpr:
-		if n == nil {
-			return 0, 0
-		}
-		return 1, 1
+		return measureLeaf(n != nil)
 	case *MemberExpr:
-		if n == nil {
-			return 0, 0
-		}
-		sn, sd := measureExpr(n.Object)
-		return sn + 1, sd + 1
-	case *IndexExpr:
-		if n == nil {
-			return 0, 0
-		}
-		ln, ld := measureExpr(n.Object)
-		rn, rd := measureExpr(n.Index)
-		return ln + rn + 1, maxInt(ld, rd) + 1
+		return measureUnaryExpr(n != nil, func() Expr { return n.Object })
 	case *UnaryExpr:
-		if n == nil {
-			return 0, 0
-		}
-		sn, sd := measureExpr(n.Arg)
-		return sn + 1, sd + 1
+		return measureUnaryExpr(n != nil, func() Expr { return n.Arg })
+	case *IndexExpr:
+		return measureBinaryExpr(n != nil, func() (Expr, Expr) { return n.Object, n.Index })
 	case *BinaryExpr:
-		if n == nil {
-			return 0, 0
-		}
-		ln, ld := measureExpr(n.Left)
-		rn, rd := measureExpr(n.Right)
-		return ln + rn + 1, maxInt(ld, rd) + 1
+		return measureBinaryExpr(n != nil, func() (Expr, Expr) { return n.Left, n.Right })
 	case *TernaryExpr:
 		if n == nil {
 			return 0, 0
 		}
-		cn, cd := measureExpr(n.Cond)
-		tn, td := measureExpr(n.Then)
-		en, ed := measureExpr(n.Else)
-		return cn + tn + en + 1, maxInt(cd, maxInt(td, ed)) + 1
+		return measureExprSlice([]Expr{n.Cond, n.Then, n.Else})
 	case *CallExpr:
 		if n == nil {
 			return 0, 0
 		}
-		total, best := 1, 0
-		for _, a := range n.Args {
-			an, ad := measureExpr(a)
-			total += an
-			if ad > best {
-				best = ad
-			}
-		}
-		return total, best + 1
+		return measureExprSlice(n.Args)
 	case *ListLitExpr:
 		if n == nil {
 			return 0, 0
 		}
-		total, best := 1, 0
-		for _, el := range n.Elems {
-			an, ad := measureExpr(el)
-			total += an
-			if ad > best {
-				best = ad
-			}
-		}
-		return total, best + 1
+		return measureExprSlice(n.Elems)
 	case *ObjectLitExpr:
 		if n == nil {
 			return 0, 0
 		}
-		total, best := 1, 0
-		for _, f := range n.Fields {
-			an, ad := measureExpr(f.Val)
-			total += an
-			if ad > best {
-				best = ad
-			}
+		vals := make([]Expr, len(n.Fields))
+		for i, f := range n.Fields {
+			vals[i] = f.Val
 		}
-		return total, best + 1
+		return measureExprSlice(vals)
 	default:
 		return 1, 1
 	}
+}
+
+func measureLeaf(nonNil bool) (int, int) {
+	if !nonNil {
+		return 0, 0
+	}
+	return 1, 1
+}
+
+func measureUnaryExpr(nonNil bool, child func() Expr) (int, int) {
+	if !nonNil {
+		return 0, 0
+	}
+	sn, sd := measureExpr(child())
+	return sn + 1, sd + 1
+}
+
+func measureBinaryExpr(nonNil bool, pair func() (Expr, Expr)) (int, int) {
+	if !nonNil {
+		return 0, 0
+	}
+	l, r := pair()
+	ln, ld := measureExpr(l)
+	rn, rd := measureExpr(r)
+	return ln + rn + 1, maxInt(ld, rd) + 1
+}
+
+func measureExprSlice(exprs []Expr) (int, int) {
+	total, best := 1, 0
+	for _, el := range exprs {
+		an, ad := measureExpr(el)
+		total += an
+		if ad > best {
+			best = ad
+		}
+	}
+	return total, best + 1
 }
 
 func visitClauseExprs(cl Clause, fn func(Expr)) {

@@ -1,0 +1,58 @@
+{
+  "id": "runtime_write_rules_dryrun_gate",
+  "kind": "runtime_write_flow",
+  "description": "Black-box write flow verifying multi-rule collection (0 writes), DryRun planned commit (0 writes), denied CommitGate fail-closed (0 writes), and authorized commit (1 write)",
+  "filename": "set_vip_price.flow",
+  "files": {
+    "pricing.api": "connector pricing { protocol: http }\ntype Sku { id: string\n status: string\n cost_yuan: decimal @confidential }\nendpoint pricing.sku.get {\n  connector: pricing\n  effect: read\n  method: GET\n  path: \"/skus/{sku_id}\"\n  input { sku_id: string }\n  output: Sku\n}\nendpoint pricing.vip_price.set {\n  connector: pricing\n  effect: write\n  method: POST\n  path: \"/skus/vip-price\"\n  input { sku_id: string\n new_price: decimal }\n  output: { ok: bool\n applied_price: decimal }\n}\n"
+  },
+  "src": "import pricing from \"./pricing.api\"\nflow set_vip_price {\n  inputs {\n    sku_id: string\n    @range(min: 1, max: 99999)\n    new_price: decimal\n  }\n  fetch sku = pricing.sku.get { with { sku_id: input.sku_id } }\n  rules {\n    must_be_active: { check: sku.status == \"active\", message: \"SKU inactive\" }\n    above_cost: { check: input.new_price >= sku.cost_yuan, message: \"Below cost\" }\n  }\n  commit {\n    call: pricing.vip_price.set\n    with { sku_id: input.sku_id, new_price: input.new_price }\n  }\n}\n",
+  "write_endpoint_id": "pricing.vip_price.set",
+  "write_cases": [
+    {
+      "name": "multi_rule_violations_zero_writes",
+      "mode": "run",
+      "gate": "allow",
+      "inputs": { "sku_id": "SKU-1", "new_price": "20.00" },
+      "transport_responses": {
+        "pricing.sku.get": { "id": "SKU-1", "status": "archived", "cost_yuan": { "$dec": "50.00" } }
+      },
+      "expect_violations": 2,
+      "expect_write_calls": 0
+    },
+    {
+      "name": "dry_run_preview_zero_writes",
+      "mode": "dry_run",
+      "gate": "none",
+      "inputs": { "sku_id": "SKU-1", "new_price": "88.50" },
+      "transport_responses": {
+        "pricing.sku.get": { "id": "SKU-1", "status": "active", "cost_yuan": { "$dec": "50.00" } }
+      },
+      "expect_planned_endpoint": "pricing.vip_price.set",
+      "expect_write_calls": 0
+    },
+    {
+      "name": "denied_gate_fail_closed_zero_writes",
+      "mode": "run",
+      "gate": "deny",
+      "inputs": { "sku_id": "SKU-1", "new_price": "88.50" },
+      "transport_responses": {
+        "pricing.sku.get": { "id": "SKU-1", "status": "active", "cost_yuan": { "$dec": "50.00" } }
+      },
+      "expect_error": true,
+      "expect_write_calls": 0
+    },
+    {
+      "name": "authorized_gate_executes_single_write",
+      "mode": "run",
+      "gate": "allow",
+      "inputs": { "sku_id": "SKU-1", "new_price": "88.50" },
+      "transport_responses": {
+        "pricing.sku.get": { "id": "SKU-1", "status": "active", "cost_yuan": { "$dec": "50.00" } },
+        "pricing.vip_price.set": { "ok": true, "applied_price": { "$dec": "88.50" } }
+      },
+      "expect_write_calls": 1,
+      "expect_output": { "applied_price": { "$dec": "88.50" }, "ok": true }
+    }
+  ]
+}

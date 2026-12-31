@@ -91,7 +91,7 @@ type irEndpointSnap struct {
 	Output   any               `json:"output,omitempty"`
 }
 
-func buildCanonicalClosureIR(cf *CheckedFlow, plan *ExecutionPlan) ([]byte, string, error) {
+func buildCanonicalClosureIR(cf *CheckedFlow, _ *ExecutionPlan) ([]byte, string, error) {
 	fl := cf.file.Flow
 	ir := canonicalClosureIR{
 		Version:  "v1",
@@ -100,36 +100,62 @@ func buildCanonicalClosureIR(cf *CheckedFlow, plan *ExecutionPlan) ([]byte, stri
 			DivScale: cf.policy.DecimalDivScale,
 			Rounding: cf.policy.DecimalRounding,
 		},
-		Inputs:    make([]irField, 0, len(fl.Inputs)),
-		Functions: make([]irFn, 0, len(cf.file.Functions)),
-		Fetches:   make([]irFetch, 0, len(fl.Fetches)),
-		Views:     make([]irView, 0, len(fl.Views)),
-		Rules:     make([]irRule, 0, len(fl.Rules)),
-		Endpoints: make(map[string]irEndpointSnap, len(cf.usedEndpoints)),
+		Inputs:    buildIRInputs(cf),
+		Functions: buildIRFunctions(cf),
+		Fetches:   buildIRFetches(fl.Fetches),
+		Views:     buildIRViews(fl.Views),
+		Rules:     buildIRRules(fl.Rules),
+		Output:    buildIROutput(fl.Output),
+		Commit:    buildIRCommit(fl.Commit),
+		Endpoints: buildIREndpoints(cf.usedEndpoints),
 	}
-	for _, fd := range fl.Inputs {
+	raw, err := json.Marshal(ir)
+	if err != nil {
+		return nil, "", err
+	}
+	jcs, err := canonicalizeJCS(raw)
+	if err != nil {
+		return nil, "", err
+	}
+	sum := sha256.Sum256(jcs)
+	return jcs, "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+
+func buildIRInputs(cf *CheckedFlow) []irField {
+	out := make([]irField, 0, len(cf.file.Flow.Inputs))
+	for _, fd := range cf.file.Flow.Inputs {
 		spec := cf.inputType.Fields[fd.Name]
-		ir.Inputs = append(ir.Inputs, irField{
+		out = append(out, irField{
 			Name:        fd.Name,
 			Optional:    spec.Optional,
 			Type:        spec.Type.String(),
 			Default:     exprToIR(fd.Default),
-			Annotations: semanticAnnsToIR(fd.Annotations),
+			Annotations: semanticAnnsToIR(fd.Annotations, cf.annotations),
 		})
 	}
+	return out
+}
+
+func buildIRFunctions(cf *CheckedFlow) []irFn {
+	out := make([]irFn, 0, len(cf.file.Functions))
 	for _, fn := range cf.file.Functions {
 		ps := make([]irField, len(fn.Params))
 		for i, sp := range cf.fnParamTypes[fn.Name] {
 			ps[i] = irField{Name: sp.Name, Type: sp.Type.String()}
 		}
-		ir.Functions = append(ir.Functions, irFn{
+		out = append(out, irFn{
 			Name:   fn.Name,
 			Params: ps,
 			Return: cf.fnReturnTypes[fn.Name].String(),
 			Body:   exprToIR(fn.Body),
 		})
 	}
-	for _, fd := range fl.Fetches {
+	return out
+}
+
+func buildIRFetches(fetches []FetchDecl) []irFetch {
+	out := make([]irFetch, 0, len(fetches))
+	for _, fd := range fetches {
 		fIR := irFetch{
 			ID:         fd.ID,
 			EndpointID: fd.EndpointID,
@@ -152,26 +178,48 @@ func buildCanonicalClosureIR(cf *CheckedFlow, plan *ExecutionPlan) ([]byte, stri
 				"on_overflow": fd.ForEachBatch.OnOverflow,
 			}
 		}
-		ir.Fetches = append(ir.Fetches, fIR)
+		out = append(out, fIR)
 	}
-	for _, vd := range fl.Views {
-		ir.Views = append(ir.Views, irView{ID: vd.ID, Source: vd.Source, Clauses: clausesToIR(vd.Clauses)})
+	return out
+}
+
+func buildIRViews(views []ViewDecl) []irView {
+	out := make([]irView, 0, len(views))
+	for _, vd := range views {
+		out = append(out, irView{ID: vd.ID, Source: vd.Source, Clauses: clausesToIR(vd.Clauses)})
 	}
-	for _, rd := range fl.Rules {
-		ir.Rules = append(ir.Rules, irRule{ID: rd.ID, Check: exprToIR(rd.Check), Message: exprToIR(rd.Message)})
+	return out
+}
+
+func buildIRRules(rules []RuleDecl) []irRule {
+	out := make([]irRule, 0, len(rules))
+	for _, rd := range rules {
+		out = append(out, irRule{ID: rd.ID, Check: exprToIR(rd.Check), Message: exprToIR(rd.Message)})
 	}
-	if fl.Output != nil {
-		if fl.Output.Object != nil {
-			ir.Output = map[string]any{"kind": "object", "expr": exprToIR(fl.Output.Object)}
-		} else {
-			ir.Output = map[string]any{"kind": "pipe", "source": fl.Output.Source, "clauses": clausesToIR(fl.Output.Clauses)}
-		}
+	return out
+}
+
+func buildIROutput(out *OutputDecl) any {
+	if out == nil {
+		return nil
 	}
-	if fl.Commit != nil {
-		ir.Commit = &irCommit{EndpointID: fl.Commit.EndpointID, With: exprToIR(fl.Commit.With), When: exprToIR(fl.Commit.When)}
+	if out.Object != nil {
+		return map[string]any{"kind": "object", "expr": exprToIR(out.Object)}
 	}
-	for id, ep := range cf.usedEndpoints {
-		ir.Endpoints[id] = irEndpointSnap{
+	return map[string]any{"kind": "pipe", "source": out.Source, "clauses": clausesToIR(out.Clauses)}
+}
+
+func buildIRCommit(cd *CommitDecl) *irCommit {
+	if cd == nil {
+		return nil
+	}
+	return &irCommit{EndpointID: cd.EndpointID, With: exprToIR(cd.With), When: exprToIR(cd.When)}
+}
+
+func buildIREndpoints(used map[string]*EndpointSpec) map[string]irEndpointSnap {
+	out := make(map[string]irEndpointSnap, len(used))
+	for id, ep := range used {
+		out[id] = irEndpointSnap{
 			ID:       ep.ID,
 			Protocol: ep.Protocol,
 			Effect:   ep.Effect,
@@ -181,53 +229,14 @@ func buildCanonicalClosureIR(cf *CheckedFlow, plan *ExecutionPlan) ([]byte, stri
 			Output:   typeToIR(ep.Output),
 		}
 	}
-	raw, err := json.Marshal(ir)
-	if err != nil {
-		return nil, "", err
-	}
-	jcs, err := canonicalizeJCS(raw)
-	if err != nil {
-		return nil, "", err
-	}
-	sum := sha256.Sum256(jcs)
-	return jcs, "sha256:" + hex.EncodeToString(sum[:]), nil
+	return out
 }
 
-// LoadCompiledIR validates and verifies a canonical JCS FlowIR JSON envelope.
-func LoadCompiledIR(irJSON []byte, catalog EndpointCatalog, policy *CheckPolicy) (*ExecutionPlan, string, error) {
-	if _, err := resolveCheckPolicy(policy); err != nil {
-		return nil, "", err
+func semanticAnnsToIR(anns []AnnotationSpec, reg AnnotationRegistry) []irSemanticAnn {
+	if reg == nil {
+		reg = DefaultAnnotations()
 	}
-	jcs, err := canonicalizeJCS(irJSON)
-	if err != nil {
-		return nil, "", fmt.Errorf("flowlang: invalid FlowIR JSON: %w", err)
-	}
-	var ir canonicalClosureIR
-	if err := json.Unmarshal(jcs, &ir); err != nil {
-		return nil, "", fmt.Errorf("flowlang: decode FlowIR: %w", err)
-	}
-	if ir.Version != "v1" || ir.FlowName == "" {
-		return nil, "", fmt.Errorf("flowlang: unsupported FlowIR version %q or empty flow_name", ir.Version)
-	}
-	if catalog != nil {
-		for id, snap := range ir.Endpoints {
-			ep, ok := catalog.LookupEndpoint(id)
-			if !ok {
-				return nil, "", fmt.Errorf("flowlang: FlowIR endpoint %q missing in catalog", id)
-			}
-			if ep.Effect != snap.Effect {
-				return nil, "", fmt.Errorf("flowlang: FlowIR endpoint %q effect drift (%s vs %s)", id, snap.Effect, ep.Effect)
-			}
-		}
-	}
-	sum := sha256.Sum256(jcs)
-	digest := "sha256:" + hex.EncodeToString(sum[:])
-	return &ExecutionPlan{FlowName: ir.FlowName, HasCommit: ir.Commit != nil, IRDigest: digest}, digest, nil
-}
-
-func semanticAnnsToIR(anns []AnnotationSpec) []irSemanticAnn {
 	var out []irSemanticAnn
-	reg := DefaultAnnotations()
 	for _, a := range anns {
 		if def, ok := reg.Lookup(a.Name); ok && !def.AffectsDigest {
 			continue // exclude display-only @title / @example / @deprecated from semantic digest

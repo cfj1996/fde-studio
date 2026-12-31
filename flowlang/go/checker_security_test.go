@@ -453,8 +453,17 @@ flow cleared {
 		if HasErrors(diagsOk) || cf == nil {
 			t.Fatalf("expected taint-cleared flow to compile cleanly, got: %v", diagsOk)
 		}
-		if len(cf.Plan().SensitiveLineage) < 3 {
-			t.Fatalf("expected omitted sensitive lineage traces, got %+v", cf.Plan().SensitiveLineage)
+		hasOmitted, hasMasked := false, false
+		for _, tr := range cf.Plan().SensitiveLineage {
+			if tr.Disposition == "omitted" {
+				hasOmitted = true
+			}
+			if tr.Disposition == "masked" {
+				hasMasked = true
+			}
+		}
+		if !hasOmitted || !hasMasked {
+			t.Fatalf("expected both omitted and masked traces in SensitiveLineage, got %+v", cf.Plan().SensitiveLineage)
 		}
 	})
 
@@ -528,18 +537,126 @@ flow order_digest {
 		if err != nil {
 			t.Fatalf("MarshalJCS error: %v", err)
 		}
-		loadedPlan, loadedDigest, err := LoadCompiledIR(irBytes, cat, nil)
+		loaded, err := LoadCompiledIR(irBytes, cat, nil)
 		if err != nil {
 			t.Fatalf("LoadCompiledIR failed: %v", err)
 		}
-		if loadedDigest != cf1.Digest() || loadedPlan.IRDigest != cf1.Digest() {
-			t.Fatalf("loaded digest mismatch: %s vs %s", loadedDigest, cf1.Digest())
+		if loaded.Digest() != cf1.Digest() || loaded.Plan().IRDigest != cf1.Digest() {
+			t.Fatalf("loaded digest mismatch: %s vs %s", loaded.Digest(), cf1.Digest())
 		}
 
 		driftedAPI := strings.Replace(testSecurityAPI, "endpoint mall.list_orders {\n  connector: mall\n  effect: read", "endpoint mall.list_orders {\n  connector: mall\n  effect: write", 1)
 		catDrifted := mustTestCatalog(t, driftedAPI)
-		if _, _, err := LoadCompiledIR(irBytes, catDrifted, nil); err == nil {
+		if _, err := LoadCompiledIR(irBytes, catDrifted, nil); err == nil {
 			t.Fatalf("expected LoadCompiledIR to reject endpoint effect drift")
+		}
+	})
+}
+
+type customTestAnnReg map[string]AnnotationDef
+
+func (r customTestAnnReg) Lookup(name string) (AnnotationDef, bool) {
+	d, ok := r[name]
+	return d, ok
+}
+
+type customTestBuiltinReg map[string]BuiltinFunc
+
+func (r customTestBuiltinReg) Lookup(name string) (BuiltinFunc, bool) {
+	f, ok := r[name]
+	return f, ok
+}
+
+func TestChecker_DestructiveEffectAndCustomRegistries(t *testing.T) {
+	t.Run("effect: destructive rejected in fetch and allowed in top-level commit", func(t *testing.T) {
+		api := `
+connector ops { protocol: http }
+endpoint ops.account.purge {
+  connector: ops
+  effect: destructive
+  method: DELETE
+  path: "/accounts/{id}"
+  input { id: string }
+  output: { deleted: bool }
+}
+`
+		cat := mustTestCatalog(t, api)
+		badFetch := `
+flow bad_purge {
+  inputs { id: string }
+  fetch p = ops.account.purge { with { id: input.id } }
+  output { deleted: p.deleted }
+}
+`
+		if _, diags := CompileFlow("bad_purge.flow", badFetch, CheckOptions{Catalog: cat}); !hasDiagCode(diags, CodeSecEffect) {
+			t.Fatalf("expected %s when fetch calls destructive endpoint, got %v", CodeSecEffect, diags)
+		}
+
+		goodCommit := `
+flow good_purge {
+  inputs { id: string }
+  commit {
+    call: ops.account.purge
+    with { id: input.id }
+  }
+}
+`
+		cf, diags := CompileFlow("good_purge.flow", goodCommit, CheckOptions{Catalog: cat})
+		if HasErrors(diags) || cf == nil {
+			t.Fatalf("expected destructive endpoint allowed in top-level commit, got %v", diags)
+		}
+		if cf.Plan().Stages[0][0].Effect != EffectDestructive {
+			t.Fatalf("expected plan effect destructive, got %s", cf.Plan().Stages[0][0].Effect)
+		}
+	})
+
+	t.Run("custom BuiltinRegistry and AnnotationRegistry with AffectsDigest", func(t *testing.T) {
+		annReg := customTestAnnReg{
+			"audit_tag": {Name: "audit_tag", Targets: []AnnotationTarget{AnnTargetField}, AffectsDigest: true},
+			"ui_hint":   {Name: "ui_hint", Targets: []AnnotationTarget{AnnTargetField}, AffectsDigest: false},
+		}
+		builtins := customTestBuiltinReg{
+			"triple": {
+				Name: "triple", MinArgs: 1, MaxArgs: 1, CostPerCall: 2,
+				CheckTypes: func(args []*Type) (*Type, error) { return IntType(), nil },
+				Eval: func(_ *evalContext, args []Value) (Value, error) {
+					return IntValue(args[0].Int * 3), nil
+				},
+			},
+		}
+		srcA := `
+flow custom_ext {
+  inputs {
+    @audit_tag("tier1")
+    @ui_hint("hint_A")
+    n: int = 4
+  }
+  output { res: triple(input.n) }
+}
+`
+		srcB := strings.Replace(srcA, `"hint_A"`, `"hint_B"`, 1)
+		srcC := strings.Replace(srcA, `"tier1"`, `"tier2"`, 1)
+
+		opts := CheckOptions{Builtins: builtins, Annotations: annReg}
+		cfA, dA := CompileFlow("a.flow", srcA, opts)
+		cfB, dB := CompileFlow("b.flow", srcB, opts)
+		cfC, dC := CompileFlow("c.flow", srcC, opts)
+		if HasErrors(dA) || HasErrors(dB) || HasErrors(dC) {
+			t.Fatalf("custom registry compile failed: %v / %v / %v", dA, dB, dC)
+		}
+		if cfA.Digest() != cfB.Digest() {
+			t.Fatalf("AffectsDigest:false custom annotation changed digest: %s vs %s", cfA.Digest(), cfB.Digest())
+		}
+		if cfA.Digest() == cfC.Digest() {
+			t.Fatalf("AffectsDigest:true custom annotation must change digest")
+		}
+		rt, err := NewRuntime(RuntimeConfig{Builtins: builtins})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := rt.Run(nil, cfA, RunRequest{Inputs: map[string]any{"n": 7}})
+		if err != nil || out.Output.Map["res"].Int != 21 {
+			t.Fatalf("expected triple(7)=21, got %+v (err=%v)", out, err)
 		}
 	})
 }

@@ -339,6 +339,19 @@ func (fc *flowChecker) inferCall(c *CallExpr, scope *exprScope) *Type {
 			return AnyType()
 		}
 		if bf.ClearsTaint {
+			if maxSens.IsSensitive() {
+				path := c.Name
+				if len(c.Args) > 0 {
+					if p := exprPathString(c.Args[0]); p != "" {
+						path = p
+					}
+				}
+				fc.taintTraces = append(fc.taintTraces, TaintTrace{
+					FieldPath:   path,
+					Sensitivity: maxSens,
+					Disposition: "masked",
+				})
+			}
 			return ret.ClearSensitivity()
 		}
 		return ret.WithSensitivity(maxSens)

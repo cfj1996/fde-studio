@@ -11,6 +11,7 @@ type CheckedFlow struct {
 	file            *FlowFile
 	catalog         EndpointCatalog
 	policy          CheckPolicy
+	annotations     AnnotationRegistry
 	stages          [][]FetchDecl
 	inputType       *ObjectType
 	fetchTypes      map[string]*Type
@@ -64,23 +65,7 @@ func CheckFlow(file *FlowFile, opts CheckOptions) (*CheckedFlow, []Diagnostic) {
 	}
 	annReg := compositeAnnotationRegistry{primary: opts.Annotations, fallback: DefaultAnnotations()}
 	cat, impDiags := loadImportedCatalog(file, opts.Catalog, opts.SourceLoader, annReg)
-	fc := &flowChecker{
-		file:          file,
-		catalog:       cat,
-		policy:        policy,
-		builtins:      compositeBuiltinRegistry{primary: opts.Builtins, fallback: DefaultBuiltins()},
-		annotations:   annReg,
-		localTypes:    make(map[string]*ObjectType),
-		funcs:         make(map[string]FnDecl, len(file.Functions)),
-		fnParamTypes:  make(map[string][]ParamTypeSpec, len(file.Functions)),
-		fnReturnTypes: make(map[string]*Type, len(file.Functions)),
-		fnTaintFlows:  make(map[string][]bool, len(file.Functions)),
-		fetchTypes:    make(map[string]*Type),
-		viewTypes:     make(map[string]*Type),
-		usedEndpoints: make(map[string]*EndpointSpec),
-		usedFeatures:  make(map[string]bool),
-		diags:         impDiags,
-	}
+	fc := newFlowChecker(file, cat, policy, opts.Builtins, annReg, impDiags)
 
 	fc.checkASTBudget()
 	fc.checkLocalTypes()
@@ -93,41 +78,69 @@ func CheckFlow(file *FlowFile, opts CheckOptions) (*CheckedFlow, []Diagnostic) {
 		fc.diags = append(fc.diags, newErrorDiag(CodeCycleDAG, file.Flow.Span, fmt.Sprintf("cyclic dependency among fetch nodes: %s", strings.Join(cycle, " -> ")), "break the circular fetch dependency"))
 		return nil, fc.diags
 	}
+	outType := fc.checkFlowBody(stages)
+	return fc.buildCheckedFlow(stages, outType), fc.diags
+}
 
+func newFlowChecker(file *FlowFile, cat EndpointCatalog, policy CheckPolicy, builtins BuiltinRegistry, annReg AnnotationRegistry, impDiags []Diagnostic) *flowChecker {
+	return &flowChecker{
+		file:          file,
+		catalog:       cat,
+		policy:        policy,
+		builtins:      compositeBuiltinRegistry{primary: builtins, fallback: DefaultBuiltins()},
+		annotations:   annReg,
+		localTypes:    make(map[string]*ObjectType),
+		funcs:         make(map[string]FnDecl, len(file.Functions)),
+		fnParamTypes:  make(map[string][]ParamTypeSpec, len(file.Functions)),
+		fnReturnTypes: make(map[string]*Type, len(file.Functions)),
+		fnTaintFlows:  make(map[string][]bool, len(file.Functions)),
+		fetchTypes:    make(map[string]*Type),
+		viewTypes:     make(map[string]*Type),
+		usedEndpoints: make(map[string]*EndpointSpec),
+		usedFeatures:  make(map[string]bool),
+		diags:         impDiags,
+	}
+}
+
+func (fc *flowChecker) checkFlowBody(stages [][]FetchDecl) *Type {
 	for _, stage := range stages {
 		for _, fd := range stage {
 			fc.checkFetch(fd)
 		}
 	}
-	for _, vd := range file.Flow.Views {
+	for _, vd := range fc.file.Flow.Views {
 		fc.checkView(vd)
 	}
-	for _, rd := range file.Flow.Rules {
+	for _, rd := range fc.file.Flow.Rules {
 		fc.checkRule(rd)
 	}
 	var outType *Type = NullType()
-	if file.Flow.Commit != nil {
-		fc.checkCommit(file.Flow.Commit)
-		if ep, ok := fc.catalog.LookupEndpoint(file.Flow.Commit.EndpointID); ok && ep.Output != nil {
+	if fc.file.Flow.Commit != nil {
+		fc.checkCommit(fc.file.Flow.Commit)
+		if ep, ok := fc.catalog.LookupEndpoint(fc.file.Flow.Commit.EndpointID); ok && ep.Output != nil {
 			outType = ep.Output.Clone()
 		}
 	}
-	if file.Flow.Output != nil {
-		outType = fc.checkOutput(file.Flow.Output)
+	if fc.file.Flow.Output != nil {
+		outType = fc.checkOutput(fc.file.Flow.Output)
 	}
 	fc.checkWorstCaseBudget(stages)
-	fc.auditOutputSensitivity(outType, file.Flow.Span)
+	fc.auditOutputSensitivity(outType, fc.file.Flow.Span)
+	return outType
+}
 
+func (fc *flowChecker) buildCheckedFlow(stages [][]FetchDecl, outType *Type) *CheckedFlow {
 	var dynWarns []Diagnostic
 	for _, d := range fc.diags {
 		if d.Severity == SeverityWarning {
 			dynWarns = append(dynWarns, d)
 		}
 	}
-	cf := &CheckedFlow{
-		file:            file,
+	return &CheckedFlow{
+		file:            fc.file,
 		catalog:         fc.catalog,
-		policy:          policy,
+		policy:          fc.policy,
+		annotations:     fc.annotations,
 		stages:          stages,
 		inputType:       fc.inputType,
 		fetchTypes:      fc.fetchTypes,
@@ -141,7 +154,6 @@ func CheckFlow(file *FlowFile, opts CheckOptions) (*CheckedFlow, []Diagnostic) {
 		taintTraces:     fc.taintTraces,
 		dynamicWarnings: dynWarns,
 	}
-	return cf, fc.diags
 }
 
 // CheckExpr statically checks a standalone pure expression against env and an optional expected return type.
