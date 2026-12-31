@@ -14,6 +14,7 @@ export interface TopEntryShellProps {
   onCancelSwitchTenant?: () => void;
   onOpenAuth: () => void;
   onLogout?: () => void;
+  onOpenBizPackWorkbench?: () => void;
   children: React.ReactNode;
 }
 
@@ -29,6 +30,7 @@ export const TopEntryShell: React.FC<TopEntryShellProps> = ({
   onCancelSwitchTenant,
   onOpenAuth,
   onLogout,
+  onOpenBizPackWorkbench,
   children,
 }) => {
   const realTenants = tenants.filter((t) => t.tenantId !== 'tenant_default' || !authSession);
@@ -127,6 +129,16 @@ export const TopEntryShell: React.FC<TopEntryShellProps> = ({
 
         {/* Right: Auth status & settings */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {onOpenBizPackWorkbench && (
+            <button
+              type="button"
+              className="btn-sm"
+              data-testid="top-entry-bizpack-v2"
+              onClick={onOpenBizPackWorkbench}
+            >
+              BizPack v0.2 研发台
+            </button>
+          )}
           {!authSession ? (
             <>
               <span className="pill pill-warn" data-testid="auth-status-badge">

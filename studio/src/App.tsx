@@ -16,6 +16,8 @@ import { ProjectGridPage } from './components/shell/ProjectGridPage';
 import { StudioAuthModal } from './components/shell/StudioAuthModal';
 import { FullscreenMapStage } from './components/map/FullscreenMapStage';
 import { GlobalKnowledgePage } from './components/kb/GlobalKnowledgePage';
+import { BizPackWorkbenchPage } from './bizpack/BizPackWorkbenchPage';
+import type { BizPackStudioClient } from './bizpack/bizPackStudioTypes';
 
 export interface AppProps {
   initialPack?: BusinessPack | null;
@@ -25,6 +27,7 @@ export interface AppProps {
   requireLogin?: boolean;
   bridge?: FdeCliV2Bridge;
   engineBridge?: StudioEngineBridge;
+  bizPackClient?: BizPackStudioClient;
 }
 
 export const App: React.FC<AppProps> = ({
@@ -35,12 +38,14 @@ export const App: React.FC<AppProps> = ({
   requireLogin = false,
   bridge = fdeCliV2Bridge,
   engineBridge: injectedEngineBridge,
+  bizPackClient,
 }) => {
   const [authClient] = useState(() => new StudioAuthClient());
   const [kbClient] = useState(() => new HubKnowledgeClient(authClient));
   const [authSession, setAuthSession] = useState<StudioAuthSession | null>(null);
   const [offlineBypass, setOfflineBypass] = useState(!requireLogin);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [bizPackOpen, setBizPackOpen] = useState(false);
 
   const ws = useWorkspaceAppController({
     initialPack,
@@ -86,6 +91,15 @@ export const App: React.FC<AppProps> = ({
         client={authClient}
         onClose={() => {}}
         onAuthenticated={handleAuthenticated}
+      />
+    );
+  }
+
+  if (bizPackOpen) {
+    return (
+      <BizPackWorkbenchPage
+        client={bizPackClient}
+        onBackToLegacy={() => setBizPackOpen(false)}
       />
     );
   }
@@ -167,6 +181,7 @@ export const App: React.FC<AppProps> = ({
         }}
         onCancelSwitchTenant={() => ws.tenantStore.cancelPendingSwitch()}
         onOpenAuth={() => setAuthModalOpen(true)}
+        onOpenBizPackWorkbench={() => setBizPackOpen(true)}
         onLogout={() => {
           void authClient.logout().then(() => setAuthSession(null));
         }}
