@@ -1,6 +1,6 @@
 # 子计划 4/6：FDE 中台（Hub）运行时与管理控制台实现计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **执行规范**：遵循仓库 `AGENTS.md` 与 GitHub Spec Kit（`/speckit-implement` / `/speckit-converge`）按任务小步 TDD 推进。
 
 **Goal:** 为 FDE 中台（`hub/` + `admin-console/`）构建全新、干净的 BizPack v0.2 运行时与控制面：不可变 `.fdepack` 验签入库、按「租户 + 包」隔离的正式版/候选版双槽位与指定验收账号路由、一键转正与回滚、生产环境 OAuth 2.1 配置（禁手填 token）与内置 6 项一致性自检、员工 OAuth 令牌 AES-256-GCM 信封加密托管与轮换（401/吊销即时失效）、手动与漂移自动熔断、两阶段不可变审计持久化，以及基于 Ant Design (`zhCN`) 的 Hub 管理端 4 个核心页面。
 

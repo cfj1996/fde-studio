@@ -1,6 +1,6 @@
 # 子计划 5/6：FDE Agent Web（会话主线 + A2UI 多块合表 + 5 类电商控件 + PWA 降级）实现计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **执行规范**：遵循仓库 `AGENTS.md` 与 GitHub Spec Kit（`/speckit-implement` / `/speckit-converge`）按任务小步 TDD 推进。
 
 **Goal:** 为 FDE 助理（`agent-web/server/` + `agent-web/web/`）构建全新的 BizPack v0.2 **会话主线 + A2UI 动态表单投影**工作台：完整落地用户确认的**场景 1（分步补齐等级价格）**与**场景 2（一步创建商品并带等级价格多块动态合表）**、5 类电商核心控件（`table_editor`、`spec_matrix`、`tree_select`、`remote_select`、`media_gallery`）、手机 PWA 折叠手风琴卡片降级、纯对话逐项问答降级（`FallbackPrompt`）、员工 OAuth 2.1 授权与 401 即时重连闭环，以及唯一收口于会话流的权威变更差异卡片（`null` 显式标「未设置/未核实」）与单次 `confirm_token` `[确认保存]` 门禁。
 

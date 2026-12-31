@@ -3,7 +3,7 @@
 > 状态：已批准定稿（结合五方架构评审与场景 1/2 A2UI 会话协同闭环修订）
 > 日期：2026-12-30
 > 协议标识：`apiVersion: bizpack.fde.dev/v0.2`
-> 配套总体设计：[2026-12-30-studio-business-network-design.md](./2026-12-30-studio-business-network-design.md)
+> 配套总体设计：[spec.md](./spec.md)
 
 ---
 

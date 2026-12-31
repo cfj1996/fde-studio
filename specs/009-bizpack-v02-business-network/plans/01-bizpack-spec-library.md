@@ -1,6 +1,6 @@
 # BizPack v0.2 规格库（`hub/pkg/bizpack`）实现计划（子计划 1/6）
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **执行规范**：遵循仓库 `AGENTS.md` 与 GitHub Spec Kit（`/speckit-implement` / `/speckit-converge`）按任务小步 TDD 推进。
 
 **Goal:** 用 Go 实现 BizPack v0.2 六层协议的纯领域核心库 `hub/pkg/bizpack`：领域模型、严格加载、双向字段编解码（`codecs/mappings`）、单向 DAG 与安全不变量校验、内置电商纯函数的 CEL 编译校验、发布门禁、JCS 三层摘要、`.fdepack` 签名打包/安全解包与证据影响分析（本版本不做独立 CLI）。
 
@@ -9,8 +9,8 @@
 **Tech Stack:** Go 1.25（`hub/go.mod`）、`gopkg.in/yaml.v3`（已有）、`github.com/google/cel-go`（已有）、标准库 `archive/zip`、`crypto/ed25519`、`crypto/sha256`、`math/big`、`testing`。
 
 **Spec:**
-- 协议规范：`docs/superpowers/specs/2026-12-30-bizpack-protocol-v0.2.md`
-- 总体设计：`docs/superpowers/specs/2026-12-30-studio-business-network-design.md`
+- 协议规范：`specs/009-bizpack-v02-business-network/protocol-v0.2.md`
+- 总体设计：`specs/009-bizpack-v02-business-network/spec.md`
 
 ---
 
@@ -102,7 +102,7 @@ func LoadDir(fsys fs.FS) (*Pack, error)
 func LoadSingleFile(r io.Reader, sourceName string) (*Pack, error)
 ```
 
-结构体字段严格对齐 `2026-12-30-bizpack-protocol-v0.2.md` §3–§5（含 `Request.Effect`、`Request.PathParams`、`Operation.Aspect`、`Operation.Prepare`、`Operation.Commit`、`Operation.Requires` 的 `SatisfiableByAspect`、`UISection.ForOperation`、`UISection.Extends`、`Evidence.Locator.Symbol`、`Evidence.Reproducible`）。同一 YAML 文件支持用 `---` 分隔多个同层或跨层资源文档。
+结构体字段严格对齐 `protocol-v0.2.md` §3–§5（含 `Request.Effect`、`Request.PathParams`、`Operation.Aspect`、`Operation.Prepare`、`Operation.Commit`、`Operation.Requires` 的 `SatisfiableByAspect`、`UISection.ForOperation`、`UISection.Extends`、`Evidence.Locator.Symbol`、`Evidence.Reproducible`）。同一 YAML 文件支持用 `---` 分隔多个同层或跨层资源文档。
 
 - [ ] **Step 1: 编写 `testdata/kp-mall` 样例包** — 直接落地协议规范 §3–§5 的完整商品管理样例（含 `mall.auth.permission_keys`、`mall.oss.policy`、`mall.tag.list_all`、`mall.sku.list`、`mall.product.search`、`mall.product.raw_detail`、`mall.product.save_full`、`mall.product.create_basic`、`mall.product.set_level_price`、`mall.product.set_tags`、`mall.ui.level_price_section` 及对应 `evidence`/`conflict`）。
 - [ ] **Step 2: 写失败测试**

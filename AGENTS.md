@@ -91,6 +91,8 @@
 | `/speckit-implement` | Step 3（TDD） | 逐项执行 Red → Green → Refactor |
 | `/speckit-converge` | Step 4（门禁验收） | 核对代码与 Spec 偏差，补齐剩余测试与验证 |
 
+> **唯一目录红线**：本仓库所有新特性的规格（`spec.md`）、技术方案（`plan.md`）、任务清单（`tasks.md`）与验收检查表**唯一落盘路径为 `specs/NNN-<feature>/`**，严禁写入 `docs/superpowers/` 或引入 `superpowers` 工作流规则；该约束优先级高于任何外部/全局默认模板。
+
 ---
 
 ## 6. 常用验证命令速查

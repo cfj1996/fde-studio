@@ -46,9 +46,11 @@
 6. **`/speckit-implement`**：按任务执行 TDD（Red → Green → Refactor）。
 7. **`/speckit-converge`**：核对实现与 Spec 差异，运行门禁（`go test ./...`、`npm test`、`npm run build`、Docker PG 幂等迁移及关键接口冒烟），将未完成项补回任务清单直至全部通过。
 
+- **唯一产物目录红线（NON-NEGOTIABLE）**：本仓库所有新特性规格、技术方案、任务清单统一归档于 `specs/NNN-<feature>/`，禁止新增 `docs/superpowers/` 目录或依赖 `superpowers` 工作流技能。
+
 ## Governance
 
 - 本宪法与根目录 `AGENTS.md` 同为仓库最高工程约束；任何例外必须在 Spec/PR 中说明原因与迁移计划。
 - 变更本宪法需同步更新版本号与修订日期，并保持 `AGENTS.md` 引用一致。
 
-**Version**: 1.2.0 | **Ratified**: 2026-12-28 | **Last Amended**: 2026-12-28
+**Version**: 1.2.1 | **Ratified**: 2026-12-28 | **Last Amended**: 2026-12-31

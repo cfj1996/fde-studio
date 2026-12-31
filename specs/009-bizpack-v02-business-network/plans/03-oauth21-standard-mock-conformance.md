@@ -1,6 +1,6 @@
 # 标准 OAuth 2.1 接入规范、模拟授权服务器与一致性自检实现计划（子计划 3/6）
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **执行规范**：遵循仓库 `AGENTS.md` 与 GitHub Spec Kit（`/speckit-implement` / `/speckit-converge`）按任务小步 TDD 推进。
 
 **Goal:** 交付业务平台标准 OAuth 2.1 + PKCE（对齐 MCP Authorization）接入规范文档、可内嵌单测与独立本地启动的模拟授权服务器 `hub/pkg/mockauth` + `hub/cmd/mock-auth`，以及供 Studio 与 Hub 直接调用的内置一致性自检库 `hub/pkg/oauthconformance`（本版本不做独立 CLI），使 FDE 侧开发与联调完全不等业务平台改造（D15）。
 
@@ -12,8 +12,8 @@
 **Tech Stack:** Go 1.25（`hub/go.mod`）、Go 标准库（`net/http`、`crypto/sha256`、`crypto/rand`、`encoding/base64`、`encoding/json`、`net/http/httptest`、`testing`）、`github.com/cfj1996/fde-studio/hub/pkg/bizpack`、`github.com/cfj1996/fde-studio/hub/pkg/engine`（仅 Task 5 联调测试）。
 
 **Spec:**
-- 总体设计：`docs/superpowers/specs/2026-12-30-studio-business-network-design.md`（§12、§13、D5、D6、D14、D15）
-- 协议规范：`docs/superpowers/specs/2026-12-30-bizpack-protocol-v0.2.md`（§3.1 `auth` 声明）
+- 总体设计：`specs/009-bizpack-v02-business-network/spec.md`（§12、§13、D5、D6、D14、D15）
+- 协议规范：`specs/009-bizpack-v02-business-network/protocol-v0.2.md`（§3.1 `auth` 声明）
 
 ---
 

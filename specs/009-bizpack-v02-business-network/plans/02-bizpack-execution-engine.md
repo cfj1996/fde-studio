@@ -1,6 +1,6 @@
 # 会话草稿与执行引擎（`hub/pkg/engine`）实现计划（子计划 2/6）
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **执行规范**：遵循仓库 `AGENTS.md` 与 GitHub Spec Kit（`/speckit-implement` / `/speckit-converge`）按任务小步 TDD 推进。
 
 **Goal:** 基于已落地的 `hub/pkg/bizpack` 纯领域库，实现 BizPack v0.2 运行态核心引擎 `hub/pkg/engine`：权限与熔断裁剪、受限 CEL 求值、出站 HTTP 沙箱与入模脱敏、独立 OSS 上传与动态字典、`prepare` 上下文消歧、`SessionPlanDraft`（A2UI 单块唤起、多块动态合表与无 UI 降级问答）、会话流权威差异确认与一次性 `confirm_token`、`read_modify_write` 全量防置空提交、回读重试、两阶段 `WRITE_INTENT` 审计、漂移自动停用，以及离线样本/在线夹具测试执行器。
 
@@ -9,8 +9,8 @@
 **Tech Stack:** Go 1.25（`hub/go.mod`）、`github.com/cfj1996/fde-studio/hub/pkg/bizpack`、`github.com/google/cel-go`、Go 标准库（`net/http`、`net`、`crypto/hmac`、`crypto/sha256`、`mime/multipart`、`testing`、`net/http/httptest`）。
 
 **Spec:**
-- 协议规范：`docs/superpowers/specs/2026-12-30-bizpack-protocol-v0.2.md`（§3–§6）
-- 总体设计：`docs/superpowers/specs/2026-12-30-studio-business-network-design.md`（§8、§10、§14、D21–D26）
+- 协议规范：`specs/009-bizpack-v02-business-network/protocol-v0.2.md`（§3–§6）
+- 总体设计：`specs/009-bizpack-v02-business-network/spec.md`（§8、§10、§14、D21–D26）
 - 上游依赖：`hub/pkg/bizpack`（已合入 `main` @ `14d8b6f`）
 
 ---
