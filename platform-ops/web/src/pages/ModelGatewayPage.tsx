@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import type { PlatformApiClient } from '../api/platformClient';
 import { ModelRegistryPanel } from '../components/ModelRegistryPanel';
 import { useI18n } from '../i18n';
@@ -26,6 +27,7 @@ export function ModelGatewayPage({
   onNotify,
 }: ModelGatewayPageProps) {
   const { t } = useI18n();
+  const getToken = useCallback(() => client.getToken(), [client]);
 
   return (
     <section aria-label={t('gateway.sectionAria')}>
@@ -41,7 +43,7 @@ export function ModelGatewayPage({
       <ModelRegistryPanel
         mode={client.getMode()}
         role={role}
-        getToken={() => client.getToken()}
+        getToken={getToken}
         onNotify={onNotify}
       />
     </section>

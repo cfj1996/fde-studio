@@ -2,8 +2,10 @@ package bizpack
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -498,6 +500,29 @@ path: /a
 	})
 
 	t.Run("rejects symlinked yaml file", func(t *testing.T) {
+		// Always verify symlink rejection in-memory via fstest.MapFS (works on all OSes, including non-admin Windows).
+		memFS := fstest.MapFS{
+			"pack.yaml": &fstest.MapFile{
+				Data: []byte(`apiVersion: bizpack.fde.dev/v0.2
+kind: pack
+id: sym-pack
+version: 1.0.0
+security_epoch: 1
+auth:
+  type: oauth2
+`),
+				Mode: 0o644,
+			},
+			"requests/leak.yaml": &fstest.MapFile{
+				Data: []byte(validReqYAML),
+				Mode: fs.ModeSymlink | 0o644,
+			},
+		}
+		if _, err := LoadDir(memFS); err == nil {
+			t.Fatalf("expected fstest symlinked yaml in pack directory to be rejected, got nil")
+		}
+
+		// Also verify OS-level symlink rejection when supported by the host OS privileges.
 		tmp := t.TempDir()
 		outside := filepath.Join(t.TempDir(), "outside.yaml")
 		if err := os.WriteFile(outside, []byte(validReqYAML), 0o600); err != nil {
@@ -518,6 +543,10 @@ auth:
 			t.Fatal(err)
 		}
 		if err := os.Symlink(outside, filepath.Join(reqDir, "leak.yaml")); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Logf("skipping OS-level os.Symlink check on unprivileged Windows (fstest symlink rejection already verified): %v", err)
+				return
+			}
 			t.Fatal(err)
 		}
 		if _, err := LoadDir(os.DirFS(tmp)); err == nil {

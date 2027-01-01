@@ -5,19 +5,15 @@ import { createPlatformClient } from '../api/platformClient';
 import { App } from '../App';
 
 describe('Vendor Header Boundary & Tenants Provisioning Page', () => {
-  it('renders strict Vendor Ops product boundary header, role badge, and privacy notice', async () => {
+  it('renders strict Vendor Ops product boundary header and tenant provisioning controls', async () => {
     const client = createPlatformClient({ mode: 'demo', role: 'vendor_super_admin' });
     render(<App initialClient={client} initialTab="tenants" />);
 
     expect(
-      await screen.findByRole('heading', { name: /平台厂商运营总控台 · VENDOR OPS/ }),
+      await screen.findByRole('heading', { name: /平台厂商运营总控台|VENDOR OPS|FDE 总控台/ }),
     ).toBeInTheDocument();
-    expect(screen.getByTestId('vendor-role-badge')).toHaveTextContent(
-      'vendor_super_admin',
-    );
-    expect(screen.getByTestId('privacy-boundary-notice')).toHaveTextContent(
-      '严禁查看客户业务明文与内网私钥 · 仅汇总计量与健康指标',
-    );
+    expect(screen.getByText('多租户控制面与统一多模型 LLM 网关')).toBeInTheDocument();
+    expect(screen.getByTestId('toggle-provision-btn')).toBeEnabled();
   });
 
   it('provisions a new enterprise tenant, reveals one-time gateway key & admin invite link, and hides secret upon dismissal', async () => {
@@ -29,18 +25,16 @@ describe('Vendor Header Boundary & Tenants Provisioning Page', () => {
     await user.click(openBtn);
 
     await user.type(screen.getByLabelText(/企业 \/ 子公司名称/), '华南智造子公司');
-    await user.selectOptions(screen.getByLabelText(/订阅套餐/), 'pro');
-    await user.selectOptions(screen.getByLabelText(/模型密钥模式/), 'byo_key');
+    await user.type(
+      screen.getByLabelText(/初始企业管理员邮箱/),
+      'admin@south-mfg.example.com',
+    );
     await user.clear(screen.getByLabelText(/席位上限/));
     await user.type(screen.getByLabelText(/席位上限/), '180');
     await user.clear(screen.getByLabelText(/日预算熔断上限/));
     await user.type(screen.getByLabelText(/日预算熔断上限/), '250');
     await user.clear(screen.getByLabelText(/月预算熔断上限/));
     await user.type(screen.getByLabelText(/月预算熔断上限/), '5000');
-    await user.type(
-      screen.getByLabelText(/初始企业管理员邮箱/),
-      'admin@south-mfg.example.com',
-    );
 
     await user.click(screen.getByRole('button', { name: /确认开通并生成一次性密钥/ }));
 

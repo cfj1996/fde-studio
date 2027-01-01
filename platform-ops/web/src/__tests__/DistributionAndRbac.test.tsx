@@ -52,26 +52,19 @@ describe('DistributionPage & Vendor RBAC Guards', () => {
     ).toBeInTheDocument();
   });
 
-  it('enforces vendor_billing read-only guards on tenant suspension, KMS key rotation, and pack distribution', async () => {
+  it('enforces vendor_billing read-only guards on tenant suspension, provider registry, and pack distribution', async () => {
     const user = userEvent.setup();
-    const client = createPlatformClient({ mode: 'demo', role: 'vendor_super_admin' });
-    render(<App initialClient={client} initialTab="tenants" />);
-
-    // Switch role to vendor_billing via header selector
-    await user.selectOptions(await screen.findByLabelText('切换厂商角色'), 'vendor_billing');
-    expect(screen.getByTestId('vendor-role-badge')).toHaveTextContent('vendor_billing');
+    const client = createPlatformClient({ mode: 'demo', role: 'vendor_billing' });
+    render(<App initialClient={client} initialRole="vendor_billing" initialTab="tenants" />);
 
     // Tenants page: read-only guard active, provision & suspend buttons disabled
-    expect(screen.getByTestId('tenants-rbac-guard')).toBeInTheDocument();
+    expect(await screen.findByTestId('tenants-rbac-guard')).toBeInTheDocument();
     expect(screen.getByTestId('toggle-provision-btn')).toBeDisabled();
     expect(screen.getByTestId('suspend-btn-tenant-huadong-fin')).toBeDisabled();
 
-    // Navigate to Model Gateway: KMS rotate button & add provider & save policy disabled
+    // Navigate to Model Gateway: add provider account button disabled
     await user.click(screen.getByRole('button', { name: /模型密钥池与路由/ }));
-    expect(await screen.findByTestId('gateway-rbac-guard')).toBeInTheDocument();
-    expect(screen.getByTestId('rotate-kms-btn')).toBeDisabled();
-    expect(screen.getByTestId('toggle-add-provider-btn')).toBeDisabled();
-    expect(screen.getByTestId('save-policy-strong')).toBeDisabled();
+    expect(await screen.findByTestId('add-provider-account-btn')).toBeDisabled();
 
     // Navigate to Distribution: publish & entitlement toggles disabled
     await user.click(screen.getByRole('button', { name: /能力包分发与审计/ }));

@@ -732,6 +732,7 @@ export function ModelRegistryPanel({ mode, role, getToken, onNotify }: ModelRegi
             : '接入新服务商（密钥信封加密存储）'
         }
         open={accountDrawerOpen}
+        forceRender
         onClose={() => {
           setAccountDrawerOpen(false);
           setEditingAccount(null);
