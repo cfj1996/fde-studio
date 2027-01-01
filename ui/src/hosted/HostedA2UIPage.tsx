@@ -1,263 +1,283 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  A2UIFormPanel,
-  A2UIViewRenderer,
-  type A2UIViewActionPayload,
-  type ValueSetQueryParams,
+  createApprovalClient,
+  createTimelineClient,
+  isSafeLegacyPageUrl,
+  ProtocolApiError,
+  type ApprovalClient,
+  type ApprovalPlanView,
+  type PackCatalogSummary,
+  type TimelineClient,
 } from '@fde/a2ui-kit';
 import '@fde/a2ui-kit/styles.css';
-import { AlertTriangle, RefreshCw } from 'lucide-react';
-import { HostedConfirmCard } from './HostedConfirmCard';
-import { HostedHistoryList } from './HostedHistoryList';
-import {
-  HostedDisambiguateCard,
-  HostedExecutionBanner,
-  HostedLoginCard,
-  HostedOAuthPrompt,
-} from './HostedSubCards';
-import {
-  HostedSessionApi,
-  type HostedSessionMessage,
-  type HostedSessionState,
-} from './hostedSessionApi';
-import { useHostedSession } from './useHostedSession';
+import { AlertTriangle, Home, RefreshCw } from 'lucide-react';
+import { H5ApprovalView } from './H5ApprovalView';
+import { H5DraftSheetView } from './H5DraftSheetView';
+import { H5HomeView } from './H5HomeView';
+import { H5ImBindView } from './H5ImBindView';
+import { checkImSsoOrCookie, loginEmployeeCookie, type EmployeeLoginPayload } from './h5Auth';
+import { detectImEnvironment, parseH5Route, stripOAuthParamsFromUrl, type ParsedH5Route } from './h5Route';
+import { HostedLoginCard, HostedOAuthPrompt } from './HostedSubCards';
 import './hosted.css';
 
 export interface HostedA2UIPageProps {
-  api?: HostedSessionApi;
+  timelineClient?: TimelineClient;
+  approvalClient?: ApprovalClient;
+  fetchImpl?: typeof fetch;
   debounceMs?: number;
+  onVoiceTranscript?: () => Promise<string> | string;
 }
 
-function findLatestMessage(
-  messages: HostedSessionMessage[],
-  kind: HostedSessionMessage['kind'],
-): HostedSessionMessage | null {
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (messages[i].kind === kind) return messages[i];
-  }
-  return null;
-}
+export function HostedA2UIPage({
+  timelineClient: providedTimeline,
+  approvalClient: providedApproval,
+  fetchImpl,
+  debounceMs = 150,
+  onVoiceTranscript,
+}: HostedA2UIPageProps) {
+  const timelineClient = useMemo(
+    () => providedTimeline ?? createTimelineClient({ fetchImpl }),
+    [providedTimeline, fetchImpl],
+  );
+  const approvalClient = useMemo(
+    () => providedApproval ?? createApprovalClient({ fetchImpl }),
+    [providedApproval, fetchImpl],
+  );
 
-function HostedLaunchCard({ onLaunch }: { onLaunch: (packId: string) => void }) {
-  const [packId, setPackId] = useState('');
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    if (packId.trim()) onLaunch(packId.trim());
+  const [route, setRoute] = useState<ParsedH5Route>(() => parseH5Route());
+  const [authChecking, setAuthChecking] = useState(true);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [oauthPackId, setOAuthPackId] = useState<string | null>(null);
+  const [alertMsg, setAlertMsg] = useState<string | null>(null);
+
+  const [homeApprovals, setHomeApprovals] = useState<ApprovalPlanView[]>([]);
+  const [homePacks, setHomePacks] = useState<PackCatalogSummary[]>([]);
+  const [homeLoading, setHomeLoading] = useState(false);
+  const [reloadTick, setReloadTick] = useState(0);
+
+  const imEnv = useMemo(() => detectImEnvironment(), []);
+  const iconSrc = `${import.meta.env.BASE_URL}icon.svg`;
+
+  const bootstrapAuthAndOAuth = useCallback(async () => {
+    setAuthChecking(true);
+    setAlertMsg(null);
+    try {
+      const auth = await checkImSsoOrCookie('/api/v1', fetchImpl);
+      if (!auth.authenticated) {
+        setAuthRequired(true);
+        return;
+      }
+      setAuthRequired(false);
+
+      if (route.oauthCode && route.oauthState && route.packId) {
+        await timelineClient.exchangeOAuth(route.packId, {
+          code: route.oauthCode,
+          state: route.oauthState,
+          iss: route.oauthIss,
+        });
+        stripOAuthParamsFromUrl();
+        setOAuthPackId(null);
+        if (route.resumeApprovalId) {
+          await approvalClient.resumeAfterOAuth(route.resumeApprovalId).catch(() => undefined);
+        }
+      }
+    } catch (err) {
+      if (err instanceof ProtocolApiError && err.status === 401) {
+        setAuthRequired(true);
+        return;
+      }
+      setAlertMsg(err instanceof Error ? err.message : '初始化失败，请稍后重试');
+    } finally {
+      setAuthChecking(false);
+    }
+  }, [approvalClient, fetchImpl, route.oauthCode, route.oauthIss, route.oauthState, route.packId, route.resumeApprovalId, timelineClient]);
+
+  useEffect(() => {
+    void bootstrapAuthAndOAuth();
+  }, [bootstrapAuthAndOAuth, reloadTick]);
+
+  const loadHomeData = useCallback(async () => {
+    if (authChecking || authRequired || route.kind !== 'home') return;
+    setHomeLoading(true);
+    try {
+      const [approvalsRes, packsRes] = await Promise.all([
+        approvalClient.listApprovals('approver', 'pending_approval'),
+        timelineClient.listPacks().catch(() => [] as PackCatalogSummary[]),
+      ]);
+      setHomeApprovals(approvalsRes.approvals);
+      setHomePacks(packsRes);
+    } catch (err) {
+      if (err instanceof ProtocolApiError && err.status === 401) {
+        setAuthRequired(true);
+        return;
+      }
+      setAlertMsg(err instanceof Error ? err.message : '加载待办列表失败');
+    } finally {
+      setHomeLoading(false);
+    }
+  }, [approvalClient, authChecking, authRequired, route.kind, timelineClient]);
+
+  useEffect(() => {
+    void loadHomeData();
+  }, [loadHomeData, reloadTick]);
+
+  const handleLogin = async (payload: EmployeeLoginPayload) => {
+    setLoginBusy(true);
+    setLoginError(null);
+    try {
+      await loginEmployeeCookie(payload, '/api/v1', fetchImpl);
+      setAuthRequired(false);
+      setReloadTick((n) => n + 1);
+    } catch (err) {
+      setLoginError(err instanceof Error ? err.message : '登录失败，请检查账号和密码');
+    } finally {
+      setLoginBusy(false);
+    }
   };
-  return (
-    <section className="h5-card">
-      <h2 className="h5-card-title">打开托管业务视图</h2>
-      <p className="h5-card-desc">请通过含 session_id 或 pack_id 的业务链接访问，或输入能力包标识直接发起会话。</p>
-      <form className="h5-launch-form" onSubmit={handleSubmit}>
-        <label className="h5-field">
-          <span>能力包 ID（pack_id）</span>
-          <input
-            type="text"
-            placeholder="例如：kp-mall"
-            value={packId}
-            onChange={(e) => setPackId(e.target.value)}
-          />
-        </label>
-        <button type="submit" className="h5-btn-primary h5-btn-full" disabled={!packId.trim()}>
-          进入业务视图
-        </button>
-      </form>
-    </section>
-  );
-}
 
-interface HostedSessionBodyProps {
-  session: HostedSessionState;
-  api: HostedSessionApi;
-  busy: boolean;
-  debounceMs: number;
-  confirmingToken: string | null;
-  needsOAuth: boolean;
-  onStartOAuth: () => void;
-  onPatchDraft: (rev: number, aspect: string, vals: Record<string, unknown>) => Promise<number | void>;
-  onPatchRows: (rev: number, patches: import('@fde/a2ui-kit').DraftRowPatch[]) => Promise<number | void>;
-  onFinishDraft: () => Promise<void>;
-  onConfirmToken: (token: string) => Promise<void>;
-  onSendAction: (req: {
-    content: string;
-    trigger_op_id?: string;
-    prefill?: Record<string, unknown>;
-    select_candidate_id?: string;
-  }) => Promise<void>;
-}
-
-function HostedSessionBody({
-  session,
-  api,
-  busy,
-  debounceMs,
-  confirmingToken,
-  needsOAuth,
-  onStartOAuth,
-  onPatchDraft,
-  onPatchRows,
-  onFinishDraft,
-  onConfirmToken,
-  onSendAction,
-}: HostedSessionBodyProps) {
-  const messages = session.messages ?? [];
-  const latestViewMsg = findLatestMessage(messages, 'a2ui_view');
-  const latestConfirmMsg = findLatestMessage(messages, 'confirm_diff');
-  const latestReportMsg = findLatestMessage(messages, 'execution_report');
-  const latestDisambiguateMsg = findLatestMessage(messages, 'disambiguate');
-  const lastMsg = messages[messages.length - 1] ?? null;
-  const activeConfirmMsg =
-    latestConfirmMsg &&
-    ((!latestConfirmMsg.confirm_executed && !latestConfirmMsg.confirm_superseded) ||
-      lastMsg?.id === latestConfirmMsg.id)
-      ? latestConfirmMsg
-      : null;
-
-  const activeIds = new Set<string>(
-    [latestViewMsg?.id, activeConfirmMsg?.id, latestReportMsg?.id, latestDisambiguateMsg?.id].filter(
-      (id): id is string => Boolean(id),
-    ),
-  );
-
-  const handleViewAction = (payload: A2UIViewActionPayload) => {
-    void onSendAction({
-      content: payload.label,
-      trigger_op_id: payload.opId,
-      prefill: payload.prefill,
-    });
+  const handleStartOAuth = async (packId: string, resumeApprovalId = '') => {
+    if (!packId) return;
+    setAlertMsg(null);
+    try {
+      const url = new URL(window.location.pathname, window.location.origin);
+      url.searchParams.set('pack_id', packId);
+      if (resumeApprovalId) url.searchParams.set('resume_approval_id', resumeApprovalId);
+      const started = await timelineClient.startOAuth(packId, url.toString());
+      if (isSafeLegacyPageUrl(started.authorize_url)) {
+        window.location.assign(started.authorize_url);
+      } else {
+        setAlertMsg('授权跳转地址不安全，已拦截。');
+      }
+    } catch (err) {
+      setAlertMsg(err instanceof Error ? err.message : '启动 OAuth 授权失败');
+    }
   };
 
-  return (
-    <>
-      {needsOAuth && <HostedOAuthPrompt busy={busy} onAuthorize={onStartOAuth} />}
-      {latestReportMsg?.execution_report && (
-        <HostedExecutionBanner
-          report={latestReportMsg.execution_report}
-          busy={busy}
-          onTriggerRecommendation={(opId, title) =>
-            void onSendAction({ content: title, trigger_op_id: opId })
-          }
-        />
-      )}
-      {latestDisambiguateMsg?.candidates && latestDisambiguateMsg.candidates.length > 0 && (
-        <HostedDisambiguateCard
-          candidates={latestDisambiguateMsg.candidates}
-          busy={busy}
-          onSelect={(id, label) => void onSendAction({ content: label, select_candidate_id: id })}
-        />
-      )}
-      {latestViewMsg?.a2ui_view && (
-        <section className="h5-card" data-testid="hosted-view-section">
-          <A2UIViewRenderer view={latestViewMsg.a2ui_view} onAction={handleViewAction} />
-        </section>
-      )}
-      {session.a2ui_form && (
-        <section className="h5-card" data-testid="hosted-form-section">
-          <A2UIFormPanel
-            form={session.a2ui_form}
-            busy={busy}
-            debounceMs={debounceMs}
-            onPatchDraft={onPatchDraft}
-            onPatchRows={onPatchRows}
-            onFinishDraft={onFinishDraft}
-            onQueryValueSet={(q: ValueSetQueryParams) => api.queryValueSet(session.session_id, q)}
-            onUploadMedia={(ch: string, file: File) => api.uploadMedia(session.session_id, ch, file)}
-          />
-        </section>
-      )}
-      {activeConfirmMsg?.confirm && (
-        <HostedConfirmCard
-          confirm={activeConfirmMsg.confirm}
-          superseded={activeConfirmMsg.confirm_superseded}
-          executed={activeConfirmMsg.confirm_executed}
-          confirming={confirmingToken === activeConfirmMsg.confirm.confirm_token}
-          onConfirm={onConfirmToken}
-        />
-      )}
-      <HostedHistoryList messages={messages} excludeIds={activeIds} />
-    </>
-  );
-}
+  const goHome = () => {
+    if (typeof window !== 'undefined') {
+      window.history.replaceState({}, '', '/h5/');
+    }
+    setOAuthPackId(null);
+    setRoute(parseH5Route({ pathname: '/h5/', search: '' }));
+  };
 
-export function HostedA2UIPage({ api: providedApi, debounceMs = 150 }: HostedA2UIPageProps) {
-  const api = useMemo(() => providedApi ?? new HostedSessionApi(), [providedApi]);
-  const state = useHostedSession(api);
-  const needsOAuth = Boolean(state.oauthReconnect || state.session?.oauth_required);
+  const openApproval = (approvalId: string) => {
+    if (typeof window !== 'undefined') {
+      window.history.replaceState({}, '', `/h5/approvals/${encodeURIComponent(approvalId)}`);
+    }
+    setRoute(parseH5Route({ pathname: `/h5/approvals/${encodeURIComponent(approvalId)}`, search: '' }));
+  };
+
+  const openQuickAction = (packId: string, opId: string) => {
+    const search = `?pack_id=${encodeURIComponent(packId)}&op_id=${encodeURIComponent(opId)}`;
+    if (typeof window !== 'undefined') {
+      window.history.replaceState({}, '', `/h5/draft/quick${search}`);
+    }
+    setRoute(parseH5Route({ pathname: '/h5/draft/quick', search }));
+  };
+
+  const title =
+    route.kind === 'approval'
+      ? '业务审批单'
+      : route.kind === 'draft'
+        ? '快捷办理表单'
+        : route.kind === 'bind'
+          ? 'IM 安全绑定'
+          : 'FDE 视图 · 待办与快捷办理';
 
   return (
-    <div className="h5-shell" data-testid="hosted-a2ui-page">
+    <div className="h5-shell" data-testid="hosted-a2ui-page" data-im-env={imEnv ?? 'browser'}>
       <header className="h5-topbar">
         <div className="h5-brand">
-          <span className="h5-brand-title">
-            {state.session?.pack_id || state.params.packId || 'FDE View'}
-          </span>
-          {state.session?.pack_version && (
-            <span className="h5-meta-tag">v{state.session.pack_version}</span>
-          )}
+          <img src={iconSrc} alt="" width={24} height={24} style={{ borderRadius: 6 }} />
+          <span className="h5-brand-title">{title}</span>
         </div>
-        {state.session && (
+        <div className="h5-badge-row">
+          {route.kind !== 'home' && (
+            <button type="button" className="h5-btn-secondary" onClick={goHome} data-testid="h5-home-btn">
+              <Home size={14} aria-hidden="true" />
+              <span>首页</span>
+            </button>
+          )}
           <button
             type="button"
             className="h5-btn-secondary"
-            disabled={state.loading || state.busy}
-            onClick={() =>
-              void state.loadSession({ ...state.params, sessionId: state.session!.session_id })
-            }
+            onClick={() => setReloadTick((n) => n + 1)}
+            aria-label="刷新"
           >
             <RefreshCw size={14} aria-hidden="true" />
-            <span>刷新</span>
           </button>
-        )}
+        </div>
       </header>
 
       <main className="h5-container">
-        {state.alertMsg && (
+        {alertMsg && (
           <div className="h5-alert" role="alert">
             <AlertTriangle size={15} aria-hidden="true" />
-            <span>{state.alertMsg}</span>
+            <span>{alertMsg}</span>
           </div>
         )}
-        {state.authRequired && (
-          <HostedLoginCard busy={state.busy} error={state.loginError} onSubmit={state.login} />
+
+        {authChecking && <div className="h5-loading">正在检查登录状态…</div>}
+
+        {!authChecking && authRequired && (
+          <HostedLoginCard busy={loginBusy} error={loginError} onSubmit={handleLogin} />
         )}
-        {!state.authRequired && state.loading && !state.session && (
-          <div className="h5-loading">正在加载业务视图…</div>
+
+        {!authChecking && !authRequired && oauthPackId && (
+          <HostedOAuthPrompt
+            busy={false}
+            onAuthorize={() => void handleStartOAuth(oauthPackId, route.approvalId)}
+          />
         )}
-        {!state.authRequired &&
-          !state.loading &&
-          !state.session &&
-          !state.params.sessionId &&
-          !state.params.packId && (
-            <HostedLaunchCard
-              onLaunch={(packId) =>
-                state.setParams({
-                  sessionId: '',
-                  packId,
-                  opId: '',
-                  oauthCode: '',
-                  oauthState: '',
-                  oauthIss: '',
-                })
-              }
-            />
-          )}
-        {!state.authRequired && !state.session && state.oauthReconnect && (
-          <HostedOAuthPrompt busy={state.busy} onAuthorize={() => void state.startOAuth()} />
+
+        {!authChecking && !authRequired && route.kind === 'home' && (
+          <H5HomeView
+            pendingApprovals={homeApprovals}
+            packs={homePacks}
+            loading={homeLoading}
+            onOpenApproval={openApproval}
+            onQuickAction={(p, op) => openQuickAction(p, op)}
+          />
         )}
-        {!state.authRequired && state.session && (
-          <HostedSessionBody
-            session={state.session}
-            api={api}
-            busy={state.busy}
+
+        {!authChecking && !authRequired && route.kind === 'approval' && (
+          <H5ApprovalView
+            approvalId={route.approvalId}
+            approvalClient={approvalClient}
+            timelineClient={timelineClient}
+            onAuthRequired={() => setAuthRequired(true)}
+            onStartOAuth={(p, appId) => void handleStartOAuth(p, appId)}
+            onGoHome={goHome}
+            onVoiceTranscript={onVoiceTranscript}
+          />
+        )}
+
+        {!authChecking && !authRequired && route.kind === 'draft' && (
+          <H5DraftSheetView
+            draftId={route.draftId || route.sessionId}
+            packId={route.packId}
+            opId={route.opId}
             debounceMs={debounceMs}
-            confirmingToken={state.confirmingToken}
-            needsOAuth={needsOAuth}
-            onStartOAuth={() => void state.startOAuth()}
-            onPatchDraft={state.patchDraft}
-            onPatchRows={state.patchRows}
-            onFinishDraft={state.finishDraft}
-            onConfirmToken={state.confirmDraft}
-            onSendAction={state.sendAction}
+            timelineClient={timelineClient}
+            fetchImpl={fetchImpl}
+            onAuthRequired={() => setAuthRequired(true)}
+            onOAuthRequired={(p) => setOAuthPackId(p || route.packId)}
+            onGoHome={goHome}
+          />
+        )}
+
+        {!authChecking && !authRequired && route.kind === 'bind' && (
+          <H5ImBindView
+            bindCode={route.bindCode}
+            legacyBindRejected={route.legacyBindRejected}
+            onConfirmBind={async (code) => {
+              const res = await timelineClient.bindImCode(code);
+              return res.binding as { channel?: string; external_user_id?: string } | undefined;
+            }}
+            onGoHome={goHome}
           />
         )}
       </main>

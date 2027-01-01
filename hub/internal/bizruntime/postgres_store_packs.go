@@ -37,6 +37,7 @@ func NewPostgresStores(pool *pgxpool.Pool) *Stores {
 		KillSwitches:     pg,
 		Confirm:          pg,
 		Drafts:           pg,
+		Approvals:        pg,
 		Audits:           pg,
 	}
 }

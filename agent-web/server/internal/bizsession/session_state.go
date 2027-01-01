@@ -1,10 +1,13 @@
 package bizsession
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -234,4 +237,79 @@ func newID(prefix string) string {
 	var b [12]byte
 	_, _ = rand.Read(b[:])
 	return prefix + "_" + hex.EncodeToString(b[:])
+}
+
+func (o *Orchestrator) lockOwnedSession(ctx context.Context, caller CallerIdentity, sessionID string) (*sessionRecord, error) {
+	uid, tid := strings.TrimSpace(caller.UserID), strings.TrimSpace(caller.TenantID)
+	if uid == "" || tid == "" {
+		return nil, ErrUnauthorized
+	}
+	sid := strings.TrimSpace(sessionID)
+	o.mu.RLock()
+	rec, ok := o.sessions[sid]
+	o.mu.RUnlock()
+	if !ok {
+		if o.repo == nil {
+			return nil, ErrNotFound
+		}
+		snap, err := o.repo.Load(ctx, sid)
+		if err != nil {
+			return nil, err
+		}
+		loaded := recordFromSnapshot(snap)
+		o.mu.Lock()
+		o.evictSessionsLocked()
+		if existing, exists := o.sessions[sid]; exists {
+			rec = existing
+		} else {
+			o.sessions[sid] = loaded
+			rec = loaded
+		}
+		o.mu.Unlock()
+	}
+	rec.mu.Lock()
+	if o.repo != nil {
+		if snap, err := o.repo.Load(ctx, sid); err == nil && snap != nil && snap.Version > rec.version {
+			applySnapshotLocked(rec, snap)
+		}
+	}
+	if rec.userID != uid || rec.tenantID != tid {
+		rec.mu.Unlock()
+		return nil, ErrForbidden
+	}
+	return rec, nil
+}
+
+func (o *Orchestrator) commitAndUnlock(ctx context.Context, rec *sessionRecord) (*BizSessionState, error) {
+	snap := o.snapshotLocked(rec)
+	err := o.persistLocked(ctx, rec)
+	rec.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return snap, nil
+}
+
+func (o *Orchestrator) persistLocked(ctx context.Context, rec *sessionRecord) error {
+	if o.repo == nil || rec == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	snap := toSnapshotLocked(rec, o.now().UTC())
+	if err := o.repo.Save(ctx, snap); err != nil {
+		return err
+	}
+	rec.version = snap.Version
+	return nil
+}
+
+func (o *Orchestrator) handleOAuthErrLocked(rec *sessionRecord, err error, reason string) bool {
+	if !errors.Is(err, ErrOAuthReconnectRequired) {
+		return false
+	}
+	rec.oauthRequired = true
+	o.appendMsgLocked(rec, RoleAssistant, KindOAuthPrompt, reason)
+	return true
 }

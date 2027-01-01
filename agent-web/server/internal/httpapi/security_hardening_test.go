@@ -3,126 +3,138 @@ package httpapi
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/cfj1996/fde-studio/agent-web/server/internal/brain"
-	"github.com/cfj1996/fde-studio/agent-web/server/internal/mcpclient"
-	"github.com/cfj1996/fde-studio/agent-web/server/internal/store"
 )
 
-func TestTokenCipherAESGCMRoundTripAndTamperRejection(t *testing.T) {
-	key := bytes.Repeat([]byte{0x7a}, 32)
-	c, err := NewTokenCipherFromBase64(base64.StdEncoding.EncodeToString(key))
+func TestChannelRBAC_MemberForbiddenAndCrossTenantPrincipalEnforced(t *testing.T) {
+	env := newTestEnv(t, nil, "")
+
+	// 1. Member role MUST get 403 on PUT /api/v1/channels and POST /api/v1/channels/{id}/test
+	jarMember, _ := cookiejar.New(nil)
+	clientMember := &http.Client{Jar: jarMember}
+	r, _ := clientMember.Post(env.ts.URL+"/api/v1/auth/login", "application/json", strings.NewReader(`{"user_id":"emp_member","tenant_id":"ten_a","role":"member"}`))
+	r.Body.Close()
+
+	putReq, _ := http.NewRequest(http.MethodPut, env.ts.URL+"/api/v1/channels/wecom-1", strings.NewReader(`{"channel_type":"wecom_ws","name":"Bot","app_id":"a1"}`))
+	putResp, err := clientMember.Do(putReq)
 	if err != nil {
-		t.Fatalf("NewTokenCipherFromBase64 failed: %v", err)
+		t.Fatalf("PUT channel as member: %v", err)
 	}
-	secret := "eyJhbGciOiJFZERTQSJ9.hub-jwt-secret"
-	enc, err := c.Encrypt(secret)
-	if err != nil {
-		t.Fatalf("Encrypt failed: %v", err)
+	putResp.Body.Close()
+	if putResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for member PUT /api/v1/channels, got %d", putResp.StatusCode)
 	}
-	if !strings.HasPrefix(enc, "enc:v1:") || strings.Contains(enc, secret) {
-		t.Fatalf("expected enc:v1 ciphertext without plaintext, got %q", enc)
+
+	testResp, _ := clientMember.Post(env.ts.URL+"/api/v1/channels/wecom-1/test", "application/json", strings.NewReader(`{"channel_type":"wecom_ws","text":"hi"}`))
+	testResp.Body.Close()
+	if testResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for member POST /api/v1/channels/test, got %d", testResp.StatusCode)
 	}
-	dec, err := c.Decrypt(enc)
-	if err != nil || dec != secret {
-		t.Fatalf("Decrypt mismatch: dec=%q err=%v", dec, err)
+
+	// 2. tenant_admin in ten_a MUST be blocked (403) if body tries to spoof tenant_id="ten_b"
+	jarAdmin, _ := cookiejar.New(nil)
+	clientAdmin := &http.Client{Jar: jarAdmin}
+	r2, _ := clientAdmin.Post(env.ts.URL+"/api/v1/auth/login", "application/json", strings.NewReader(`{"user_id":"admin_a","tenant_id":"ten_a","role":"tenant_admin"}`))
+	r2.Body.Close()
+
+	crossReq, _ := http.NewRequest(http.MethodPut, env.ts.URL+"/api/v1/channels/wecom-cross", strings.NewReader(`{"tenant_id":"ten_b","channel_type":"wecom_ws","name":"Spoof","app_id":"a2"}`))
+	crossResp, _ := clientAdmin.Do(crossReq)
+	crossResp.Body.Close()
+	if crossResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 rejecting cross-tenant body tenant_id, got %d", crossResp.StatusCode)
 	}
-	// Plaintext stored in DB must fail closed when cipher is active
-	if _, err := c.Decrypt("raw-plaintext-token"); err == nil {
-		t.Fatalf("expected plaintext rejection when cipher is active")
+
+	// 3. tenant_admin in ten_a succeeds and channel is strictly stamped with principal tenant_id="ten_a"
+	okReq, _ := http.NewRequest(http.MethodPut, env.ts.URL+"/api/v1/channels/wecom-ok", strings.NewReader(`{"channel_type":"wecom_ws","name":"OK Bot","app_id":"a3"}`))
+	okResp, _ := clientAdmin.Do(okReq)
+	var out struct {
+		Channel struct {
+			TenantID string `json:"tenant_id"`
+		} `json:"channel"`
 	}
-	// Wrong key length must be rejected
-	if _, err := NewTokenCipher([]byte("short")); err == nil {
-		t.Fatalf("expected short key error")
+	_ = json.NewDecoder(okResp.Body).Decode(&out)
+	okResp.Body.Close()
+	if okResp.StatusCode != http.StatusOK || out.Channel.TenantID != "ten_a" {
+		t.Fatalf("expected 200 with principal tenant_id=ten_a, got status=%d body=%+v", okResp.StatusCode, out)
 	}
 }
 
-func TestDisableDevLoginBlocksPasswordlessLoginInProduction(t *testing.T) {
-	st := store.NewInMemoryStore()
-	mcp, err := mcpclient.NewHTTPClient(mcpclient.HTTPClientConfig{
-		HubBaseURL:     "http://127.0.0.1:8090",
-		TokenExchanger: &mcpclient.StaticTokenExchanger{Token: "test-tok", Scopes: mcpclient.DefaultScopes()},
-	})
+func TestStreamRun_FailClosedOnUnknownRunID(t *testing.T) {
+	env := newTestEnv(t, nil, "")
+	env.login(t, "u_alice")
+
+	resp, err := env.client.Get(env.ts.URL + "/api/v1/assistant/runs/run_does_not_exist/stream")
 	if err != nil {
-		t.Fatalf("NewHTTPClient: %v", err)
+		t.Fatalf("GET unknown run stream: %v", err)
 	}
-	asst, err := brain.NewAssistant(brain.AssistantConfig{
-		Store: st,
-		MCP:   mcp,
-		LLM:   brain.NewMockLLMProviderFunc(func(_ context.Context, _ brain.ChatRequest, _ func(brain.StreamDelta)) (*brain.ChatResponse, error) {
-			return &brain.ChatResponse{Content: "ok"}, nil
-		}),
-	})
-	if err != nil {
-		t.Fatalf("NewAssistant: %v", err)
-	}
-
-	hubSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/auth/login" {
-			http.SetCookie(w, &http.Cookie{Name: hubRefreshCookieName, Value: "rt_cookie_1", HttpOnly: true})
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"access_token": "hub_jwt_1",
-				"expires_in":   900,
-				"user": map[string]any{
-					"user_id": "emp_prod", "tenant_id": "t_prod", "display_name": "Prod User", "role": "operator",
-				},
-			})
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer hubSrv.Close()
-
-	sessStore := NewSessionStore(time.Hour, time.Now)
-	srv, err := NewServer(ServerConfig{
-		Store:           st,
-		Assistant:       asst,
-		Sessions:        sessStore,
-		HubAuth:         NewHubAuthClient(hubSrv.URL, hubSrv.Client()),
-		DisableDevLogin: true,
-	})
-	if err != nil {
-		t.Fatalf("NewServer: %v", err)
-	}
-
-	// 1. Passwordless dev login must be rejected with 401 ERR_DEV_LOGIN_DISABLED
-	req1 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"user_id":"admin","tenant_id":"t_prod"}`))
-	rec1 := httptest.NewRecorder()
-	srv.ServeHTTP(rec1, req1)
-	if rec1.Code != http.StatusUnauthorized || !strings.Contains(rec1.Body.String(), "ERR_DEV_LOGIN_DISABLED") {
-		t.Fatalf("expected 401 ERR_DEV_LOGIN_DISABLED, got %d body=%s", rec1.Code, rec1.Body.String())
-	}
-
-	// 2. Real email+password login succeeds and captures refresh_token from Hub Set-Cookie
-	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"email":"emp@co.com","password":"secret"}`))
-	rec2 := httptest.NewRecorder()
-	srv.ServeHTTP(rec2, req2)
-	if rec2.Code != http.StatusOK {
-		t.Fatalf("expected 200 on password login, got %d body=%s", rec2.Code, rec2.Body.String())
-	}
-	var sid string
-	for _, ck := range rec2.Result().Cookies() {
-		if ck.Name == SessionCookieName {
-			sid = ck.Value
-		}
-	}
-	u, ok := sessStore.Get(sid)
-	if !ok || u.HubToken != "hub_jwt_1" || u.HubRefreshToken != "rt_cookie_1" {
-		t.Fatalf("expected captured HubToken + HubRefreshToken, got ok=%v user=%+v", ok, u)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound && resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 404/403 fail-closed on unknown run_id, got %d", resp.StatusCode)
 	}
 }
 
-func TestEnsureFreshHubTokenSerializesConcurrentRefreshRotation(t *testing.T) {
+type sharedMemSessionBackend struct {
+	mu   sync.RWMutex
+	rows map[string]SessionUser
+}
+
+func (b *sharedMemSessionBackend) SaveSession(_ context.Context, sid string, user SessionUser) error {
+	b.mu.Lock()
+	b.rows[sid] = user
+	b.mu.Unlock()
+	return nil
+}
+
+func (b *sharedMemSessionBackend) GetSession(_ context.Context, sid string) (SessionUser, bool, error) {
+	b.mu.RLock()
+	u, ok := b.rows[sid]
+	b.mu.RUnlock()
+	return u, ok, nil
+}
+
+func (b *sharedMemSessionBackend) DeleteSession(_ context.Context, sid string) error {
+	b.mu.Lock()
+	delete(b.rows, sid)
+	b.mu.Unlock()
+	return nil
+}
+
+type sharedDistLocker struct {
+	mu    sync.Mutex
+	locks map[string]time.Time
+}
+
+func (l *sharedDistLocker) AcquireKey(_ context.Context, key string, ttl time.Duration) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	if exp, ok := l.locks[key]; ok && now.Before(exp) {
+		return false, nil
+	}
+	l.locks[key] = now.Add(ttl)
+	return true, nil
+}
+
+func (l *sharedDistLocker) ReleaseKey(_ context.Context, key string) error {
+	l.mu.Lock()
+	delete(l.locks, key)
+	l.mu.Unlock()
+	return nil
+}
+
+func TestDistributedRefreshLock_DualReplicaSingleFlightZeroReplay(t *testing.T) {
 	var refreshCalls atomic.Int32
+	var seenMu sync.Mutex
+	usedRefresh := map[string]bool{}
+
 	hubSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/auth/refresh" {
 			http.NotFound(w, r)
@@ -132,55 +144,76 @@ func TestEnsureFreshHubTokenSerializesConcurrentRefreshRotation(t *testing.T) {
 			RefreshToken string `json:"refresh_token"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		if body.RefreshToken != "rt_initial" {
+		// Simulate network latency so both replicas contend simultaneously
+		time.Sleep(80 * time.Millisecond)
+
+		seenMu.Lock()
+		if usedRefresh[body.RefreshToken] {
+			seenMu.Unlock()
 			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"code":"ERR_REFRESH_REPLAY","message":"family revoked"}}`))
 			return
 		}
+		usedRefresh[body.RefreshToken] = true
+		seenMu.Unlock()
+
 		refreshCalls.Add(1)
-		time.Sleep(25 * time.Millisecond)
-		http.SetCookie(w, &http.Cookie{Name: hubRefreshCookieName, Value: "rt_rotated_2", HttpOnly: true})
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"access_token": "hub_jwt_rotated_2",
-			"expires_in":   900,
+			"access_token":  "jwt_fresh_v2",
+			"refresh_token": "rt_fresh_v2",
+			"expires_at":    time.Now().UTC().Add(15 * time.Minute).Format(time.RFC3339),
 		})
 	}))
 	defer hubSrv.Close()
 
-	now := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
-	sessStore := NewSessionStore(12*time.Hour, func() time.Time { return now })
-	sid, _ := sessStore.Create(SessionUser{
-		UserID:            "emp_1",
-		TenantID:          "t1",
-		HubToken:          "hub_jwt_expiring",
-		HubRefreshToken:   "rt_initial",
-		HubTokenExpiresAt: now.Add(20 * time.Second), // within 60s leeway -> triggers refresh
-	})
-
 	hubAuth := NewHubAuthClient(hubSrv.URL, hubSrv.Client())
-	var wg sync.WaitGroup
-	results := make([]string, 16)
-	for i := 0; i < 16; i++ {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			u, ok := sessStore.EnsureFreshHubToken(context.Background(), sid, hubAuth, false)
-			if ok {
-				results[idx] = u.HubToken
-			}
-		}(i)
+	sharedBackend := &sharedMemSessionBackend{rows: map[string]SessionUser{}}
+	sharedLocker := &sharedDistLocker{locks: map[string]time.Time{}}
+
+	replica1 := NewSessionStoreWithBackend(time.Hour, nil, sharedBackend)
+	replica1.SetRefreshLocker(sharedLocker)
+	replica2 := NewSessionStoreWithBackend(time.Hour, nil, sharedBackend)
+	replica2.SetRefreshLocker(sharedLocker)
+
+	sid, _ := replica1.Create(SessionUser{
+		UserID:            "emp_dual",
+		TenantID:          "ten_1",
+		Role:              "member",
+		HubToken:          "jwt_expiring_v1",
+		HubRefreshToken:   "rt_v1",
+		HubTokenExpiresAt: time.Now().UTC().Add(10 * time.Second), // within 60s leeway
+	})
+	// Prime replica2's local cache with stale token too!
+	if _, ok := replica2.Get(sid); !ok {
+		t.Fatal("replica2 failed to load session")
 	}
+
+	var wg sync.WaitGroup
+	results := make([]SessionUser, 2)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		u, _ := replica1.EnsureFreshHubToken(context.Background(), sid, hubAuth, false)
+		results[0] = u
+	}()
+	go func() {
+		defer wg.Done()
+		u, _ := replica2.EnsureFreshHubToken(context.Background(), sid, hubAuth, false)
+		results[1] = u
+	}()
 	wg.Wait()
 
 	if calls := refreshCalls.Load(); calls != 1 {
-		t.Fatalf("expected exactly 1 serialized Hub refresh call across 16 concurrent requests, got %d", calls)
+		t.Fatalf("expected EXACTLY 1 upstream refresh across 2 concurrent replicas, got %d", calls)
 	}
-	for i, tok := range results {
-		if tok != "hub_jwt_rotated_2" {
-			t.Fatalf("goroutine %d got unexpected token %q", i, tok)
+	for i, u := range results {
+		if u.HubToken != "jwt_fresh_v2" {
+			t.Fatalf("replica %d expected rotated jwt_fresh_v2, got %q", i+1, u.HubToken)
 		}
 	}
-	finalUser, _ := sessStore.Get(sid)
-	if finalUser.HubRefreshToken != "rt_rotated_2" {
-		t.Fatalf("expected rotated refresh token rt_rotated_2, got %q", finalUser.HubRefreshToken)
+	// Verify JSON serialization of SessionUser NEVER leaks HubToken or HubRefreshToken
+	raw, _ := json.Marshal(results[0])
+	if bytes.Contains(raw, []byte("jwt_fresh_v2")) || bytes.Contains(raw, []byte("rt_fresh_v2")) {
+		t.Fatalf("SessionUser JSON MUST NOT leak Hub tokens: %s", string(raw))
 	}
 }

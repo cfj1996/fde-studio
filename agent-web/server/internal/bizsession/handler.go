@@ -21,6 +21,8 @@ const (
 type HandlerConfig struct {
 	Client            RuntimeClient
 	Orchestrator      *Orchestrator
+	Timeline          *TimelineService
+	Approvals         ApprovalClient
 	AuthFunc          func(r *http.Request) (*CallerIdentity, error)
 	SessionLookup     func(sessionID string) (*CallerIdentity, bool)
 	SessionLookupCtx  func(ctx context.Context, sessionID string) (*CallerIdentity, bool)
@@ -33,6 +35,8 @@ type HandlerConfig struct {
 type Handler struct {
 	client           RuntimeClient
 	orch             *Orchestrator
+	timeline         *TimelineService
+	approvals        ApprovalClient
 	authFunc         func(r *http.Request) (*CallerIdentity, error)
 	sessionLookup    func(sessionID string) (*CallerIdentity, bool)
 	sessionLookupCtx func(ctx context.Context, sessionID string) (*CallerIdentity, bool)
@@ -53,9 +57,15 @@ func NewHandler(cfg HandlerConfig) *Handler {
 	if orch == nil && cfg.Client != nil {
 		orch = NewOrchestrator(cfg.Client, nil, nil)
 	}
+	timeline := cfg.Timeline
+	if timeline == nil && cfg.Client != nil {
+		timeline = NewTimelineService(nil, cfg.Client, nil, nil, nil)
+	}
 	return &Handler{
 		client:           cfg.Client,
 		orch:             orch,
+		timeline:         timeline,
+		approvals:        cfg.Approvals,
 		authFunc:         cfg.AuthFunc,
 		sessionLookup:    cfg.SessionLookup,
 		sessionLookupCtx: cfg.SessionLookupCtx,
@@ -82,6 +92,28 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/agent/sessions/{sessionId}/confirm", h.withCaller(h.handleConfirm))
 	mux.HandleFunc("GET /api/v2/agent/sessions/{sessionId}/value-sets/{valueSetId}", h.withCaller(h.handleSessionQueryValueSet))
 	mux.HandleFunc("POST /api/v2/agent/sessions/{sessionId}/uploads/{channelId}", h.withCaller(h.handleSessionUploadAsset))
+
+	// Spec 016 & 017: Stateless single-session persistent timeline & distributed SSE runs
+	mux.HandleFunc("GET /api/v2/agent/timeline", h.withCaller(h.handleGetTimeline))
+	mux.HandleFunc("POST /api/v2/agent/timeline/topic-reset", h.withCaller(h.handleTopicReset))
+	mux.HandleFunc("POST /api/v2/agent/timeline/runs", h.withCaller(h.handleStartTimelineRun))
+	mux.HandleFunc("GET /api/v2/agent/timeline/runs/{runId}/stream", h.withCaller(h.handleStreamTimelineRun))
+	mux.HandleFunc("POST /api/v2/agent/timeline/runs/{runId}/cancel", h.withCaller(h.handleCancelTimelineRun))
+	mux.HandleFunc("PATCH /api/v2/agent/timeline/draft", h.withCaller(h.handlePatchTimelineDraft))
+	mux.HandleFunc("POST /api/v2/agent/timeline/draft/finish", h.withCaller(h.handleFinishTimelineDraft))
+	mux.HandleFunc("POST /api/v2/agent/timeline/draft/confirm", h.withCaller(h.handleConfirmTimelineDraft))
+	mux.HandleFunc("POST /api/v2/agent/timeline/draft/discard", h.withCaller(h.handleDiscardTimelineDraft))
+
+	// Spec 016: Multi-actor CAP v1.5 approval & inbox proxy
+	mux.HandleFunc("POST /api/v2/agent/approvals", h.withCaller(h.handleStageApproval))
+	mux.HandleFunc("GET /api/v2/agent/approvals", h.withCaller(h.handleListApprovals))
+	mux.HandleFunc("GET /api/v2/agent/approvals/{approvalId}", h.withCaller(h.handleGetApproval))
+	mux.HandleFunc("POST /api/v2/agent/approvals/{approvalId}/approve", h.withCaller(h.handleApprovePlan))
+	mux.HandleFunc("POST /api/v2/agent/approvals/{approvalId}/reject", h.withCaller(h.handleRejectPlan))
+	mux.HandleFunc("POST /api/v2/agent/approvals/{approvalId}/revise", h.withCaller(h.handleRevisePlan))
+	mux.HandleFunc("POST /api/v2/agent/approvals/{approvalId}/reconcile", h.withCaller(h.handleReconcilePlan))
+	mux.HandleFunc("POST /api/v2/agent/approvals/{approvalId}/withdraw", h.withCaller(h.handleWithdrawPlan))
+	mux.HandleFunc("POST /api/v2/agent/approvals/{approvalId}/resume-after-oauth", h.withCaller(h.handleResumeApprovalAfterOAuth))
 }
 
 func (h *Handler) withCaller(next authedHandlerFunc) http.HandlerFunc {
@@ -128,7 +160,7 @@ func (h *Handler) authenticate(r *http.Request) (*CallerIdentity, error) {
 	}
 	if !h.strictAuth && bearer != "" {
 		uid := resolveBearerUserID(bearer)
-		return &CallerIdentity{UserID: uid, HubToken: bearer}, nil
+		return &CallerIdentity{UserID: uid, TenantID: "default", HubToken: bearer}, nil
 	}
 	return nil, ErrUnauthorized
 }
@@ -347,6 +379,10 @@ func writeDomainError(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusConflict, "session_conflict", msg)
 	case errors.Is(err, ErrConfirmTokenReplayed):
 		writeErr(w, http.StatusConflict, "confirm_token_replayed", msg)
+	case errors.Is(err, ErrActiveDraftExists):
+		writeErr(w, http.StatusConflict, "active_draft_exists", msg)
+	case errors.Is(err, ErrCancelForbiddenDuringCommit):
+		writeErr(w, http.StatusConflict, "cancel_forbidden_during_commit", msg)
 	case errors.Is(err, ErrForbidden):
 		writeErr(w, http.StatusForbidden, "forbidden", msg)
 	case errors.Is(err, ErrNotFound):

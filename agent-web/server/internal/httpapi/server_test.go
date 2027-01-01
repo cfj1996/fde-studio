@@ -120,7 +120,7 @@ func (e *testEnv) login(t *testing.T, userID string) []*http.Cookie {
 	body, _ := json.Marshal(map[string]any{
 		"user_id":      userID,
 		"display_name": "Ops " + userID,
-		"role":         "store_manager",
+		"role":         "operator",
 	})
 	resp, err := e.client.Post(e.ts.URL+"/api/v1/auth/login", "application/json", bytes.NewReader(body))
 	if err != nil {

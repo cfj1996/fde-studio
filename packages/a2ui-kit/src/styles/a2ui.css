@@ -1,3 +1,5 @@
+@import './protocol.css';
+
 /* ============================================================================
  * @fde/a2ui-kit — Theme-Tokenized Component Styles
  * Default tokens live in :where(:root) (zero specificity) so any host theme

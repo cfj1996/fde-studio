@@ -154,7 +154,7 @@ func BuildApp(cfg AppConfig) (*App, error) {
 		return nil, fmt.Errorf("hub: init control api: %w", err)
 	}
 
-	bizRt, err := initHubBizRuntime(cfg, pgStores, envelopeCipher, compositeAuth, sessionMgr)
+	bizRt, err := initHubBizRuntime(cfg, pgStores, redisClient, authStore, envelopeCipher, compositeAuth, sessionMgr)
 	if err != nil {
 		return nil, err
 	}

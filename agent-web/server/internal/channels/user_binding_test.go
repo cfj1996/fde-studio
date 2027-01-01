@@ -143,12 +143,14 @@ func TestBizBridge_UnboundEmployeeGetsH5BindPromptAndBoundResolvesIdentity(t *te
 	if err != nil {
 		t.Fatalf("expected non-error H5 bind reply for unbound user, got err=%v", err)
 	}
-	wantBindURL := "https://fde.example.com/h5/?bind_im_channel=wecom_ws&bind_im_user=wx_ext_007"
 	if reply1.SessionID != "" {
 		t.Fatalf("expected no session created for unbound user, got %q", reply1.SessionID)
 	}
-	if reply1.H5URL != wantBindURL || !strings.Contains(reply1.Text, wantBindURL) {
-		t.Fatalf("expected bind URL %q in H5URL (%q) and Text (%q)", wantBindURL, reply1.H5URL, reply1.Text)
+	if !strings.HasPrefix(reply1.H5URL, "https://fde.example.com/h5/bind?bind_code=") || !strings.Contains(reply1.Text, reply1.H5URL) {
+		t.Fatalf("expected signed bind_code URL in H5URL (%q) and Text (%q)", reply1.H5URL, reply1.Text)
+	}
+	if strings.Contains(reply1.H5URL, "bind_im_user=") {
+		t.Fatalf("plaintext bind_im_user MUST NOT appear in bind URL: %q", reply1.H5URL)
 	}
 
 	// 2. Bind (wecom_ws, wx_ext_007) -> emp_zhao

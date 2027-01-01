@@ -28,6 +28,7 @@ type IMUserBinding struct {
 // IMUserBindingStore persists mappings between IM external user IDs and FDE employee identities.
 type IMUserBindingStore interface {
 	UpsertBinding(ctx context.Context, binding IMUserBinding) (*IMUserBinding, error)
+	ClaimBinding(ctx context.Context, binding IMUserBinding) (*IMUserBinding, error)
 	GetBinding(ctx context.Context, channelType store.IMChannelType, externalUserID string) (*IMUserBinding, bool, error)
 	DeleteBinding(ctx context.Context, channelType store.IMChannelType, externalUserID string) error
 }
@@ -82,6 +83,30 @@ func (s *MemoryIMUserBindingStore) UpsertBinding(_ context.Context, binding IMUs
 	norm.UpdatedAt = now
 	s.items[key] = norm
 	s.mu.Unlock()
+	cp := norm
+	return &cp, nil
+}
+
+// ClaimBinding creates a binding or updates display metadata only if unbound or already owned by the same user.
+// Refuses overwriting an existing binding owned by a different user with ErrBindingConflict.
+func (s *MemoryIMUserBindingStore) ClaimBinding(_ context.Context, binding IMUserBinding) (*IMUserBinding, error) {
+	norm, err := normalizeBinding(binding)
+	if err != nil {
+		return nil, err
+	}
+	key, now := bindingMapKey(norm.ChannelType, norm.ExternalUserID), s.now().UTC()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if existing, ok := s.items[key]; ok {
+		if existing.FDEUserID != norm.FDEUserID || existing.TenantID != norm.TenantID {
+			return nil, ErrBindingConflict
+		}
+		norm.CreatedAt = existing.CreatedAt
+	} else {
+		norm.CreatedAt = now
+	}
+	norm.UpdatedAt = now
+	s.items[key] = norm
 	cp := norm
 	return &cp, nil
 }
@@ -144,6 +169,35 @@ RETURNING channel_type, external_user_id, tenant_id, fde_user_id, display_name, 
 		Scan(&chTypeDB, &out.ExternalUserID, &out.TenantID, &out.FDEUserID, &out.DisplayName, &out.CreatedAt, &out.UpdatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("channels: upsert im_user_bindings: %w", err)
+	}
+	out.ChannelType = store.IMChannelType(chTypeDB)
+	return &out, nil
+}
+
+// ClaimBinding atomically binds (channel_type, external_user_id) ONLY when unbound or owned by the same (tenant_id, fde_user_id).
+func (s *PostgresIMUserBindingStore) ClaimBinding(ctx context.Context, binding IMUserBinding) (*IMUserBinding, error) {
+	if s == nil || s.pool == nil {
+		return nil, fmt.Errorf("%w: postgres binding store unavailable", ErrInvalidChannelConfig)
+	}
+	norm, err := normalizeBinding(binding)
+	if err != nil {
+		return nil, err
+	}
+	const q = `INSERT INTO im_user_bindings (channel_type, external_user_id, tenant_id, fde_user_id, display_name, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
+ON CONFLICT (channel_type, external_user_id) DO UPDATE SET
+  display_name = EXCLUDED.display_name, updated_at = NOW()
+WHERE im_user_bindings.tenant_id = EXCLUDED.tenant_id AND im_user_bindings.fde_user_id = EXCLUDED.fde_user_id
+RETURNING channel_type, external_user_id, tenant_id, fde_user_id, display_name, created_at, updated_at`
+	var out IMUserBinding
+	var chTypeDB string
+	err = s.pool.QueryRow(ctx, q, string(norm.ChannelType), norm.ExternalUserID, norm.TenantID, norm.FDEUserID, norm.DisplayName).
+		Scan(&chTypeDB, &out.ExternalUserID, &out.TenantID, &out.FDEUserID, &out.DisplayName, &out.CreatedAt, &out.UpdatedAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrBindingConflict
+		}
+		return nil, fmt.Errorf("channels: claim im_user_bindings: %w", err)
 	}
 	out.ChannelType = store.IMChannelType(chTypeDB)
 	return &out, nil

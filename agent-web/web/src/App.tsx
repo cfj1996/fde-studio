@@ -1,6 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  createApprovalClient,
+  createTimelineClient,
+  type ApprovalClient,
+  type ApprovalPlanView,
+  type TimelineClient,
+} from '@fde/a2ui-kit';
 import { AgentApiClient, createAgentClient } from './api/agentClient';
-import type { BizSessionClient } from './api/bizSessionClient';
 import {
   AgentNavRail,
   AgentTopBar,
@@ -9,22 +15,17 @@ import {
 } from './components/AgentViewRouter';
 import { AgentLoginPanel } from './components/auth/AgentLoginPanel';
 import { useEmployeeAuthGate } from './components/auth/useEmployeeAuthGate';
+import { InboxPanel } from './components/biz/InboxPanel';
 import { createInitialDemoSnapshot } from './data/demoData';
-import { I18nProvider, useI18n } from './i18n';
-import type {
-  CreateAutomationInput,
-  IMChannelType,
-  IMConnectionStatus,
-  WorkbenchSnapshot,
-  WorkbenchViewId,
-} from './types/workbench';
+import { I18nProvider } from './i18n';
+import type { WorkbenchSnapshot, WorkbenchViewId } from './types/workbench';
 import { AutomationsView } from './views/AutomationsView';
 import { BizAgentView } from './views/BizAgentView';
-import { IMChannelsView } from './views/IMChannelsView';
 
 export interface AppProps {
   client?: AgentApiClient;
-  bizClient?: BizSessionClient;
+  timelineClient?: TimelineClient;
+  approvalClient?: ApprovalClient;
   initialView?: WorkbenchViewId;
   authMode?: 'auto' | 'live' | 'demo';
   authFetchImpl?: typeof fetch;
@@ -39,85 +40,80 @@ export function App(props: AppProps) {
   );
 }
 
-function useWorkbenchController(
-  providedClient?: AgentApiClient,
-  initialView?: WorkbenchViewId,
-  authBlocked = false,
-  authRevision = 0,
-) {
-  const { t } = useI18n();
-  const client = useMemo(() => providedClient ?? createAgentClient({ mode: 'auto' }), [providedClient]);
-  const [activeView, setActiveView] = useState<WorkbenchViewId>(() => resolveInitialView(initialView));
-  const [snapshot, setSnapshot] = useState<WorkbenchSnapshot>(() => createInitialDemoSnapshot());
-  const [backendMode, setBackendMode] = useState<'live' | 'demo'>(() => client.getActiveMode());
+function useApprovalsPage(approvalClient: ApprovalClient, active: boolean) {
+  const [approverList, setApproverList] = useState<ApprovalPlanView[]>([]);
+  const [initiatorList, setInitiatorList] = useState<ApprovalPlanView[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [a, i] = await Promise.all([
+        approvalClient.listApprovals('approver').catch(() => ({ approvals: [] as ApprovalPlanView[] })),
+        approvalClient.listApprovals('initiator').catch(() => ({ approvals: [] as ApprovalPlanView[] })),
+      ]);
+      setApproverList(a.approvals);
+      setInitiatorList(i.approvals);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '加载审批列表失败');
+    } finally {
+      setLoading(false);
+    }
+  }, [approvalClient]);
 
   useEffect(() => {
-    if (authBlocked) return;
-    let cancelled = false;
-    void client
-      .getWorkbenchSnapshot()
-      .then((loaded) => {
-        if (cancelled) return;
-        setSnapshot(loaded);
-        setBackendMode(client.getActiveMode());
-      })
-      .catch(() => {
-        // Keep current snapshot if live workbench endpoint rejects; auth gate handles 401.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [client, authBlocked, authRevision]);
+    if (active) void refresh();
+  }, [active, refresh]);
 
-  return { client, t, activeView, setActiveView, snapshot, setSnapshot, backendMode };
-}
-
-function useDomainActions(ctrl: ReturnType<typeof useWorkbenchController>) {
-  const { client, setSnapshot, t } = ctrl;
+  const mutate = useCallback(
+    async (id: string, fn: () => Promise<unknown>) => {
+      setBusyId(id);
+      setError(null);
+      try {
+        await fn();
+        await refresh();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : '审批操作失败');
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [refresh],
+  );
 
   return {
-    onCreateAutomation: async (input: CreateAutomationInput) => {
-      const created = await client.createAutomation(input);
-      setSnapshot((prev) => ({ ...prev, automations: [created, ...prev.automations] }));
-    },
-    onToggleAutomation: async (id: string, nextStatus: 'active' | 'paused') => {
-      const updated = await client.toggleAutomationStatus(id, nextStatus);
-      setSnapshot((prev) => ({ ...prev, automations: prev.automations.map((a) => (a.id === id ? updated : a)) }));
-    },
-    onRunAutomationNow: async (id: string) => {
-      const res = await client.runAutomationNow(id);
-      setSnapshot((prev) => ({
-        ...prev,
-        automations: prev.automations.map((a) => (a.id === id ? res.automation : a)),
-        briefings: res.briefing ? [res.briefing, ...prev.briefings] : prev.briefings,
-      }));
-    },
-    onToggleImStreaming: async (channelType: IMChannelType, enabled: boolean) => {
-      const updated = await client.updateImChannel(channelType, { streamingReplyEnabled: enabled });
-      setSnapshot((prev) => ({ ...prev, imChannels: prev.imChannels.map((c) => (c.channelType === channelType ? updated : c)) }));
-    },
-    onChangeImConnection: async (channelType: IMChannelType, targetStatus: IMConnectionStatus) => {
-      const updated = await client.reconnectImChannel(channelType, targetStatus);
-      setSnapshot((prev) => ({ ...prev, imChannels: prev.imChannels.map((c) => (c.channelType === channelType ? updated : c)) }));
-    },
-    onSendImTest: async (params: { channelType: IMChannelType; mode: 'dm' | 'group_mention'; text: string }) => {
-      const exchange = await client.sendImTestMessage(params);
-      setSnapshot((prev) => ({
-        ...prev,
-        imChannels: prev.imChannels.map((c) =>
-          c.channelType === params.channelType
-            ? { ...c, connectionStatus: 'CONNECTED', lastHeartbeatAt: t('common.justNow'), recentExchanges: [exchange, ...c.recentExchanges].slice(0, 6) }
-            : c,
-        ),
-      }));
-      return exchange;
-    },
+    approverList,
+    initiatorList,
+    loading,
+    busyId,
+    error,
+    refresh,
+    onApprove: (p: ApprovalPlanView, comment?: string) =>
+      mutate(p.approval_id, () =>
+        approvalClient.approvePlan(p.approval_id, { expected_plan_digest: p.plan_digest, reason: comment }),
+      ),
+    onReject: (p: ApprovalPlanView, reason: string) =>
+      mutate(p.approval_id, () => approvalClient.rejectPlan(p.approval_id, reason)),
+    onRevise: (p: ApprovalPlanView, fields: Record<string, unknown>, comment?: string) =>
+      mutate(p.approval_id, () =>
+        approvalClient.revisePlan(p.approval_id, fields, comment, p.plan_digest),
+      ),
+    onReconcile: (p: ApprovalPlanView) =>
+      mutate(p.approval_id, () => approvalClient.reconcilePlan(p.approval_id)),
+    onWithdraw: (p: ApprovalPlanView) =>
+      mutate(p.approval_id, () => approvalClient.withdrawPlan(p.approval_id)),
+    onResumeOAuth: (p: ApprovalPlanView) =>
+      mutate(p.approval_id, () => approvalClient.resumeAfterOAuth(p.approval_id)),
   };
 }
 
 function AppInner({
   client: providedClient,
-  bizClient,
+  timelineClient: providedTimeline,
+  approvalClient: providedApproval,
   initialView,
   authMode,
   authFetchImpl,
@@ -125,9 +121,29 @@ function AppInner({
 }: AppProps) {
   const auth = useEmployeeAuthGate({ providedClient, authMode, authFetchImpl, authBaseUrl });
   const authBlocked = auth.gateState === 'checking' || auth.gateState === 'unauthorized';
-  const ctrl = useWorkbenchController(providedClient, initialView, authBlocked, auth.authRevision);
-  const actions = useDomainActions(ctrl);
-  const { snapshot, activeView, setActiveView } = ctrl;
+  const client = useMemo(() => providedClient ?? createAgentClient({ mode: 'auto' }), [providedClient]);
+  const timelineClient = useMemo(() => providedTimeline ?? createTimelineClient(), [providedTimeline]);
+  const approvalClient = useMemo(() => providedApproval ?? createApprovalClient(), [providedApproval]);
+
+  const [activeView, setActiveView] = useState<WorkbenchViewId>(() => resolveInitialView(initialView));
+  const [snapshot, setSnapshot] = useState<WorkbenchSnapshot>(() => createInitialDemoSnapshot());
+  const [navCounts, setNavCounts] = useState({ pendingApproval: 0, oauthConnected: 0 });
+
+  useEffect(() => {
+    if (authBlocked) return;
+    let cancelled = false;
+    void client
+      .getWorkbenchSnapshot()
+      .then((loaded) => {
+        if (!cancelled) setSnapshot(loaded);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [client, authBlocked, auth.authRevision]);
+
+  const approvalsPage = useApprovalsPage(approvalClient, !authBlocked && activeView === 'approvals');
 
   if (auth.gateState === 'checking') {
     return <div className="auth-gate-shell" data-testid="auth-checking-state">正在验证员工登录状态...</div>;
@@ -147,12 +163,10 @@ function AppInner({
         },
       }
     : snapshot;
-  const connectedImCount = effectiveSnapshot.imChannels.filter((c) => c.connectionStatus === 'CONNECTED').length;
 
   const isBizAgentView = activeView === 'biz-agent';
   const utilityControls = (
     <AgentUtilityControls
-      backendMode={ctrl.backendMode}
       authUser={auth.authUser}
       loggingOut={auth.loggingOut}
       onLogout={() => void auth.handleLogout()}
@@ -164,43 +178,73 @@ function AppInner({
       <AgentNavRail
         activeView={activeView}
         snapshot={effectiveSnapshot}
-        connectedImCount={connectedImCount}
+        pendingApprovalCount={navCounts.pendingApproval}
+        oauthConnectedCount={navCounts.oauthConnected}
         onSelectView={setActiveView}
       />
       <div className="wb-main">
         {!isBizAgentView && (
           <AgentTopBar
             activeView={activeView}
-            backendMode={ctrl.backendMode}
             authUser={auth.authUser}
             loggingOut={auth.loggingOut}
             onLogout={() => void auth.handleLogout()}
           />
         )}
         <main className={`wb-content${isBizAgentView ? ' is-fullbleed' : ''}`}>
-          {isBizAgentView && (
+          {/* Keep single timeline mounted across navigation switches so draft & scroll never reset */}
+          <div
+            style={{ display: isBizAgentView ? 'flex' : 'none', flex: 1, minHeight: 0, width: '100%' }}
+            aria-hidden={!isBizAgentView}
+          >
             <BizAgentView
               key={auth.authRevision}
-              client={bizClient}
+              timelineClient={timelineClient}
+              approvalClient={approvalClient}
               utilitySlot={utilityControls}
               onUnauthorized={auth.handleUnauthorized}
+              onCountsChange={setNavCounts}
             />
+          </div>
+
+          {activeView === 'approvals' && (
+            <div className="wb-card" data-testid="approvals-page-view">
+              <InboxPanel
+                approverList={approvalsPage.approverList}
+                initiatorList={approvalsPage.initiatorList}
+                loading={approvalsPage.loading}
+                busyId={approvalsPage.busyId}
+                error={approvalsPage.error}
+                onRefresh={() => void approvalsPage.refresh()}
+                onApprove={approvalsPage.onApprove}
+                onReject={approvalsPage.onReject}
+                onRevise={approvalsPage.onRevise}
+                onReconcile={approvalsPage.onReconcile}
+                onWithdraw={approvalsPage.onWithdraw}
+                onResumeOAuth={approvalsPage.onResumeOAuth}
+              />
+            </div>
           )}
-          {activeView === 'automations' && (
+
+          {activeView === 'reminders' && (
             <AutomationsView
               automations={effectiveSnapshot.automations}
-              onCreateAutomation={actions.onCreateAutomation}
-              onToggleStatus={actions.onToggleAutomation}
-              onRunNow={actions.onRunAutomationNow}
+              onToggleStatus={async (id, nextStatus) => {
+                const updated = await client.toggleAutomationStatus(id, nextStatus);
+                setSnapshot((prev) => ({
+                  ...prev,
+                  automations: prev.automations.map((a) => (a.id === id ? updated : a)),
+                }));
+              }}
+              onRunNow={async (id) => {
+                const res = await client.runAutomationNow(id);
+                setSnapshot((prev) => ({
+                  ...prev,
+                  automations: prev.automations.map((a) => (a.id === id ? res.automation : a)),
+                  briefings: res.briefing ? [res.briefing, ...prev.briefings] : prev.briefings,
+                }));
+              }}
               onOpenWorkspace={() => setActiveView('biz-agent')}
-            />
-          )}
-          {activeView === 'im-channels' && (
-            <IMChannelsView
-              channels={effectiveSnapshot.imChannels}
-              onToggleStreaming={actions.onToggleImStreaming}
-              onChangeConnection={actions.onChangeImConnection}
-              onSendTestMessage={actions.onSendImTest}
             />
           )}
         </main>

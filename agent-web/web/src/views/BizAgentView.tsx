@@ -1,28 +1,29 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { A2UIFormPanel, type A2UIViewActionPayload } from '@fde/a2ui-kit';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  A2UIFormPanel,
+  A2UIViewRenderer,
+  type A2UIViewActionPayload,
+  type ApprovalClient,
+  type TimelineClient,
+} from '@fde/a2ui-kit';
 import '@fde/a2ui-kit/styles.css';
-import { AlertTriangle, SlidersHorizontal } from 'lucide-react';
-import { BizSessionClient, createBizSessionClient } from '../api/bizSessionClient';
-import type { AvailablePack, BizSessionState, OAuthStatus, PackCapabilities } from '../api/bizSessionTypes';
-import { BizAgentTopBar, ComposerBar, deriveQuickPrompts } from '../components/biz/BizAgentBars';
+import { AlertTriangle, ChevronUp, SlidersHorizontal, X } from 'lucide-react';
+import { InboxDrawer } from '../components/biz/InboxDrawer';
+import { LiveRunStatusBar } from '../components/biz/LiveRunStatusBar';
+import { TimelineComposer } from '../components/biz/TimelineComposer';
+import { TimelineTopBar } from '../components/biz/TimelineTopBar';
 import { MessageCardList } from '../components/chat/MessageCardList';
-import { createBizSessionActions, isEmployeeUnauthorized } from './useBizSessionActions';
+import { useSingleTimeline } from './useSingleTimeline';
 import '../styles/bizAgent.css';
 
-const FALLBACK_PACK_ID = 'kp-mall';
-
 export interface BizAgentViewProps {
-  client?: BizSessionClient;
-  packId?: string;
+  timelineClient?: TimelineClient;
+  approvalClient?: ApprovalClient;
   mobileMode?: boolean;
   utilitySlot?: ReactNode;
   onUnauthorized?: () => void;
-}
-
-function readUrlPackId(): string {
-  if (typeof window === 'undefined') return '';
-  const params = new URLSearchParams(window.location.search);
-  return (params.get('pack') ?? params.get('pack_id') ?? '').trim();
+  onCountsChange?: (counts: { pendingApproval: number; oauthConnected: number }) => void;
+  onVoiceTranscribe?: () => Promise<string> | string;
 }
 
 function useMobileViewport(override?: boolean): boolean {
@@ -36,145 +37,56 @@ function useMobileViewport(override?: boolean): boolean {
   return override ?? narrow;
 }
 
-function useAvailablePacks(
-  client: BizSessionClient,
-  propPackId: string | undefined,
-  onUnauthorized?: () => void,
-) {
-  const [availablePacks, setAvailablePacks] = useState<AvailablePack[]>([]);
-  const [selectedPackId, setSelectedPackId] = useState<string>(() => readUrlPackId() || propPackId?.trim() || '');
-
-  useEffect(() => {
-    const trimmedProp = propPackId?.trim();
-    if (trimmedProp && !readUrlPackId()) setSelectedPackId(trimmedProp);
-  }, [propPackId]);
-
-  useEffect(() => {
-    let active = true;
-    void client
-      .listPacks()
-      .then((packs) => {
-        if (!active) return;
-        setAvailablePacks(packs);
-        setSelectedPackId((prev) => prev || packs[0]?.pack_id || FALLBACK_PACK_ID);
-      })
-      .catch((err) => {
-        if (!active) return;
-        if (isEmployeeUnauthorized(err)) {
-          onUnauthorized?.();
-          return;
-        }
-        setSelectedPackId((prev) => prev || FALLBACK_PACK_ID);
-      });
-    return () => { active = false; };
-  }, [client, onUnauthorized]);
-
-  return { availablePacks, selectedPackId, setSelectedPackId };
-}
-
-function useBizSessionBootstrap(
-  client: BizSessionClient,
-  packId: string,
-  setSession: (s: BizSessionState | null) => void,
-  setOAuthStatus: (o: OAuthStatus | null) => void,
-  setCapabilities: (c: PackCapabilities | null) => void,
-  setAlertMsg: (msg: string | null) => void,
-  onUnauthorized?: () => void,
-) {
-  useEffect(() => {
-    if (!packId) return;
-    let active = true;
-    const run = async () => {
-      if (typeof window !== 'undefined') {
-        const params = new URLSearchParams(window.location.search);
-        const code = params.get('code');
-        const state = params.get('state');
-        if (code && state) {
-          try {
-            await client.exchangeOAuth(packId, { code, state, iss: params.get('iss') ?? '' });
-            window.history.replaceState({}, '', window.location.pathname);
-          } catch (err) {
-            if (active) setAlertMsg(err instanceof Error ? err.message : 'OAuth 回调换取失败');
-          }
-        }
-      }
-      try {
-        const [status, caps, created] = await Promise.all([
-          client.getOAuthStatus(packId).catch(() => null),
-          client.getCapabilities(packId).catch(() => null),
-          client.createSession({ pack_id: packId }),
-        ]);
-        if (!active) return;
-        if (status) setOAuthStatus(status);
-        setCapabilities(caps);
-        setSession(created);
-      } catch (err) {
-        if (!active) return;
-        if (isEmployeeUnauthorized(err)) {
-          onUnauthorized?.();
-          return;
-        }
-        setAlertMsg(err instanceof Error ? err.message : '初始化业务会话失败');
-      }
-    };
-    void run();
-    return () => { active = false; };
-  }, [client, packId, setAlertMsg, setCapabilities, setOAuthStatus, setSession, onUnauthorized]);
-}
-
 export function BizAgentView({
-  client: providedClient,
-  packId,
+  timelineClient,
+  approvalClient,
   mobileMode,
   utilitySlot,
   onUnauthorized,
+  onCountsChange,
+  onVoiceTranscribe,
 }: BizAgentViewProps) {
-  const client = useMemo(() => providedClient ?? createBizSessionClient({ mode: 'auto' }), [providedClient]);
   const mobile = useMobileViewport(mobileMode);
-  const { availablePacks, selectedPackId, setSelectedPackId } = useAvailablePacks(client, packId, onUnauthorized);
-  const [session, setSession] = useState<BizSessionState | null>(null);
-  const [oauthStatus, setOAuthStatus] = useState<OAuthStatus | null>(null);
-  const [capabilities, setCapabilities] = useState<PackCapabilities | null>(null);
-  const [draftInput, setDraftInput] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [confirmingToken, setConfirmingToken] = useState<string | null>(null);
-  const [alertMsg, setAlertMsg] = useState<string | null>(null);
-  const [sheetOpen, setSheetOpen] = useState(true);
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const scrollEndRef = useRef<HTMLDivElement | null>(null);
 
-  useBizSessionBootstrap(
-    client, selectedPackId, setSession, setOAuthStatus, setCapabilities, setAlertMsg, onUnauthorized,
-  );
-  const actions = createBizSessionActions({
-    client, packId: selectedPackId, session, setSession, setOAuthStatus,
-    setAlertMsg, setBusy, setConfirmingToken, setSheetOpen, onUnauthorized,
+  const tl = useSingleTimeline({
+    timelineClient,
+    approvalClient,
+    onUnauthorized,
+    onCountsChange,
   });
 
-  const handleSelectPack = (nextPackId: string) => {
-    if (!nextPackId || nextPackId === selectedPackId) return;
-    setAlertMsg(null);
-    setSession(null);
-    setOAuthStatus(null);
-    setCapabilities(null);
-    setSelectedPackId(nextPackId);
-  };
+  useEffect(() => {
+    scrollEndRef.current?.scrollIntoView?.({ behavior: 'smooth' });
+  }, [tl.messages.length, tl.thinkingText]);
 
-  const quickPrompts = useMemo(() => deriveQuickPrompts(capabilities), [capabilities]);
-  const activeForm = !session?.degraded ? (session?.a2ui_form ?? null) : null;
+  const activeForm = tl.timeline?.a2ui_form ?? null;
   const surface = activeForm?.preferred_surface || 'side_panel';
   const showInlineForm = Boolean(activeForm && !mobile && surface === 'inline_card');
-  const showDrawerForm = Boolean(activeForm && !showInlineForm && (!mobile || sheetOpen));
-  const showDegradedFinish = Boolean(session?.degraded && session.active_draft_id && !session.fallback_prompt);
+  const showDrawerForm = Boolean((activeForm && !showInlineForm && (!mobile || tl.sheetOpen)) || tl.artifactView);
+  const activeContextLabel = tl.timeline?.active_draft_ref
+    ? `${tl.timeline.active_draft_ref.pack_title || tl.timeline.active_draft_ref.pack_id} · 草稿 v${tl.timeline.active_draft_ref.revision}`
+    : null;
 
   const handleViewAction = (payload: A2UIViewActionPayload) => {
-    void actions.runTurn({ content: payload.label, trigger_op_id: payload.opId, prefill: payload.prefill });
+    void tl.sendMessage(payload.label, { trigger_op_id: payload.opId, prefill: payload.prefill });
   };
 
   const formPanel = activeForm ? (
     <A2UIFormPanel
-      form={activeForm} busy={busy} debounceMs={150}
-      onPatchDraft={actions.patchDraft} onPatchRows={actions.patchDraftRows}
-      onFinishDraft={actions.finishDraft} onQueryValueSet={actions.queryValueSet}
-      onUploadMedia={actions.uploadMedia} onCancel={mobile ? () => setSheetOpen(false) : undefined}
+      form={activeForm}
+      busy={tl.busy}
+      debounceMs={150}
+      onPatchDraft={tl.patchDraft}
+      onPatchRows={tl.patchDraftRows}
+      onFinishDraft={tl.finishDraft}
+      onQueryValueSet={tl.queryValueSet}
+      onUploadMedia={async (_ch, file) => {
+        const ref = await tl.uploadAttachment(file);
+        return { asset_id: ref.asset_id, url: ref.url ?? '', name: ref.filename };
+      }}
+      onCancel={mobile ? () => tl.setSheetOpen(false) : undefined}
     />
   ) : null;
 
@@ -182,57 +94,195 @@ export function BizAgentView({
     <div
       className={`biz-agent-shell${showDrawerForm ? ' has-form' : ''}${surface === 'hosted_view' ? ' is-hosted-view' : ''}${mobile ? ' is-mobile' : ''}`}
       data-testid="biz-agent-view"
-      data-active-surface={activeForm ? surface : session?.degraded ? 'degraded' : 'none'}
+      data-active-surface={activeForm ? surface : tl.artifactView ? 'artifact_view' : 'none'}
     >
-      <BizAgentTopBar
-        session={session} oauthStatus={oauthStatus} packId={selectedPackId || FALLBACK_PACK_ID}
-        availablePacks={availablePacks} mobile={mobile} utilitySlot={utilitySlot}
-        onSelectPack={handleSelectPack}
-        onToggleDegraded={(d) => void actions.toggleDegraded(d)}
-        onStartOAuth={() => void actions.startOAuth()}
-        onOpenSheet={() => setSheetOpen(true)}
+      <TimelineTopBar
+        activeContextLabel={activeContextLabel}
+        pendingApprovalCount={tl.pendingApprovalCount}
+        activeDraftCount={tl.activeDraftCount}
+        hasActiveForm={Boolean(activeForm)}
+        mobile={mobile}
+        busy={tl.busy}
+        utilitySlot={utilitySlot}
+        onOpenInbox={() => {
+          setInboxOpen(true);
+          void tl.refreshInbox();
+        }}
+        onStartNewTopic={() => void tl.startNewTopic()}
+        onOpenFormSheet={() => tl.setSheetOpen(true)}
       />
-      {alertMsg && <div className="biz-alert-banner" role="alert"><AlertTriangle size={15} aria-hidden="true" /><span>{alertMsg}</span></div>}
+
+      {tl.topicResetConfirmOpen && (
+        <div className="biz-topic-prompt" role="alertdialog" data-testid="topic-reset-draft-prompt">
+          <span>当前存在未提交草稿，开启新话题前请选择如何处理：</span>
+          <div className="biz-chip-list">
+            <button
+              type="button"
+              className="biz-btn-primary"
+              onClick={() => void tl.startNewTopic({ park_draft: true })}
+              data-testid="topic-reset-park-btn"
+            >
+              挂起草稿并开启新话题
+            </button>
+            <button
+              type="button"
+              className="biz-btn-secondary"
+              onClick={() => void tl.startNewTopic({ discard_draft: true })}
+              data-testid="topic-reset-discard-btn"
+            >
+              放弃草稿并开启新话题
+            </button>
+            <button
+              type="button"
+              className="biz-btn-secondary"
+              onClick={() => tl.setTopicResetConfirmOpen(false)}
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
+
+      {tl.alertMsg && (
+        <div className="biz-alert-banner" role="alert">
+          <AlertTriangle size={15} aria-hidden="true" />
+          <span>{tl.alertMsg}</span>
+        </div>
+      )}
+
       <div className="biz-agent-body">
         <section className="biz-chat-pane">
-          <div className="biz-chat-scroll">
-            <MessageCardList
-              messages={session?.messages ?? []} confirmingToken={confirmingToken}
-              onAuthorizeOAuth={() => void actions.startOAuth()}
-              onSelectCandidate={(id, label) => void actions.runTurn({ content: label, select_candidate_id: id })}
-              onQuickReply={(txt) => void actions.runTurn({ content: txt })}
-              onConfirmToken={(tok) => void actions.confirmDraft(tok)}
-              onTriggerRecommendation={(opId, title) => void actions.runTurn({ content: title, trigger_op_id: opId })}
-              onTriggerViewAction={handleViewAction}
-            />
-            {showInlineForm && (
-              <div className="biz-inline-form-card" data-testid="biz-inline-form-surface">{formPanel}</div>
+          <div className="biz-chat-scroll" data-testid="timeline-scroll-container">
+            {tl.hasMore && (
+              <div className="biz-load-older-bar">
+                <button
+                  type="button"
+                  className="biz-btn-secondary"
+                  disabled={tl.loadingOlder}
+                  onClick={() => void tl.loadOlder()}
+                  data-testid="load-older-btn"
+                >
+                  <ChevronUp size={14} aria-hidden="true" />
+                  <span>{tl.loadingOlder ? '正在加载更早历史…' : '加载更早历史消息'}</span>
+                </button>
+              </div>
             )}
+
+            <MessageCardList
+              messages={tl.messages}
+              confirmingToken={tl.confirmingToken}
+              busyApprovalId={tl.busyApprovalId}
+              onAuthorizeOAuth={(p) => void tl.startOAuth(p)}
+              onSelectCandidate={(id, label) =>
+                void tl.sendMessage(label, { select_candidate_id: id })
+              }
+              onQuickReply={(txt) => void tl.sendMessage(txt)}
+              onConfirmToken={(tok) => void tl.confirmDraft(tok)}
+              onWithdrawApproval={(plan) => void tl.withdrawPlan(plan)}
+              onReconcileApproval={(id) => void tl.reconcileById(id)}
+              onResumeApprovalOAuth={(plan) => void tl.resumeApprovalOAuth(plan)}
+              onTriggerRecommendation={(opId, title) =>
+                void tl.sendMessage(title, { trigger_op_id: opId })
+              }
+              onTriggerViewAction={handleViewAction}
+              onInspectViewInDrawer={(v) => tl.setArtifactView(v)}
+              onResolveDraftConflict={(action) =>
+                void tl.sendMessage(tl.lastUserPromptRef.current || '继续处理', {
+                  draft_action: action,
+                })
+              }
+            />
+
+            {showInlineForm && (
+              <div className="biz-inline-form-card" data-testid="biz-inline-form-surface">
+                {formPanel}
+              </div>
+            )}
+
+            {tl.activeRunId && (
+              <LiveRunStatusBar
+                runId={tl.activeRunId}
+                thinkingText={tl.thinkingText}
+                toolSteps={tl.toolSteps}
+                canceling={tl.cancelingRun}
+                onCancel={() => void tl.cancelRun()}
+              />
+            )}
+            <div ref={scrollEndRef} />
           </div>
-          <ComposerBar
-            draftInput={draftInput} busy={busy} showDegradedFinish={showDegradedFinish}
-            quickPrompts={quickPrompts}
-            onChange={setDraftInput} onQuickPrompt={(txt) => void actions.runTurn({ content: txt })}
-            onFinishDraft={() => void actions.finishDraft()}
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!draftInput.trim()) return;
-              const text = draftInput.trim();
-              setDraftInput('');
-              void actions.runTurn({ content: text });
+
+          <TimelineComposer
+            draftInput={tl.draftInput}
+            busy={tl.busy}
+            streaming={Boolean(tl.activeRunId)}
+            quickSkills={tl.quickSkills}
+            attachments={tl.attachments}
+            onChange={tl.setDraftInput}
+            onSend={(text, opts) => void tl.sendMessage(text, opts)}
+            onCancelRun={() => void tl.cancelRun()}
+            onStartNewTopic={() => void tl.startNewTopic()}
+            onFinishDraft={() => void tl.finishDraft()}
+            onAttachmentsChange={tl.setAttachments}
+            onUploadAttachment={tl.uploadAttachment}
+            onExtractPrefill={async (items) => {
+              const names = items.map((i) => i.filename).join('、');
+              await tl.sendMessage(`请从已上传附件（${names}）提取字段并预填表单`);
             }}
+            onVoiceTranscribe={onVoiceTranscribe}
           />
         </section>
+
         {showDrawerForm && (
           <div
             className={`biz-form-drawer${mobile ? ' is-sheet' : ''}${surface === 'hosted_view' ? ' is-hosted-view' : ''}`}
             data-testid={surface === 'hosted_view' ? 'biz-hosted-view-surface' : 'biz-side-panel-surface'}
           >
-            {mobile && <div className="biz-sheet-handle"><SlidersHorizontal size={14} aria-hidden="true" /><span>移动端草稿抽屉</span></div>}
-            {formPanel}
+            {mobile && (
+              <div className="biz-sheet-handle">
+                <SlidersHorizontal size={14} aria-hidden="true" />
+                <span>移动端草稿抽屉</span>
+              </div>
+            )}
+            {tl.artifactView && !activeForm ? (
+              <div className="a2ui-form-panel" data-testid="artifact-view-drawer">
+                <div className="a2ui-panel-header">
+                  <strong>{tl.artifactView.title || '数据视图'}</strong>
+                  <button
+                    type="button"
+                    className="biz-btn-secondary"
+                    onClick={() => tl.setArtifactView(null)}
+                  >
+                    <X size={13} aria-hidden="true" />
+                    <span>收起</span>
+                  </button>
+                </div>
+                <div className="a2ui-panel-body">
+                  <A2UIViewRenderer view={tl.artifactView} onAction={handleViewAction} />
+                </div>
+              </div>
+            ) : (
+              formPanel
+            )}
           </div>
         )}
       </div>
+
+      <InboxDrawer
+        open={inboxOpen}
+        onClose={() => setInboxOpen(false)}
+        approverList={tl.approverList}
+        initiatorList={tl.initiatorList}
+        loading={tl.inboxLoading}
+        busyId={tl.busyApprovalId}
+        error={tl.inboxError}
+        onRefresh={() => void tl.refreshInbox()}
+        onApprove={tl.approvePlan}
+        onReject={tl.rejectPlan}
+        onRevise={tl.revisePlan}
+        onReconcile={tl.reconcilePlan}
+        onWithdraw={tl.withdrawPlan}
+        onResumeOAuth={tl.resumeApprovalOAuth}
+      />
     </div>
   );
 }

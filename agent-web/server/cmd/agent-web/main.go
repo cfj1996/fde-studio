@@ -106,6 +106,7 @@ type App struct {
 	Scheduler   *automation.Scheduler
 	Channels    *channels.Manager
 	BizSession  *bizsession.Handler
+	Sessions    *httpapi.SessionStore
 	HTTPAPI     *httpapi.Server
 }
 
@@ -165,12 +166,23 @@ func BuildApp(cfg Config, llm brain.LLMProvider) (*App, error) {
 		return nil, e
 	}
 
+	hubAuth := httpapi.NewHubAuthClient(cfg.HubBaseURL, nil)
+	sessStore := httpapi.NewSessionStoreWithBackend(httpapi.DefaultSessionTTL, nil, sessBackend)
+	if pgLocks != nil {
+		sessStore.SetRefreshLocker(pgLocks)
+	}
+
+	lookupUserToken := func(_ context.Context, userID string) (string, bool) {
+		if u, ok := sessStore.FindLatestByUser(userID); ok && strings.TrimSpace(u.HubToken) != "" {
+			return u.HubToken, true
+		}
+		return "", false
+	}
+
+	// Strictly per-user Hub JWT forwarding; NEVER use a global static MCP token for employees.
 	mcpClient, err := mcpclient.NewHTTPClient(mcpclient.HTTPClientConfig{
-		HubBaseURL: cfg.HubBaseURL,
-		TokenExchanger: &mcpclient.StaticTokenExchanger{
-			Token:  cfg.HubToken,
-			Scopes: mcpclient.DefaultScopes(), // Strictly read/stage; never approve
-		},
+		HubBaseURL:     cfg.HubBaseURL,
+		TokenExchanger: mcpclient.NewPerUserTokenExchanger(lookupUserToken),
 	})
 	if err != nil {
 		return closeOnErr(fmt.Errorf("init mcpclient: %w", err))
@@ -201,9 +213,13 @@ func BuildApp(cfg Config, llm brain.LLMProvider) (*App, error) {
 		return closeOnErr(fmt.Errorf("init assistant: %w", err))
 	}
 
-	hubAuth := httpapi.NewHubAuthClient(cfg.HubBaseURL, nil)
-	sessStore := httpapi.NewSessionStoreWithBackend(httpapi.DefaultSessionTTL, nil, sessBackend)
-	bizHandler, bizOrch, bizHubClient, err := buildBizSessionHandler(cfg, sessStore, hubAuth, bizRepo, llm)
+	var timelineRepo bizsession.TimelineRepo
+	if pgPool != nil {
+		timelineRepo = bizsession.NewPostgresTimelineRepo(pgPool, nil)
+	} else {
+		timelineRepo = bizsession.NewMemoryTimelineRepo(nil)
+	}
+	bizHandler, bizOrch, bizHubClient, err := buildBizSessionHandler(cfg, sessStore, hubAuth, bizRepo, timelineRepo, llm)
 	if err != nil {
 		return closeOnErr(err)
 	}
@@ -215,12 +231,18 @@ func BuildApp(cfg Config, llm brain.LLMProvider) (*App, error) {
 		leaderLock = pgLocks.AcquireKey
 	}
 
-	var imBindings channels.IMUserBindingStore
+	var (
+		imBindings   channels.IMUserBindingStore
+		imChallenges channels.IMBindChallengeStore
+	)
 	if pgPool != nil {
 		imBindings = channels.NewPostgresIMUserBindingStore(pgPool)
+		imChallenges = channels.NewPostgresIMBindChallengeStore(pgPool)
 	} else {
 		imBindings = channels.NewMemoryIMUserBindingStore()
+		imChallenges = channels.NewMemoryIMBindChallengeStore()
 	}
+	imBindSigner := channels.NewBindCodeSigner(deriveIMBindSecret(cfg), channels.DefaultBindChallengeTTL, nil)
 
 	resolveCaller := func(_ context.Context, userID string) (*bizsession.CallerIdentity, error) {
 		if u, ok := sessStore.FindLatestByUser(userID); ok {
@@ -235,12 +257,14 @@ func BuildApp(cfg Config, llm brain.LLMProvider) (*App, error) {
 	}
 
 	bizBridge := channels.NewBizBridge(channels.BizBridgeConfig{
-		Orchestrator:  bizOrch,
-		Client:        bizHubClient,
-		BindingStore:  imBindings,
-		H5BaseURL:     cfg.H5BaseURL,
-		DefaultPackID: cfg.DefaultBizPackID,
-		ResolveCaller: resolveCaller,
+		Orchestrator:   bizOrch,
+		Client:         bizHubClient,
+		BindingStore:   imBindings,
+		ChallengeStore: imChallenges,
+		BindSigner:     imBindSigner,
+		H5BaseURL:      cfg.H5BaseURL,
+		DefaultPackID:  cfg.DefaultBizPackID,
+		ResolveCaller:  resolveCaller,
 	})
 
 	chMgr := channels.NewManager(channels.ManagerConfig{
@@ -252,11 +276,15 @@ func BuildApp(cfg Config, llm brain.LLMProvider) (*App, error) {
 		H5BaseURL:  cfg.H5BaseURL,
 	})
 
-	checker := automation.NewStaticUserActiveChecker()
+	staticChecker := automation.NewStaticUserActiveChecker()
+	var activeChecker automation.UserActiveChecker = staticChecker
+	if isProductionEnv(cfg.Env) {
+		activeChecker = automation.NewHubPolicyEpochChecker(cfg.HubBaseURL, nil, lookupUserToken, staticChecker)
+	}
 	sched, err := automation.NewScheduler(automation.SchedulerConfig{
 		Store:       st,
 		Locks:       autoLocks,
-		UserChecker: checker,
+		UserChecker: activeChecker,
 		Runner: &automation.BizAutomationRunner{
 			Orchestrator:  bizOrch,
 			Client:        bizHubClient,
@@ -272,17 +300,19 @@ func BuildApp(cfg Config, llm brain.LLMProvider) (*App, error) {
 	}
 
 	apiServer, err := httpapi.NewServer(httpapi.ServerConfig{
-		Store:           st,
-		Assistant:       asst,
-		Scheduler:       sched,
-		Channels:        chMgr,
-		IMBindings:      imBindings,
-		BizSession:      bizHandler,
-		Sessions:        sessStore,
-		HubAuth:         hubAuth,
-		SecureCookies:   cfg.SecureCookies,
-		DisableDevLogin: isProductionEnv(cfg.Env),
-		StaticDir:       cfg.StaticDir,
+		Store:            st,
+		Assistant:        asst,
+		Scheduler:        sched,
+		Channels:         chMgr,
+		IMBindings:       imBindings,
+		IMBindChallenges: imChallenges,
+		IMBindSigner:     imBindSigner,
+		BizSession:       bizHandler,
+		Sessions:         sessStore,
+		HubAuth:          hubAuth,
+		SecureCookies:    cfg.SecureCookies,
+		DisableDevLogin:  isProductionEnv(cfg.Env),
+		StaticDir:        cfg.StaticDir,
 	})
 	if err != nil {
 		return closeOnErr(fmt.Errorf("init httpapi server: %w", err))
@@ -293,10 +323,11 @@ func BuildApp(cfg Config, llm brain.LLMProvider) (*App, error) {
 		PGPool:      pgPool,
 		MCPClient:   mcpClient,
 		Assistant:   asst,
-		UserChecker: checker,
+		UserChecker: staticChecker,
 		Scheduler:   sched,
 		Channels:    chMgr,
 		BizSession:  bizHandler,
+		Sessions:    sessStore,
 		HTTPAPI:     apiServer,
 	}, nil
 }
@@ -328,25 +359,37 @@ func buildBizSessionHandler(
 	sessStore *httpapi.SessionStore,
 	hubAuth *httpapi.HubAuthClient,
 	repo bizsession.SessionRepo,
+	timelineRepo bizsession.TimelineRepo,
 	llm brain.LLMProvider,
 ) (*bizsession.Handler, *bizsession.Orchestrator, bizsession.RuntimeClient, error) {
+	defaultTok := ""
+	if !isProductionEnv(cfg.Env) {
+		defaultTok = cfg.HubToken
+	}
 	hubClient, err := bizsession.NewHubClient(bizsession.HubClientConfig{
 		BaseURL:      cfg.HubBaseURL,
-		DefaultToken: cfg.HubToken,
+		DefaultToken: defaultTok,
 	})
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("init bizsession hub client: %w", err)
 	}
-	var parser bizsession.IntentParser
+	var (
+		parser    bizsession.IntentParser
+		completer bizsession.ChatCompleter
+	)
 	if strings.TrimSpace(cfg.LLMBaseURL) != "" && llm != nil {
-		parser = bizsession.NewLLMIntentParser(&brainChatCompleter{llm: llm, model: cfg.LLMModel}, nil)
+		completer = &brainChatCompleter{llm: llm, model: cfg.LLMModel}
+		parser = bizsession.NewLLMIntentParser(completer, nil)
 	}
 	orch := bizsession.NewOrchestratorWithRepo(hubClient, parser, repo, nil)
+	timelineSvc := bizsession.NewTimelineService(timelineRepo, hubClient, parser, completer, nil)
 	handler := bizsession.NewHandler(bizsession.HandlerConfig{
 		Client:            hubClient,
 		Orchestrator:      orch,
+		Timeline:          timelineSvc,
+		Approvals:         hubClient,
 		SessionCookieName: httpapi.SessionCookieName,
-		DefaultHubToken:   cfg.HubToken,
+		DefaultHubToken:   defaultTok,
 		StrictAuth:        isProductionEnv(cfg.Env),
 		SessionLookupCtx: func(ctx context.Context, sid string) (*bizsession.CallerIdentity, bool) {
 			u, ok := sessStore.EnsureFreshHubToken(ctx, sid, hubAuth, false)
@@ -379,52 +422,6 @@ func newLocalFallbackLLM() brain.LLMProvider {
 		}
 		return &brain.ChatResponse{Content: reply, FinishReason: "stop"}, nil
 	})
-}
-
-func registerEnvIMChannels(ctx context.Context, mgr *channels.Manager) {
-	if botID, secret := strings.TrimSpace(os.Getenv("WECOM_BOT_ID")), strings.TrimSpace(os.Getenv("WECOM_BOT_SECRET")); botID != "" && secret != "" {
-		_, _, err := mgr.UpsertChannel(ctx, &store.IMChannelConfig{
-			ID:          "wecom_ws_env",
-			ChannelType: store.IMChannelWeComWS,
-			Name:        "WeCom Smart Bot (WS)",
-			Enabled:     true,
-			AppID:       botID,
-			BotID:       botID,
-			SecretRef:   secret,
-			WSEndpoint:  strings.TrimSpace(os.Getenv("WECOM_WS_ENDPOINT")),
-		})
-		if err != nil {
-			log.Printf("agent-web: failed to register wecom_ws from env: %v", err)
-		}
-	}
-	if cid, csec := strings.TrimSpace(os.Getenv("DINGTALK_CLIENT_ID")), strings.TrimSpace(os.Getenv("DINGTALK_CLIENT_SECRET")); cid != "" && csec != "" {
-		_, _, err := mgr.UpsertChannel(ctx, &store.IMChannelConfig{
-			ID:          "dingtalk_stream_env",
-			ChannelType: store.IMChannelDingTalkStream,
-			Name:        "DingTalk Stream Bot",
-			Enabled:     true,
-			AppID:       cid,
-			SecretRef:   csec,
-			WSEndpoint:  strings.TrimSpace(os.Getenv("DINGTALK_OPEN_CONN_URL")),
-		})
-		if err != nil {
-			log.Printf("agent-web: failed to register dingtalk_stream from env: %v", err)
-		}
-	}
-	if appID, appSec := strings.TrimSpace(os.Getenv("FEISHU_APP_ID")), strings.TrimSpace(os.Getenv("FEISHU_APP_SECRET")); appID != "" && appSec != "" {
-		_, _, err := mgr.UpsertChannel(ctx, &store.IMChannelConfig{
-			ID:          "feishu_ws_env",
-			ChannelType: store.IMChannelFeishuWS,
-			Name:        "Feishu Official WS Bot",
-			Enabled:     true,
-			AppID:       appID,
-			SecretRef:   appSec,
-			WSEndpoint:  strings.TrimSpace(os.Getenv("FEISHU_WS_ENDPOINT")),
-		})
-		if err != nil {
-			log.Printf("agent-web: failed to register feishu_ws from env: %v", err)
-		}
-	}
 }
 
 func main() {

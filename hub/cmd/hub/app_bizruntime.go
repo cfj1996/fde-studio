@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -15,15 +16,17 @@ import (
 	"github.com/cfj1996/fde-studio/hub/internal/control"
 	"github.com/cfj1996/fde-studio/hub/internal/security"
 	"github.com/cfj1996/fde-studio/hub/internal/storage"
+	"github.com/redis/go-redis/v9"
 )
 
 type hubBizRuntime struct {
-	Stores  *bizruntime.Stores
-	Packs   *bizruntime.PackService
-	OAuth   *bizruntime.OAuthService
-	Runtime *bizruntime.RuntimeService
-	Control *bizruntime.ControlHandler
-	API     *bizruntime.RuntimeHandler
+	Stores    *bizruntime.Stores
+	Packs     *bizruntime.PackService
+	OAuth     *bizruntime.OAuthService
+	Runtime   *bizruntime.RuntimeService
+	Approvals *bizruntime.ApprovalService
+	Control   *bizruntime.ControlHandler
+	API       *bizruntime.RuntimeHandler
 }
 
 func (r *hubBizRuntime) RegisterRoutes(mux *http.ServeMux) {
@@ -65,18 +68,36 @@ func (a *sessionEmployeeAuthenticator) AuthenticateEmployee(r *http.Request) (*b
 	}, nil
 }
 
+type authStorePolicyEpochResolver struct {
+	store auth.AuthStore
+}
+
+func (r *authStorePolicyEpochResolver) CurrentPolicyEpoch(ctx context.Context, _, userID string) (int64, error) {
+	if r == nil || r.store == nil {
+		return 0, nil
+	}
+	return r.store.GetPolicyEpoch(ctx, userID)
+}
+
 func initHubBizRuntime(
 	cfg AppConfig,
 	pgStores *storage.PostgresStores,
+	redisClient redis.UniversalClient,
+	authStore auth.AuthStore,
 	cipher *security.EnvelopeCipher,
 	adminAuth control.AdminAuthenticator,
 	sessionMgr *auth.SessionManager,
 ) (*hubBizRuntime, error) {
 	var stores *bizruntime.Stores
+	var oauthLocker bizruntime.DistributedLocker
 	if pgStores != nil && pgStores.Pool != nil {
 		stores = bizruntime.NewPostgresStores(pgStores.Pool)
+		oauthLocker = bizruntime.NewPGAdvisoryLocker(pgStores.Pool)
 	} else {
 		stores = bizruntime.NewMemoryStores()
+	}
+	if redisClient != nil {
+		oauthLocker = bizruntime.NewRedisDistributedLocker(redisClient, "fde:oauth:lock", 0)
 	}
 
 	trustedKeys, err := resolveBizPackTrustedKeys(cfg.BizPackTrustedKeys, os.Getenv("HUB_BIZPACK_TRUSTED_KEYS"))
@@ -92,6 +113,7 @@ func initHubBizRuntime(
 	oauth := bizruntime.NewOAuthService(stores, cipher, bizruntime.OAuthServiceOptions{
 		Now:                cfg.Now,
 		DefaultRedirectURI: cfg.BaseURL + "/api/v2/bizruntime/oauth/callback",
+		Locker:             oauthLocker,
 	})
 	confirmKey := sha256.Sum256([]byte("bizruntime-confirm:" + cfg.SigningSecret))
 	runtimeSvc, err := bizruntime.NewRuntimeService(stores, packs, oauth, confirmKey[:], cfg.Now)
@@ -102,6 +124,11 @@ func initHubBizRuntime(
 	capSvc := bizruntime.NewCapabilityGrantService(stores, packs, cipher, cfg.Now)
 	runtimeSvc.SetCapabilityService(capSvc)
 
+	approvalSvc := bizruntime.NewApprovalService(stores, runtimeSvc, packs, oauth, cfg.Now)
+	if authStore != nil {
+		approvalSvc.SetPolicyEpochResolver(&authStorePolicyEpochResolver{store: authStore})
+	}
+
 	ctrlHandler := bizruntime.NewControlHandler(packs, oauth, stores, adminAuth)
 	allowPrivNonProd := strings.EqualFold(cfg.Env, "dev") || strings.EqualFold(cfg.Env, "test")
 	relSvc := bizruntime.NewReleaseService(stores, packs, cipher, allowPrivNonProd, cfg.Now)
@@ -111,14 +138,16 @@ func initHubBizRuntime(
 
 	apiHandler := bizruntime.NewRuntimeHandler(runtimeSvc, oauth, &sessionEmployeeAuthenticator{sessions: sessionMgr})
 	apiHandler.SetCapabilityService(capSvc)
+	apiHandler.SetApprovalService(approvalSvc)
 
 	return &hubBizRuntime{
-		Stores:  stores,
-		Packs:   packs,
-		OAuth:   oauth,
-		Runtime: runtimeSvc,
-		Control: ctrlHandler,
-		API:     apiHandler,
+		Stores:    stores,
+		Packs:     packs,
+		OAuth:     oauth,
+		Runtime:   runtimeSvc,
+		Approvals: approvalSvc,
+		Control:   ctrlHandler,
+		API:       apiHandler,
 	}, nil
 }
 

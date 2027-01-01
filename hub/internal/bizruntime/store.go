@@ -76,6 +76,7 @@ type Stores struct {
 	KillSwitches     KillSwitchStore
 	Confirm          ConfirmTokenStore
 	Drafts           DraftStore
+	Approvals        ApprovalPlanStore
 	Audits           AuditStore
 }
 

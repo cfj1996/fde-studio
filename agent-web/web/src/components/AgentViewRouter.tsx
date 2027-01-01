@@ -1,8 +1,9 @@
 import {
-  Clock,
+  Bell,
+  ClipboardCheck,
+  KeyRound,
   LogOut,
   MessageSquareText,
-  Radio,
   ShieldCheck,
   UserCheck,
 } from 'lucide-react';
@@ -14,12 +15,12 @@ import '../styles/agentAuth.css';
 export interface AgentNavRailProps {
   activeView: WorkbenchViewId;
   snapshot: WorkbenchSnapshot;
-  connectedImCount: number;
+  pendingApprovalCount?: number;
+  oauthConnectedCount?: number;
   onSelectView: (view: WorkbenchViewId) => void;
 }
 
 export interface AgentUtilityControlsProps {
-  backendMode: 'live' | 'demo';
   authUser?: AgentAuthUser | null;
   loggingOut?: boolean;
   onLogout?: () => void;
@@ -37,8 +38,11 @@ export function resolveInitialView(explicit?: WorkbenchViewId): WorkbenchViewId 
       return 'biz-agent';
     }
     const param = params.get('view');
-    if (param === 'biz-agent' || param === 'automations' || param === 'im-channels') {
+    if (param === 'biz-agent' || param === 'approvals' || param === 'reminders') {
       return param;
+    }
+    if (param === 'automations') {
+      return 'reminders';
     }
   }
   return 'biz-agent';
@@ -47,7 +51,8 @@ export function resolveInitialView(explicit?: WorkbenchViewId): WorkbenchViewId 
 export function AgentNavRail({
   activeView,
   snapshot,
-  connectedImCount,
+  pendingApprovalCount = 0,
+  oauthConnectedCount = 0,
   onSelectView,
 }: AgentNavRailProps) {
   const { t } = useI18n();
@@ -83,23 +88,27 @@ export function AgentNavRail({
         <button
           type="button"
           className="wb-nav-btn"
-          aria-current={activeView === 'automations' ? 'page' : undefined}
-          onClick={() => onSelectView('automations')}
-          data-testid="nav-automations"
+          aria-current={activeView === 'approvals' ? 'page' : undefined}
+          onClick={() => onSelectView('approvals')}
+          data-testid="nav-approvals"
         >
-          <span className="wb-nav-label"><Clock size={16} />{t('shell.nav.automations')}</span>
-          <span className="wb-badge wb-badge-neutral">{snapshot.automations.length}</span>
+          <span className="wb-nav-label"><ClipboardCheck size={16} />{t('shell.nav.approvals')}</span>
+          {pendingApprovalCount > 0 && (
+            <span className="wb-badge wb-badge-warning" data-testid="nav-approvals-badge">
+              {pendingApprovalCount}
+            </span>
+          )}
         </button>
 
         <button
           type="button"
           className="wb-nav-btn"
-          aria-current={activeView === 'im-channels' ? 'page' : undefined}
-          onClick={() => onSelectView('im-channels')}
-          data-testid="nav-im-channels"
+          aria-current={activeView === 'reminders' ? 'page' : undefined}
+          onClick={() => onSelectView('reminders')}
+          data-testid="nav-reminders"
         >
-          <span className="wb-nav-label"><Radio size={16} />{t('shell.nav.imChannels')}</span>
-          <span className="wb-badge wb-badge-success">{connectedImCount}/{snapshot.imChannels.length}</span>
+          <span className="wb-nav-label"><Bell size={16} />{t('shell.nav.automations')}</span>
+          <span className="wb-badge wb-badge-neutral">{snapshot.automations.length}</span>
         </button>
       </nav>
 
@@ -108,9 +117,14 @@ export function AgentNavRail({
           <div className="wb-user-name">{snapshot.user.displayName}</div>
           <div className="wb-user-meta">{snapshot.user.roleLabel} · {snapshot.user.storeLabel}</div>
         </div>
-        <span className="wb-badge wb-badge-success">
-          <ShieldCheck size={12} />
-          {t('shell.hubMcpBadge', { scope: snapshot.user.tokenScopeCap })}
+        <span
+          className={`wb-badge ${oauthConnectedCount > 0 ? 'wb-badge-success' : 'wb-badge-neutral'}`}
+          data-testid="nav-oauth-status"
+        >
+          {oauthConnectedCount > 0 ? <ShieldCheck size={12} /> : <KeyRound size={12} />}
+          {oauthConnectedCount > 0
+            ? t('shell.oauthStatusConnected', { count: oauthConnectedCount })
+            : t('shell.oauthStatusNone')}
         </span>
       </div>
     </aside>
@@ -118,7 +132,6 @@ export function AgentNavRail({
 }
 
 export function AgentUtilityControls({
-  backendMode,
   authUser,
   loggingOut = false,
   onLogout,
@@ -146,9 +159,6 @@ export function AgentUtilityControls({
           )}
         </div>
       )}
-      <span className="wb-badge wb-badge-neutral" data-testid="backend-mode-badge">
-        {backendMode === 'live' ? t('shell.backendLive') : t('shell.backendDemo')}
-      </span>
       <div className="wb-lang-switch" role="group" aria-label={t('common.switchLanguage')} data-testid="lang-switcher">
         <button type="button" className="wb-lang-btn" aria-pressed={locale === 'zh-CN'} onClick={() => setLocale('zh-CN')} data-testid="lang-zh-CN">
           {t('common.langZh')}
@@ -163,7 +173,6 @@ export function AgentUtilityControls({
 
 export function AgentTopBar({
   activeView,
-  backendMode,
   authUser,
   loggingOut = false,
   onLogout,
@@ -172,9 +181,9 @@ export function AgentTopBar({
   const headerInfo =
     activeView === 'biz-agent'
       ? { title: t('view.bizAgent.title'), subtitle: t('view.bizAgent.subtitle') }
-      : activeView === 'automations'
-        ? { title: t('view.automations.title'), subtitle: t('view.automations.subtitle') }
-        : { title: t('view.imChannels.title'), subtitle: t('view.imChannels.subtitle') };
+      : activeView === 'approvals'
+        ? { title: t('view.approvals.title'), subtitle: t('view.approvals.subtitle') }
+        : { title: t('view.automations.title'), subtitle: t('view.automations.subtitle') };
 
   return (
     <header className="wb-topbar" data-testid="agent-topbar">
@@ -183,7 +192,6 @@ export function AgentTopBar({
         <div className="wb-muted">{headerInfo.subtitle}</div>
       </div>
       <AgentUtilityControls
-        backendMode={backendMode}
         authUser={authUser}
         loggingOut={loggingOut}
         onLogout={onLogout}

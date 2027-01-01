@@ -521,3 +521,138 @@
     margin: 0 -12px -12px;
   }
 }
+
+/* Spec 016 & 017 H5 Home, Approval Landing, IM Bind & Collapsible Follow-up Bar */
+.h5-home-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.h5-home-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.h5-home-item-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+  cursor: pointer;
+  text-align: left;
+  color: inherit;
+}
+
+.h5-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.h5-quick-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+  cursor: pointer;
+  text-align: left;
+}
+
+.h5-quick-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.h5-followup-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 25;
+  background: #ffffff;
+  border-top: 1px solid #cbd5e1;
+  border-radius: 14px 14px 0 0;
+  box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.08);
+  padding: 10px 12px max(10px, env(safe-area-inset-bottom));
+  margin-top: 8px;
+}
+
+.h5-followup-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  padding: 4px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1d4ed8;
+  cursor: pointer;
+}
+
+.h5-followup-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #e2e8f0;
+  margin-top: 6px;
+}
+
+.h5-followup-replies {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.h5-followup-reply {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.h5-followup-q {
+  font-weight: 600;
+  color: #334155;
+  margin-bottom: 3px;
+}
+
+.h5-followup-a {
+  color: #0f172a;
+}
+
+.h5-followup-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.h5-followup-input {
+  flex: 1;
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 13px;
+}
+

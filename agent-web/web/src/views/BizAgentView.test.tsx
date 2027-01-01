@@ -1,142 +1,292 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
-import { BizApiError, createBizSessionClient } from '../api/bizSessionClient';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  createApprovalClient,
+  createTimelineClient,
+  type ApprovalPlanView,
+  type TimelineMessage,
+} from '@fde/a2ui-kit';
 import { BizAgentView } from './BizAgentView';
 
-describe('BizAgentView — Session-First, A2UI Multi-Section, OAuth & Degraded Flows (A1-A5, A7)', () => {
-  it('A1: shows pack version & slot badge, handles 401 OAuth reconnect banner and callback auto-exchange', async () => {
-    const client = createBizSessionClient({ mode: 'demo' });
-    client.getDemoEngine().simulateOAuth401(true);
+function jsonRes(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function sseRes(frames: string[]): Response {
+  const enc = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      for (const f of frames) controller.enqueue(enc.encode(f));
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { 'Content-Type': 'text/event-stream' },
+  });
+}
+
+const samplePendingApproval: ApprovalPlanView = {
+  approval_id: 'ap_101',
+  pack_id: 'kp-mall',
+  pack_title: '商城运营助手',
+  operation_id: 'product.price.update',
+  operation_title: '批量调整会员价',
+  summary_title: '春季外套黑卡调价',
+  initiator_user_id: 'emp_a',
+  initiator_name: '林青',
+  status: 'pending_approval',
+  plan_digest: 'sha256:abc',
+  has_high_risk: true,
+  diff: [
+    {
+      field: 'black_card_price',
+      label: '黑卡价',
+      before: '199',
+      after: '139',
+      high_risk: true,
+      risk_reason: '降幅超过 30%',
+    },
+  ],
+  created_at: '2027-01-01T08:00:00Z',
+};
+
+describe('BizAgentView — Persistent Single Timeline, SSE Streaming, New Topic & Inbox Drawer', () => {
+  beforeEach(() => {
+    window.sessionStorage.clear();
+    window.localStorage.clear();
     window.history.replaceState({}, '', '/agent/');
-
-    render(<BizAgentView client={client} packId="kp-mall" mobileMode={false} />);
-
-    expect(await screen.findByTestId('oauth-prompt-card')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '重新授权' })).toBeInTheDocument();
-    expect(screen.getByTestId('pack-slot-badge')).toHaveTextContent('候选验收版');
-
-    // Simulate OAuth callback URL auto-exchange
-    window.history.replaceState(
-      {},
-      '',
-      '/agent/oauth/callback?code=cb_code_1&state=cb_state_1&iss=https://kp-mall.demo',
-    );
-    const client2 = createBizSessionClient({ mode: 'demo' });
-    client2.getDemoEngine().simulateOAuth401(true);
-    render(<BizAgentView client={client2} packId="kp-mall" mobileMode={false} />);
-
-    await waitFor(() => {
-      expect(client2.getDemoEngine().getOAuthStatus('kp-mall').connected).toBe(true);
-    });
-    expect(window.location.search).toBe('');
   });
 
-  it('A2: Scenario 1 step-by-step level price syncs manual edit + chat dictation -> finish -> confirm -> readback + recommend', async () => {
-    const client = createBizSessionClient({ mode: 'demo' });
-    render(<BizAgentView client={client} packId="kp-mall" mobileMode={false} />);
-
-    const input = await screen.findByPlaceholderText(/输入业务指令/);
-    fireEvent.change(input, { target: { value: '配置等级价格' } });
-    fireEvent.click(screen.getByRole('button', { name: '发送' }));
-
-    const panel = await screen.findByTestId('a2ui-form-panel');
-    const sSilver = await screen.findByLabelText('S码-银卡');
-    fireEvent.change(sSilver, { target: { value: '188' } });
-    await waitFor(() => expect(within(panel).getByText('v2')).toBeInTheDocument());
-
-    // Chat dictation updates the same draft & increments revision
-    fireEvent.change(input, { target: { value: '把黑卡价改成 158' } });
-    fireEvent.click(screen.getByRole('button', { name: '发送' }));
-    await waitFor(() => expect(within(panel).getByText('v3')).toBeInTheDocument());
-
-    // Finish draft -> conversation ConfirmDiffCard -> Confirm -> ExecutionReport + Recommendation
-    fireEvent.click(screen.getByRole('button', { name: '完成填写' }));
-    const confirmBtn = await screen.findByRole('button', { name: '确认保存' });
-    fireEvent.click(confirmBtn);
-
-    expect(await screen.findByText(/回读已核实/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /继续调整会员等级价/ })).toBeInTheDocument();
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
-  it('A3 & A4: Scenario 2 unified 2-section form, refuses text 确认, supersedes old card on edit, and executes on button confirm', async () => {
-    const client = createBizSessionClient({ mode: 'demo' });
-    render(<BizAgentView client={client} packId="kp-mall" mobileMode={false} />);
+  it('loads persistent timeline with keyset pagination, preserves unsent draft across remount, and inserts topic divider with active-draft prompt', async () => {
+    const user = userEvent.setup();
+    let topicResetCalls = 0;
+    const recentMsgs: TimelineMessage[] = [
+      {
+        msg_id: 'm_50',
+        seq: 50,
+        role: 'assistant',
+        kind: 'text',
+        content: '**最近一条历史消息**，请核对 `SKU-1001`',
+        pack_id: 'kp-mall',
+        created_at: '2027-01-01T09:10:00Z',
+      },
+    ];
+    const olderMsgs: TimelineMessage[] = [
+      {
+        msg_id: 'm_49',
+        seq: 49,
+        role: 'user',
+        kind: 'text',
+        content: '更早的历史订单查询',
+        created_at: '2027-01-01T08:50:00Z',
+      },
+    ];
 
-    const input = await screen.findByPlaceholderText(/输入业务指令/);
-    fireEvent.change(input, { target: { value: '创建商品并带等级价格' } });
-    fireEvent.click(screen.getByRole('button', { name: '发送' }));
-
-    expect(await screen.findByText('基本信息')).toBeInTheDocument();
-    expect(screen.getByText('等级价格')).toBeInTheDocument();
-    expect(screen.queryByLabelText('商品ID')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '完成填写' }));
-    expect(await screen.findByRole('button', { name: '确认保存' })).toBeInTheDocument();
-
-    // Text "确认" must NOT execute
-    fireEvent.change(input, { target: { value: '确认' } });
-    fireEvent.click(screen.getByRole('button', { name: '发送' }));
-    expect(await screen.findByText(/不会执行写入/)).toBeInTheDocument();
-    expect(screen.queryByText(/回读已核实/)).not.toBeInTheDocument();
-
-    // Editing form supersedes previous confirm card
-    fireEvent.change(screen.getByLabelText(/商品名称/), { target: { value: '春季防风外套Pro' } });
-    expect(await screen.findAllByText('已失效（草稿已更新）')).not.toHaveLength(0);
-
-    // Finish again and confirm latest card
-    fireEvent.click(screen.getByRole('button', { name: '完成填写' }));
-    const confirmBtns = await screen.findAllByRole('button', { name: '确认保存' });
-    fireEvent.click(confirmBtns[confirmBtns.length - 1]);
-    expect(await screen.findByText(/回读已核实/)).toBeInTheDocument();
-  });
-
-  it('A5: degraded mode hides A2UI form and completes draft via sequential FallbackPrompt Q&A', async () => {
-    const client = createBizSessionClient({ mode: 'demo' });
-    render(<BizAgentView client={client} packId="kp-mall" mobileMode={false} />);
-
-    await screen.findByPlaceholderText(/输入业务指令/);
-    fireEvent.click(screen.getByRole('button', { name: '纯对话降级' }));
-
-    const input = screen.getByPlaceholderText(/输入业务指令/);
-    fireEvent.change(input, { target: { value: '创建商品' } });
-    fireEvent.click(screen.getByRole('button', { name: '发送' }));
-
-    const firstCard = await screen.findByTestId('fallback-question-card');
-    expect(firstCard).toHaveTextContent('请输入商品名称');
-    expect(screen.queryByTestId('a2ui-form-panel')).not.toBeInTheDocument();
-
-    fireEvent.change(input, { target: { value: '纯对话测试外套' } });
-    fireEvent.click(screen.getByRole('button', { name: '发送' }));
-    await waitFor(() => {
-      const cards = screen.getAllByTestId('fallback-question-card');
-      expect(cards[cards.length - 1]).toHaveTextContent('请输入商品原价');
+    const fetchMock: typeof fetch = vi.fn(async (input, init) => {
+      const url = String(input);
+      if (url.includes('/timeline/topic-reset')) {
+        topicResetCalls += 1;
+        const body = JSON.parse(String(init?.body ?? '{}')) as { park_draft?: boolean };
+        if (!body.park_draft) {
+          return jsonRes(
+            { error: { code: 'active_draft_exists', message: 'active draft exists' } },
+            409,
+          );
+        }
+        return jsonRes({
+          timeline: { timeline_id: 'tl_u1', last_topic_seq: 51, version: 2, active_draft_ref: null },
+          boundary_message: {
+            msg_id: 'm_51',
+            seq: 51,
+            role: 'system',
+            kind: 'topic_boundary',
+            content: '开始新话题',
+            created_at: '2027-01-01T09:15:00Z',
+          },
+        });
+      }
+      if (url.includes('/timeline?before_seq=50')) {
+        return jsonRes({
+          timeline: { timeline_id: 'tl_u1', last_topic_seq: 0, version: 1 },
+          messages: olderMsgs,
+          has_more: false,
+          latest_seq: 50,
+        });
+      }
+      if (url.includes('/timeline')) {
+        return jsonRes({
+          timeline: {
+            timeline_id: 'tl_u1',
+            last_topic_seq: 0,
+            version: 1,
+            active_draft_ref: { draft_id: 'dr_1', pack_id: 'kp-mall', revision: 1 },
+          },
+          messages: recentMsgs,
+          has_more: true,
+          next_before_seq: 50,
+          latest_seq: 50,
+        });
+      }
+      if (url.includes('/approvals')) {
+        return jsonRes({ approvals: [samplePendingApproval], counts: { pending_approval: 1 } });
+      }
+      if (url.includes('/packs')) {
+        return jsonRes({
+          packs: [
+            {
+              pack_id: 'kp-mall',
+              title: '商城运营助手',
+              version: '1.0.0',
+              oauth_connected: true,
+              top_ops: [{ op_id: 'product.list', title: '查询在售商品' }],
+            },
+          ],
+        });
+      }
+      return jsonRes({});
     });
 
-    fireEvent.change(input, { target: { value: '199' } });
-    fireEvent.click(screen.getByRole('button', { name: '发送' }));
-    expect(await screen.findByText(/必填字段已齐备/)).toBeInTheDocument();
+    const tlClient = createTimelineClient({ fetchImpl: fetchMock });
+    const apClient = createApprovalClient({ fetchImpl: fetchMock });
+    const { unmount } = render(
+      <BizAgentView timelineClient={tlClient} approvalClient={apClient} mobileMode={false} />,
+    );
+
+    expect(await screen.findByText('最近一条历史消息')).toBeInTheDocument();
+    // No mandatory pack selector or live/demo badge
+    expect(screen.queryByTestId('pack-switcher')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('pack-slot-badge')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('backend-mode-badge')).not.toBeInTheDocument();
+
+    // Keyset pagination loads older messages
+    await user.click(screen.getByTestId('load-older-btn'));
+    expect(await screen.findByText('更早的历史订单查询')).toBeInTheDocument();
+
+    // Type unsent draft -> unmount -> remount restores draft text cleanly
+    const input = screen.getByTestId('timeline-composer-input');
+    await user.type(input, '未发送的调价说明');
+    unmount();
+
+    render(<BizAgentView timelineClient={tlClient} approvalClient={apClient} mobileMode={false} />);
+    expect(await screen.findByDisplayValue('未发送的调价说明')).toBeInTheDocument();
+
+    // Start new topic when active draft exists -> prompts -> park draft -> inserts divider
+    await user.click(screen.getByTestId('new-topic-btn'));
+    expect(await screen.findByTestId('topic-reset-draft-prompt')).toBeInTheDocument();
+    await user.click(screen.getByTestId('topic-reset-park-btn'));
+
+    expect(await screen.findByTestId('topic-boundary-divider')).toHaveTextContent(
+      '── 以上为历史，开始新话题 ──',
+    );
+    expect(topicResetCalls).toBe(2);
   });
 
-  it('A7: renders disambiguation candidate picker and recovers cleanly from 409 draft_revision_conflict', async () => {
-    const client = createBizSessionClient({ mode: 'demo' });
-    render(<BizAgentView client={client} packId="kp-mall" mobileMode={false} />);
+  it('streams SSE thinking/tool_progress/final, supports slash palette, voice prefill confirmation, and Inbox drawer approve', async () => {
+    const user = userEvent.setup();
+    let approved = false;
 
-    const input = await screen.findByPlaceholderText(/输入业务指令/);
-    fireEvent.change(input, { target: { value: '春季外套同名消歧' } });
-    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    const fetchMock: typeof fetch = vi.fn(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
 
-    const pickBtn = await screen.findByRole('button', { name: /春季休闲外套（炭黑）/ });
-    fireEvent.click(pickBtn);
-    expect(await screen.findByTestId('a2ui-form-panel')).toBeInTheDocument();
+      if (method === 'GET' && url.includes('/timeline/runs/run_sse_1/stream')) {
+        return sseRes([
+          'id: 1\nevent: thinking\ndata: {"delta":"正在匹配订单能力包"}\n\n',
+          'id: 2\nevent: tool_progress\ndata: {"step":"s1","label":"查询订单接口","status":"done"}\n\n',
+          'id: 3\nevent: final\ndata: {"message":{"msg_id":"m_final","seq":2,"role":"assistant","kind":"text","content":"共找到 **3** 笔异常订单。","created_at":"2027-01-01T09:20:00Z"},"timeline":{"timeline_id":"tl_u1","last_topic_seq":0,"version":2}}\n\n',
+        ]);
+      }
+      if (method === 'GET' && url.includes('/timeline')) {
+        return jsonRes({
+          timeline: { timeline_id: 'tl_u1', last_topic_seq: 0, version: 1 },
+          messages: [],
+          has_more: false,
+          latest_seq: 0,
+        });
+      }
+      if (method === 'GET' && url.includes('/packs')) {
+        return jsonRes({
+          packs: [
+            {
+              pack_id: 'kp-mall',
+              title: '商城运营助手',
+              version: '1.0.0',
+              oauth_connected: true,
+              top_ops: [{ op_id: 'order.query', title: '查询异常订单' }],
+            },
+          ],
+        });
+      }
+      if (method === 'GET' && url.includes('/approvals?role=approver')) {
+        return jsonRes({
+          approvals: [approved ? { ...samplePendingApproval, status: 'executed', audit_id: 'aud_99' } : samplePendingApproval],
+          counts: { pending_approval: approved ? 0 : 1 },
+        });
+      }
+      if (method === 'GET' && url.includes('/approvals?role=initiator')) {
+        return jsonRes({ approvals: [], counts: { pending_approval: 0 } });
+      }
+      if (method === 'POST' && url.includes('/approvals/ap_101/approve')) {
+        approved = true;
+        return jsonRes({
+          approval: { ...samplePendingApproval, status: 'executed', audit_id: 'aud_99' },
+        });
+      }
+      if (method === 'POST' && url.endsWith('/timeline/runs')) {
+        expect(init?.headers).toBeDefined();
+        return jsonRes({ run_id: 'run_sse_1', user_msg_seq: 1, status: 'running' }, 202);
+      }
+      if (method === 'GET' && url.includes('/timeline/runs/run_sse_1/stream')) {
+        return sseRes([
+          'id: 1\nevent: thinking\ndata: {"delta":"正在匹配订单能力包"}\n\n',
+          'id: 2\nevent: tool_progress\ndata: {"step":"s1","label":"查询订单接口","status":"done"}\n\n',
+          'id: 3\nevent: final\ndata: {"message":{"msg_id":"m_final","seq":2,"role":"assistant","kind":"text","content":"共找到 **3** 笔异常订单。","created_at":"2027-01-01T09:20:00Z"},"timeline":{"timeline_id":"tl_u1","last_topic_seq":0,"version":2}}\n\n',
+        ]);
+      }
+      return jsonRes({});
+    });
 
-    // Simulate 409 draft_revision_conflict on patchDraft
-    const patchSpy = vi.spyOn(client, 'patchDraft').mockRejectedValueOnce(
-      new BizApiError(409, 'draft_revision_conflict', 'revision mismatch'),
+    const tlClient = createTimelineClient({ fetchImpl: fetchMock });
+    const apClient = createApprovalClient({ fetchImpl: fetchMock });
+    render(
+      <BizAgentView
+        timelineClient={tlClient}
+        approvalClient={apClient}
+        mobileMode={false}
+        onVoiceTranscribe={async () => '查一下今日异常订单'}
+      />,
     );
-    const sSilver = await screen.findByLabelText('S码-银卡');
-    fireEvent.change(sSilver, { target: { value: '166' } });
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(/草稿版本冲突/);
-    patchSpy.mockRestore();
+    // Sticky Inbox capsule shows pending approval -> open drawer -> approve
+    const capsule = await screen.findByTestId('inbox-capsule-btn');
+    await waitFor(() => expect(capsule).toHaveTextContent('📌 1 待审批'));
+    await user.click(capsule);
+    expect(await screen.findByTestId('inbox-drawer')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /批准/ }));
+    await waitFor(() => expect(approved).toBe(true));
+    await user.click(screen.getByTestId('inbox-drawer-close'));
+
+    // Voice ASR prefills into composer for confirmation (does NOT auto-send!)
+    await user.click(screen.getByTestId('composer-voice-btn'));
+    expect(await screen.findByDisplayValue('查一下今日异常订单')).toBeInTheDocument();
+    expect(screen.getByTestId('voice-prefill-notice')).toBeInTheDocument();
+
+    // Enter sends and streams SSE final message
+    const textarea = screen.getByTestId('timeline-composer-input');
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
+    expect(await screen.findByText(/笔异常订单/)).toBeInTheDocument();
+
+    // Typing "/" opens quick skill palette
+    await user.type(textarea, '/');
+    expect(await screen.findByTestId('slash-skill-palette')).toHaveTextContent('查询异常订单');
   });
 });

@@ -19,7 +19,16 @@ const (
 	sessionBackendTimeout   = 5 * time.Second
 	maxCachedSessions       = 4096
 	hubRefreshLeeway        = 60 * time.Second
+	distRefreshLockTTL      = 15 * time.Second
+	distRefreshWaitMax      = 5 * time.Second
+	distRefreshPollInterval = 40 * time.Millisecond
 )
+
+// DistributedLocker coordinates single-flight Hub token refreshes across multiple replicas.
+type DistributedLocker interface {
+	AcquireKey(ctx context.Context, key string, ttl time.Duration) (bool, error)
+	ReleaseKey(ctx context.Context, key string) error
+}
 
 // SessionUser represents the authenticated BFF session identity stored strictly server-side.
 // Long-lived OAuth and Hub bearer/refresh tokens are NEVER serialized or exposed to browser JS.
@@ -44,12 +53,24 @@ type SessionBackend interface {
 // SessionStore maintains server-side opaque session cookies for the Web BFF.
 // When configured with a SessionBackend, sessions survive server restarts and replicate across nodes.
 type SessionStore struct {
-	mu           sync.RWMutex
-	ttl          time.Duration
-	now          func() time.Time
-	sessions     map[string]SessionUser
-	backend      SessionBackend
-	refreshLocks sync.Map // sid -> *sync.Mutex (prevents concurrent Hub refresh token reuse)
+	mu            sync.RWMutex
+	ttl           time.Duration
+	now           func() time.Time
+	sessions      map[string]SessionUser
+	backend       SessionBackend
+	refreshLocker DistributedLocker
+	refreshLocks  sync.Map // sid -> *sync.Mutex (local fallback / in-process guard)
+}
+
+// SetRefreshLocker configures a distributed single-flight locker (e.g. PostgresLockStore/Redis)
+// so concurrent token refreshes across multiple replicas never trigger refresh-token replay revocation.
+func (s *SessionStore) SetRefreshLocker(locker DistributedLocker) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.refreshLocker = locker
+	s.mu.Unlock()
 }
 
 // NewSessionStore creates a concurrency-safe in-memory BFF session store.
@@ -155,8 +176,9 @@ func (s *SessionStore) UpdateHubTokens(sid, accessToken, refreshToken string, ex
 	return u, true
 }
 
-// EnsureFreshHubToken proactively refreshes a near-expiry (or forced) Hub JWT under a per-session lock
-// so parallel requests never submit the same rotating refresh token twice.
+// EnsureFreshHubToken proactively refreshes a near-expiry (or forced) Hub JWT under a distributed
+// single-flight lock (falling back to local mutex in unit tests) so parallel replicas never submit
+// the same rotating refresh token twice.
 func (s *SessionStore) EnsureFreshHubToken(ctx context.Context, sid string, hubAuth *HubAuthClient, force bool) (SessionUser, bool) {
 	u, ok := s.Get(sid)
 	if !ok {
@@ -175,21 +197,45 @@ func (s *SessionStore) EnsureFreshHubToken(ctx context.Context, sid string, hubA
 	mu.Lock()
 	defer mu.Unlock()
 
-	// Double-check after acquiring lock: another goroutine may have just rotated the token.
-	latest, ok := s.Get(sid)
+	s.mu.RLock()
+	locker := s.refreshLocker
+	s.mu.RUnlock()
+
+	lockKey := "refresh:sess:" + hashSessionID(sid)
+	acquiredDist := false
+	if locker != nil {
+		acquiredDist = s.acquireDistRefreshLock(ctx, locker, lockKey)
+		if acquiredDist {
+			defer func() {
+				relCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				_ = locker.ReleaseKey(relCtx, lockKey)
+				cancel()
+			}()
+		}
+	}
+
+	// Double-check authoritative backend after acquiring (or waiting for) the lock:
+	// another goroutine or replica may have just rotated the token!
+	latest, ok := s.reloadAuthoritative(ctx, sid)
 	if !ok {
 		return SessionUser{}, false
 	}
 	if !force && latest.HubToken != u.HubToken && !latest.HubTokenExpiresAt.IsZero() && s.now().UTC().Add(hubRefreshLeeway).Before(latest.HubTokenExpiresAt) {
 		return latest, true
 	}
+	if !force && latest.HubRefreshToken != u.HubRefreshToken && !latest.HubTokenExpiresAt.IsZero() && s.now().UTC().Add(hubRefreshLeeway).Before(latest.HubTokenExpiresAt) {
+		return latest, true
+	}
 	if strings.TrimSpace(latest.HubRefreshToken) == "" {
+		return latest, true
+	}
+	if locker != nil && !acquiredDist {
+		// Another replica held the lock for the whole wait window; do not risk replay.
 		return latest, true
 	}
 
 	res, err := hubAuth.Refresh(ctx, latest.HubRefreshToken)
 	if err != nil {
-		// If forced refresh failed (revoked/expired refresh token), return current user so caller can surface 401.
 		return latest, true
 	}
 	updated, ok := s.UpdateHubTokens(sid, res.AccessToken, res.RefreshToken, res.ExpiresAt)
@@ -197,6 +243,50 @@ func (s *SessionStore) EnsureFreshHubToken(ctx context.Context, sid string, hubA
 		return latest, false
 	}
 	return updated, true
+}
+
+func (s *SessionStore) acquireDistRefreshLock(ctx context.Context, locker DistributedLocker, key string) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	deadline := time.Now().Add(distRefreshWaitMax)
+	for {
+		won, err := locker.AcquireKey(ctx, key, distRefreshLockTTL)
+		if err == nil && won {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(distRefreshPollInterval):
+		}
+	}
+}
+
+func (s *SessionStore) reloadAuthoritative(ctx context.Context, sid string) (SessionUser, bool) {
+	if s.backend != nil {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		bCtx, cancel := context.WithTimeout(ctx, sessionBackendTimeout)
+		loaded, found, err := s.backend.GetSession(bCtx, sid)
+		cancel()
+		if err == nil && found {
+			now := s.now().UTC()
+			if !now.Before(loaded.ExpiresAt) {
+				s.Delete(sid)
+				return SessionUser{}, false
+			}
+			s.mu.Lock()
+			s.sessions[sid] = loaded
+			s.mu.Unlock()
+			return loaded, true
+		}
+	}
+	return s.Get(sid)
 }
 
 // FindLatestByUser returns the most recently expiring active cached session for userID (used by IM bridge).

@@ -6,6 +6,7 @@ import type {
   DraftRowPatch,
 } from '../types';
 import { AtomicInputs } from './AtomicInputs';
+import { PrefillReviewBadge } from '../protocol/PrefillReviewBadge';
 import { MatrixEditorWidget } from './widgets/MatrixEditorWidget';
 import { MediaGalleryWidget } from './widgets/MediaGalleryWidget';
 import { RecordListWidget } from './widgets/RecordListWidget';
@@ -114,6 +115,9 @@ export const A2UIFieldRenderer: React.FC<A2UIFieldRendererProps> = ({
         </label>
         {field.disabled && field.disabled_reason && (
           <span className="a2ui-disabled-tag">{field.disabled_reason}</span>
+        )}
+        {field.prefill_low_confidence && (
+          <PrefillReviewBadge confidence={field.prefill_confidence} />
         )}
       </div>
       {renderControl()}

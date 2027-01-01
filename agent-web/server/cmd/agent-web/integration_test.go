@@ -244,6 +244,7 @@ func TestE2E_WebBFF_WorkspaceIsolation_SSEReconnect_CrossWorkspaceRef(t *testing
 	for _, c := range loginResp.Cookies() {
 		if c.Name == httpapi.SessionCookieName && c.HttpOnly && c.SameSite == http.SameSiteLaxMode {
 			foundCookie = true
+			app.Sessions.UpdateHubTokens(c.Value, makeReadStageJWT(), "", time.Now().UTC().Add(15*time.Minute))
 		}
 	}
 	if !foundCookie {
@@ -415,6 +416,16 @@ func TestE2E_AllThreeLiveIMWebSocketBots_SimultaneousViaEnterpriseHubMCP(t *test
 	}, llm)
 	if err != nil {
 		t.Fatalf("BuildApp: %v", err)
+	}
+
+	// Seed per-user short-lived Hub JWT sessions for each IM employee (zero global static MCP token).
+	for _, uid := range []string{"wecom_u1", "dingtalk_u1", "feishu_u1"} {
+		app.Sessions.Create(httpapi.SessionUser{
+			UserID:   uid,
+			TenantID: "default",
+			Role:     "operator",
+			HubToken: makeReadStageJWT(),
+		})
 	}
 
 	// Reject one-way webhook bot explicitly
@@ -750,8 +761,13 @@ func TestE2E_CloudAutomation_TriageInbox_IMNotification_AndRevocationAutoPause(t
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar}
 
-	// Login as ops_director
+	// Login as ops_director and attach their per-user short-lived Hub JWT
 	loginResp, _ := client.Post(webSrv.URL+"/api/v1/auth/login", "application/json", strings.NewReader(`{"user_id":"ops_director","display_name":"Director"}`))
+	for _, c := range loginResp.Cookies() {
+		if c.Name == httpapi.SessionCookieName {
+			app.Sessions.UpdateHubTokens(c.Value, makeReadStageJWT(), "", time.Now().UTC().Add(15*time.Minute))
+		}
+	}
 	loginResp.Body.Close()
 
 	// Reject approve scope on POST /api/v1/automations

@@ -1,105 +1,163 @@
 import React, { useMemo, useState } from 'react';
-import type { A2UIViewActionPayload, A2UIViewBlock, UIDataTableColumn, UIRowAction } from '../types';
+import type { A2UIViewActionPayload, A2UIViewBlock, UIDataTableColumn } from '../types';
+import { DataTableGrid } from './DataTableGrid';
+import { buildUtf8BomCsv, downloadCsvFile } from './tableCsvExport';
+
+export interface DataTableQuery {
+  page: number;
+  pageSize: number;
+  sortField?: string;
+  sortOrder?: 'asc' | 'desc';
+  filter?: string;
+  columnFilters?: Record<string, string>;
+}
 
 export interface DataTableBlockProps {
   block: A2UIViewBlock;
   onAction?: (payload: A2UIViewActionPayload) => void;
+  onQueryChange?: (query: DataTableQuery) => void | Promise<void>;
+  onLoadMore?: () => void | Promise<void>;
+  onExportCsv?: (csvContent: string, fileName: string) => void;
+  page?: number;
+  pageSize?: number;
+  totalRows?: number;
+  dataSource?: string;
+  fetchedAt?: string;
+  exportFileName?: string;
+  enableCsvExport?: boolean;
+  enableColumnFilters?: boolean;
+  loading?: boolean;
 }
 
-const PAGE_SIZE = 50;
+const DEFAULT_PAGE_SIZE = 50;
 
-function resolvePrefill(
-  action: UIRowAction,
-  row: Record<string, unknown>,
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, expr] of Object.entries(action.prefill ?? {})) {
-    const fieldName = expr.replace(/^row\./, '');
-    out[k] = fieldName in row ? row[fieldName] : expr;
-  }
-  return out;
-}
-
-export const DataTableBlock: React.FC<DataTableBlockProps> = ({ block, onAction }) => {
+export const DataTableBlock: React.FC<DataTableBlockProps> = ({
+  block,
+  onAction,
+  onQueryChange,
+  onLoadMore,
+  onExportCsv,
+  page: controlledPage,
+  pageSize: controlledPageSize,
+  totalRows: controlledTotalRows,
+  dataSource,
+  fetchedAt,
+  exportFileName,
+  enableCsvExport = true,
+  enableColumnFilters = false,
+  loading = false,
+}) => {
   const rawRows = block.rows ?? block.items ?? [];
   const rowKeyField = block.row_key ?? 'id';
+  const effectivePageSize = controlledPageSize ?? block.page_size ?? DEFAULT_PAGE_SIZE;
+  const serverMode = Boolean(onQueryChange || block.server_paginated);
+
   const columns: UIDataTableColumn[] = useMemo(() => {
     if (block.columns && block.columns.length > 0) return block.columns;
     const first = rawRows[0];
-    if (!first) return [];
-    return Object.keys(first).map((k) => ({ field: k, label: k, sortable: true }));
+    return first ? Object.keys(first).map((k) => ({ field: k, label: k, sortable: true })) : [];
   }, [block.columns, rawRows]);
 
   const [filter, setFilter] = useState('');
+  const [columnFilters, setColumnFilters] = useState<Record<string, string>>({});
   const [sortCol, setSortCol] = useState<string | null>(null);
   const [sortAsc, setSortAsc] = useState(true);
-  const [page, setPage] = useState(0);
+  const [localPage, setLocalPage] = useState(1);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
 
+  const activePage = controlledPage ?? block.page ?? localPage;
   const rowActions = (block.row_actions ?? []).filter((a) => !a.batch);
   const batchActions = (block.row_actions ?? []).filter((a) => a.batch);
 
+  const emitQuery = (patch: Partial<DataTableQuery>) => {
+    if (!onQueryChange) return;
+    const nextSortField = patch.sortField !== undefined ? patch.sortField : sortCol ?? undefined;
+    const nextSortOrder = patch.sortOrder ?? (nextSortField ? (sortAsc ? 'asc' : 'desc') : undefined);
+    void onQueryChange({
+      page: patch.page ?? activePage,
+      pageSize: effectivePageSize,
+      sortField: nextSortField,
+      sortOrder: nextSortOrder,
+      filter: patch.filter !== undefined ? patch.filter : filter || undefined,
+      columnFilters: patch.columnFilters ?? columnFilters,
+    });
+  };
+
   const processedRows = useMemo(() => {
+    if (serverMode) return rawRows;
     const q = filter.trim().toLowerCase();
-    let list = q
-      ? rawRows.filter((row) =>
-          columns.some((c) => String(row[c.field] ?? '').toLowerCase().includes(q)),
-        )
-      : [...rawRows];
+    let list = rawRows.filter((row) => {
+      if (q && !columns.some((c) => String(row[c.field] ?? '').toLowerCase().includes(q))) return false;
+      for (const [colField, colQuery] of Object.entries(columnFilters)) {
+        const needle = colQuery.trim().toLowerCase();
+        if (needle && !String(row[colField] ?? '').toLowerCase().includes(needle)) return false;
+      }
+      return true;
+    });
     if (sortCol) {
-      list.sort((a, b) => {
-        const av = String(a[sortCol] ?? '');
-        const bv = String(b[sortCol] ?? '');
-        const cmp = av.localeCompare(bv, undefined, { numeric: true });
+      list = [...list].sort((a, b) => {
+        const cmp = String(a[sortCol] ?? '').localeCompare(String(b[sortCol] ?? ''), undefined, { numeric: true });
         return sortAsc ? cmp : -cmp;
       });
     }
     return list;
-  }, [rawRows, columns, filter, sortCol, sortAsc]);
+  }, [serverMode, rawRows, columns, filter, columnFilters, sortCol, sortAsc]);
 
-  const totalPages = Math.max(1, Math.ceil(processedRows.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages - 1);
-  const pageRows = processedRows.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
+  const totalCount = controlledTotalRows ?? block.total_rows ?? processedRows.length;
+  const totalPages = Math.max(1, Math.ceil((serverMode ? totalCount : processedRows.length) / effectivePageSize));
+  const safePage = Math.min(Math.max(1, activePage), totalPages);
+  const pageRows = serverMode
+    ? processedRows
+    : processedRows.slice((safePage - 1) * effectivePageSize, safePage * effectivePageSize);
 
-  const toggleSort = (field: string) => {
-    if (sortCol === field) {
-      setSortAsc((v) => !v);
-    } else {
-      setSortCol(field);
-      setSortAsc(true);
-    }
+  const selectedRows = rawRows.filter((r, idx) => selectedKeys.includes(String(r[rowKeyField] ?? idx)));
+  const isTruncated = Boolean(block.truncated) || totalCount > rawRows.length;
+  const sourceLabel = dataSource ?? block.data_source;
+  const timeLabel = fetchedAt ?? block.fetched_at;
+
+  const handleExportCsv = () => {
+    const csv = buildUtf8BomCsv(columns, processedRows);
+    const name = exportFileName || `${block.title || block.id || 'data'}.csv`;
+    if (onExportCsv) onExportCsv(csv, name);
+    else downloadCsvFile(csv, name);
   };
-
-  const toggleRowSelect = (rk: string) => {
-    setSelectedKeys((prev) =>
-      prev.includes(rk) ? prev.filter((x) => x !== rk) : [...prev, rk],
-    );
-  };
-
-  const selectedRows = rawRows.filter((r, idx) =>
-    selectedKeys.includes(String(r[rowKeyField] ?? idx)),
-  );
 
   return (
     <div className="a2ui-view-block" data-block-type="data_table">
       <div className="a2ui-view-block-head">
         {block.title && <h5 className="a2ui-view-block-title">{block.title}</h5>}
-        <input
-          type="text"
-          className="a2ui-input a2ui-input-compact"
-          aria-label="筛选表格行"
-          placeholder="筛选关键字…"
-          value={filter}
-          onChange={(e) => {
-            setFilter(e.target.value);
-            setPage(0);
-          }}
-        />
+        <div className="a2ui-table-toolbar">
+          <input
+            type="text"
+            className="a2ui-input a2ui-input-compact"
+            aria-label="筛选表格行"
+            placeholder="筛选关键字…"
+            value={filter}
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              setFilter(nextVal);
+              setLocalPage(1);
+              emitQuery({ page: 1, filter: nextVal });
+            }}
+          />
+          {enableCsvExport && columns.length > 0 && (
+            <button type="button" className="a2ui-btn-secondary" onClick={handleExportCsv}>
+              导出 CSV
+            </button>
+          )}
+        </div>
       </div>
 
-      {block.truncated && (
-        <div className="a2ui-banner a2ui-banner-warning">
-          当前仅展示前 {rawRows.length} 行（共 {block.total_rows ?? rawRows.length} 行）。
+      {isTruncated && (
+        <div className="a2ui-banner a2ui-banner-warning a2ui-table-truncate-bar">
+          <span>
+            当前仅展示 {rawRows.length} 行（共 {totalCount} 行）。
+          </span>
+          {onLoadMore && (
+            <button type="button" className="a2ui-btn-secondary" disabled={loading} onClick={() => void onLoadMore()}>
+              {loading ? '加载中…' : '加载更多'}
+            </button>
+          )}
         </div>
       )}
 
@@ -116,9 +174,7 @@ export const DataTableBlock: React.FC<DataTableBlockProps> = ({ block, onAction 
                   actionId: act.id,
                   label: act.label,
                   opId: act.op,
-                  prefill: {
-                    selected_ids: selectedRows.map((r, i) => String(r[rowKeyField] ?? i)),
-                  },
+                  prefill: { selected_ids: selectedRows.map((r, i) => String(r[rowKeyField] ?? i)) },
                   selectedRows,
                 })
               }
@@ -129,101 +185,73 @@ export const DataTableBlock: React.FC<DataTableBlockProps> = ({ block, onAction 
         </div>
       )}
 
-      <div className="a2ui-table-scroll">
-        <table className="a2ui-table">
-          <thead>
-            <tr>
-              {batchActions.length > 0 && <th style={{ width: 32 }} />}
-              {columns.map((col) => (
-                <th key={col.field}>
-                  {col.sortable ? (
-                    <button
-                      type="button"
-                      className="a2ui-sort-btn"
-                      onClick={() => toggleSort(col.field)}
-                    >
-                      {col.label ?? col.field}
-                      {sortCol === col.field ? (sortAsc ? ' ▲' : ' ▼') : ''}
-                    </button>
-                  ) : (
-                    col.label ?? col.field
-                  )}
-                </th>
-              ))}
-              {rowActions.length > 0 && <th>操作</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {pageRows.map((row, idx) => {
-              const rk = String(row[rowKeyField] ?? safePage * PAGE_SIZE + idx);
-              return (
-                <tr key={rk}>
-                  {batchActions.length > 0 && (
-                    <td>
-                      <input
-                        type="checkbox"
-                        aria-label={`选择行 ${rk}`}
-                        checked={selectedKeys.includes(rk)}
-                        onChange={() => toggleRowSelect(rk)}
-                      />
-                    </td>
-                  )}
-                  {columns.map((col) => (
-                    <td key={col.field}>{String(row[col.field] ?? '—')}</td>
-                  ))}
-                  {rowActions.length > 0 && (
-                    <td>
-                      <div className="a2ui-row-actions">
-                        {rowActions.map((act) => (
-                          <button
-                            key={act.id}
-                            type="button"
-                            className="a2ui-btn-link"
-                            onClick={() =>
-                              onAction?.({
-                                actionId: act.id,
-                                label: act.label,
-                                opId: act.op,
-                                prefill: resolvePrefill(act, row),
-                                selectedRows: [row],
-                              })
-                            }
-                          >
-                            {act.label}
-                          </button>
-                        ))}
-                      </div>
-                    </td>
-                  )}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      <DataTableGrid
+        columns={columns}
+        rows={pageRows}
+        rowKeyField={rowKeyField}
+        pageOffset={(safePage - 1) * effectivePageSize}
+        sortCol={sortCol}
+        sortAsc={sortAsc}
+        enableColumnFilters={enableColumnFilters}
+        columnFilters={columnFilters}
+        rowActions={rowActions}
+        hasBatchActions={batchActions.length > 0}
+        selectedKeys={selectedKeys}
+        onToggleSort={(field) => {
+          const nextAsc = sortCol === field ? !sortAsc : true;
+          setSortCol(field);
+          setSortAsc(nextAsc);
+          emitQuery({ page: 1, sortField: field, sortOrder: nextAsc ? 'asc' : 'desc' });
+        }}
+        onColumnFilterChange={(field, val) => {
+          const next = { ...columnFilters, [field]: val };
+          setColumnFilters(next);
+          setLocalPage(1);
+          emitQuery({ page: 1, columnFilters: next });
+        }}
+        onToggleRowSelect={(rk) =>
+          setSelectedKeys((prev) => (prev.includes(rk) ? prev.filter((x) => x !== rk) : [...prev, rk]))
+        }
+        onAction={onAction}
+      />
 
       {totalPages > 1 && (
         <div className="a2ui-pagination">
           <button
             type="button"
             className="a2ui-btn-secondary"
-            disabled={safePage === 0}
-            onClick={() => setPage((p) => Math.max(0, p - 1))}
+            disabled={loading || safePage <= 1}
+            onClick={() => {
+              const p = Math.max(1, safePage - 1);
+              setLocalPage(p);
+              emitQuery({ page: p });
+            }}
           >
             上一页
           </button>
           <span>
-            第 {safePage + 1} / {totalPages} 页（共 {processedRows.length} 行）
+            第 {safePage} / {totalPages} 页（共 {totalCount} 行）
           </span>
           <button
             type="button"
             className="a2ui-btn-secondary"
-            disabled={safePage >= totalPages - 1}
-            onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+            disabled={loading || safePage >= totalPages}
+            onClick={() => {
+              const p = Math.min(totalPages, safePage + 1);
+              setLocalPage(p);
+              emitQuery({ page: p });
+            }}
           >
             下一页
           </button>
         </div>
+      )}
+
+      {(sourceLabel || timeLabel) && (
+        <footer className="a2ui-provenance-footer">
+          {sourceLabel && <span className="a2ui-provenance-chip">数据来源：{sourceLabel}</span>}
+          {timeLabel && <span className="a2ui-provenance-chip">查询时间：{timeLabel}</span>}
+        </footer>
       )}
     </div>
   );

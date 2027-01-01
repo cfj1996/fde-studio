@@ -220,3 +220,53 @@ CREATE TABLE IF NOT EXISTS im_user_bindings (
 
 CREATE INDEX IF NOT EXISTS idx_im_user_bindings_fde_user
     ON im_user_bindings (tenant_id, fde_user_id);
+
+CREATE TABLE IF NOT EXISTS im_bind_challenges (
+    code_hash        TEXT PRIMARY KEY,
+    channel_type     TEXT NOT NULL CHECK (channel_type IN ('wecom_ws', 'dingtalk_stream', 'feishu_ws')),
+    external_user_id TEXT NOT NULL,
+    tenant_id        TEXT NOT NULL DEFAULT 'default',
+    expires_at       TIMESTAMPTZ NOT NULL,
+    consumed_at      TIMESTAMPTZ,
+    consumed_by      TEXT NOT NULL DEFAULT '',
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_im_bind_challenges_expires_at
+    ON im_bind_challenges (expires_at);
+
+CREATE TABLE IF NOT EXISTS timelines (
+    timeline_id      TEXT PRIMARY KEY,
+    tenant_id        TEXT NOT NULL,
+    user_id          TEXT NOT NULL,
+    active_draft_ref JSONB,
+    focus_by_pack    JSONB NOT NULL DEFAULT '{}'::jsonb,
+    active_run_id    TEXT NOT NULL DEFAULT '',
+    last_topic_seq   BIGINT NOT NULL DEFAULT 0,
+    version          BIGINT NOT NULL DEFAULT 1,
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT timelines_tenant_user_uniq UNIQUE (tenant_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_timelines_tenant_user
+    ON timelines (tenant_id, user_id);
+
+CREATE TABLE IF NOT EXISTS timeline_messages (
+    timeline_id    TEXT NOT NULL REFERENCES timelines (timeline_id) ON DELETE CASCADE,
+    seq            BIGINT NOT NULL,
+    msg_id         TEXT NOT NULL,
+    role           TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
+    kind           TEXT NOT NULL,
+    origin_channel TEXT NOT NULL DEFAULT 'web',
+    pack_id        TEXT NOT NULL DEFAULT '',
+    run_id         TEXT NOT NULL DEFAULT '',
+    payload        JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (timeline_id, seq)
+);
+
+CREATE INDEX IF NOT EXISTS idx_timeline_messages_timeline_seq_desc
+    ON timeline_messages (timeline_id, seq DESC);
+
+CREATE INDEX IF NOT EXISTS idx_timeline_messages_run_id
+    ON timeline_messages (run_id) WHERE run_id <> '';

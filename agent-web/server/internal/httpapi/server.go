@@ -18,46 +18,57 @@ import (
 )
 
 const (
-	SessionCookieName = "fde_agent_session"
-	DefaultSessionTTL = 12 * time.Hour
+	SessionCookieName  = "fde_agent_session"
+	DefaultSessionTTL  = 12 * time.Hour
+	defaultRunOwnerTTL = time.Hour
+	maxRunOwners       = 4096
 )
+
+type runOwnerEntry struct {
+	userID    string
+	expiresAt time.Time
+}
 
 // ServerConfig configures the agent-web HTTP API & BFF Server.
 type ServerConfig struct {
-	Store         store.Store
-	Assistant     *brain.Assistant
-	Scheduler     *automation.Scheduler
-	Channels        *channels.Manager
-	IMBindings      channels.IMUserBindingStore
-	BizSession      *bizsession.Handler
-	Sessions        *SessionStore
-	HubAuth         *HubAuthClient
-	SessionTTL      time.Duration
-	SecureCookies   bool
-	DisableDevLogin bool
-	StaticDir       string // Optional path to agent-web/web/dist for SPA serving
-	Now             func() time.Time
+	Store            store.Store
+	Assistant        *brain.Assistant
+	Scheduler        *automation.Scheduler
+	Channels         *channels.Manager
+	IMBindings       channels.IMUserBindingStore
+	IMBindChallenges channels.IMBindChallengeStore
+	IMBindSigner     *channels.BindCodeSigner
+	BizSession       *bizsession.Handler
+	Sessions         *SessionStore
+	HubAuth          *HubAuthClient
+	SessionTTL       time.Duration
+	SecureCookies    bool
+	DisableDevLogin  bool
+	StaticDir        string // Optional path to agent-web/web/dist for SPA serving
+	Now              func() time.Time
 }
 
 // Server exposes the agent-web BFF REST + SSE HTTP API and optional static SPA files.
 type Server struct {
-	store           store.Store
-	assistant       *brain.Assistant
-	scheduler       *automation.Scheduler
-	channels        *channels.Manager
-	imBindings      channels.IMUserBindingStore
-	bizSession      *bizsession.Handler
-	sessions        *SessionStore
-	hubAuth         *HubAuthClient
-	sessionTTL      time.Duration
-	secureCookies   bool
-	disableDevLogin bool
-	staticDir       string
-	now             func() time.Time
-	mux             *http.ServeMux
+	store            store.Store
+	assistant        *brain.Assistant
+	scheduler        *automation.Scheduler
+	channels         *channels.Manager
+	imBindings       channels.IMUserBindingStore
+	imBindChallenges channels.IMBindChallengeStore
+	imBindSigner     *channels.BindCodeSigner
+	bizSession       *bizsession.Handler
+	sessions         *SessionStore
+	hubAuth          *HubAuthClient
+	sessionTTL       time.Duration
+	secureCookies    bool
+	disableDevLogin  bool
+	staticDir        string
+	now              func() time.Time
+	mux              *http.ServeMux
 
 	runOwnersMu sync.RWMutex
-	runOwners   map[string]string
+	runOwners   map[string]runOwnerEntry
 }
 
 // NewServer constructs an HTTP API Server wired to store, brain, automation, and channels.
@@ -80,22 +91,32 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	if sess == nil {
 		sess = NewSessionStore(ttl, nowFn)
 	}
+	chStore := cfg.IMBindChallenges
+	if chStore == nil && cfg.IMBindings != nil {
+		chStore = channels.NewMemoryIMBindChallengeStore()
+	}
+	signer := cfg.IMBindSigner
+	if signer == nil && cfg.IMBindings != nil {
+		signer = channels.NewBindCodeSigner(nil, channels.DefaultBindChallengeTTL, nowFn)
+	}
 	s := &Server{
-		store:           cfg.Store,
-		assistant:       cfg.Assistant,
-		scheduler:       cfg.Scheduler,
-		channels:        cfg.Channels,
-		imBindings:      cfg.IMBindings,
-		bizSession:      cfg.BizSession,
-		sessions:        sess,
-		hubAuth:         cfg.HubAuth,
-		sessionTTL:      ttl,
-		secureCookies:   cfg.SecureCookies,
-		disableDevLogin: cfg.DisableDevLogin,
-		staticDir:       strings.TrimSpace(cfg.StaticDir),
-		now:             nowFn,
-		mux:             http.NewServeMux(),
-		runOwners:       make(map[string]string),
+		store:            cfg.Store,
+		assistant:        cfg.Assistant,
+		scheduler:        cfg.Scheduler,
+		channels:         cfg.Channels,
+		imBindings:       cfg.IMBindings,
+		imBindChallenges: chStore,
+		imBindSigner:     signer,
+		bizSession:       cfg.BizSession,
+		sessions:         sess,
+		hubAuth:          cfg.HubAuth,
+		sessionTTL:       ttl,
+		secureCookies:    cfg.SecureCookies,
+		disableDevLogin:  cfg.DisableDevLogin,
+		staticDir:        strings.TrimSpace(cfg.StaticDir),
+		now:              nowFn,
+		mux:              http.NewServeMux(),
+		runOwners:        make(map[string]runOwnerEntry),
 	}
 	s.registerRoutes()
 	return s, nil
@@ -143,6 +164,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/channels/test", s.requireAuth(s.handleTestChannel))
 	s.mux.HandleFunc("POST /api/v1/channels/{id}/test", s.requireAuth(s.handleTestChannel))
 	s.mux.HandleFunc("POST /api/v1/im/channels/{id}/test", s.requireAuth(s.handleTestChannel))
+	s.mux.HandleFunc("POST /api/v1/channels/bind", s.requireAuth(s.handleBindIMUser))
 	s.mux.HandleFunc("POST /api/v1/im/bindings", s.requireAuth(s.handleBindIMUser))
 
 	// Optional BizPack v0.2 session-first & A2UI routes (/api/v2/agent/*)

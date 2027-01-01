@@ -34,6 +34,8 @@ type MemoryStore struct {
 	killSwitches     map[killSwitchKey]KillSwitchRule
 	confirmTokens    map[string]engine.ConfirmRecord
 	drafts           map[draftKey]SessionDraftRecord
+	approvalPlans    map[approvalKey]ApprovalPlan
+	approvalJTIs     map[approvalJTIKey]struct{}
 	audits           []BizAuditRecord
 	auditIDs         map[string]struct{}
 }
@@ -53,6 +55,8 @@ func NewMemoryStore() *MemoryStore {
 		killSwitches:     make(map[killSwitchKey]KillSwitchRule),
 		confirmTokens:    make(map[string]engine.ConfirmRecord),
 		drafts:           make(map[draftKey]SessionDraftRecord),
+		approvalPlans:    make(map[approvalKey]ApprovalPlan),
+		approvalJTIs:     make(map[approvalJTIKey]struct{}),
 		auditIDs:         make(map[string]struct{}),
 	}
 }
@@ -60,7 +64,7 @@ func NewMemoryStore() *MemoryStore {
 // NewMemoryStores returns a Stores bundle backed by one shared MemoryStore.
 func NewMemoryStores() *Stores {
 	m := NewMemoryStore()
-	return &Stores{Packs: m, EnvConfigs: m, MultiEnv: m, ReleaseApprovals: m, CapabilityGrants: m, OAuth: m, KillSwitches: m, Confirm: m, Drafts: m, Audits: m}
+	return &Stores{Packs: m, EnvConfigs: m, MultiEnv: m, ReleaseApprovals: m, CapabilityGrants: m, OAuth: m, KillSwitches: m, Confirm: m, Drafts: m, Approvals: m, Audits: m}
 }
 
 var (

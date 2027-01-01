@@ -3,8 +3,14 @@ package brain
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/cfj1996/fde-studio/agent-web/server/internal/store"
+)
+
+const (
+	defaultRunHubTTL     = 15 * time.Minute
+	maxRunHubEntries     = 2048
 )
 
 // RunResult holds the final output of a detached assistant run.
@@ -52,15 +58,16 @@ func (h *RunHandle) Subscribe(ctx context.Context, lastEventID int64) (<-chan st
 }
 
 type runState struct {
-	mu       sync.Mutex
-	runID    string
-	threadID string
-	events   []store.StreamEvent
-	notifyCh chan struct{}
-	done     bool
-	doneCh   chan struct{}
-	result   *RunResult
-	err      error
+	mu         sync.Mutex
+	runID      string
+	threadID   string
+	events     []store.StreamEvent
+	notifyCh   chan struct{}
+	done       bool
+	finishedAt time.Time
+	doneCh     chan struct{}
+	result     *RunResult
+	err        error
 }
 
 func newRunState(runID, threadID string) *runState {
@@ -84,6 +91,7 @@ func (r *runState) finish(res *RunResult, err error) {
 	r.mu.Lock()
 	if !r.done {
 		r.done = true
+		r.finishedAt = time.Now().UTC()
 		r.result = res
 		r.err = err
 		close(r.notifyCh)
@@ -93,26 +101,56 @@ func (r *runState) finish(res *RunResult, err error) {
 }
 
 // runHub manages active and recently completed detached runs so SSE/IM clients can reconnect
-// with Last-Event-ID without missing or duplicating events.
+// with Last-Event-ID without missing or duplicating events, with bounded TTL eviction.
 type runHub struct {
 	mu    sync.RWMutex
 	store store.Store
 	runs  map[string]*runState
+	ttl   time.Duration
+	now   func() time.Time
 }
 
 func newRunHub(st store.Store) *runHub {
 	return &runHub{
 		store: st,
 		runs:  make(map[string]*runState),
+		ttl:   defaultRunHubTTL,
+		now:   time.Now,
 	}
 }
 
 func (h *runHub) register(runID, threadID string) *runState {
 	rs := newRunState(runID, threadID)
 	h.mu.Lock()
+	h.cleanupExpiredLocked(h.now().UTC())
 	h.runs[runID] = rs
 	h.mu.Unlock()
 	return rs
+}
+
+func (h *runHub) cleanupExpiredLocked(now time.Time) {
+	for id, rs := range h.runs {
+		rs.mu.Lock()
+		expired := rs.done && !rs.finishedAt.IsZero() && now.Sub(rs.finishedAt) >= h.ttl
+		rs.mu.Unlock()
+		if expired {
+			delete(h.runs, id)
+		}
+	}
+	if len(h.runs) < maxRunHubEntries {
+		return
+	}
+	for id, rs := range h.runs {
+		rs.mu.Lock()
+		done := rs.done
+		rs.mu.Unlock()
+		if done {
+			delete(h.runs, id)
+			if len(h.runs) < maxRunHubEntries/2 {
+				break
+			}
+		}
+	}
 }
 
 func (h *runHub) get(runID string) (*runState, bool) {

@@ -83,6 +83,9 @@ export interface A2UIField {
   max_rows?: number;
   rows_truncated?: boolean;
   total_rows?: number;
+  ai_prefilled?: boolean;
+  prefill_low_confidence?: boolean;
+  prefill_confidence?: number;
 }
 
 export interface A2UISection {
@@ -152,6 +155,11 @@ export interface A2UIViewBlock {
   tone?: 'info' | 'warning' | 'danger' | 'success' | string;
   truncated?: boolean;
   total_rows?: number;
+  data_source?: string;
+  fetched_at?: string;
+  page?: number;
+  page_size?: number;
+  server_paginated?: boolean;
 }
 
 export interface A2UIView {

@@ -2,10 +2,13 @@ package bizruntime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,6 +43,8 @@ func TestPostgresSchemaContainsAllBizRuntimeTables(t *testing.T) {
 		"CREATE TABLE IF NOT EXISTS biz_release_audit_events",
 		"trg_biz_release_audit_events_immutable",
 		"CREATE TABLE IF NOT EXISTS biz_pack_capability_grants",
+		"CREATE TABLE IF NOT EXISTS biz_approval_plans",
+		"idx_biz_approval_plans_used_jti",
 	}
 	for _, snippet := range required {
 		if !strings.Contains(schema, snippet) {
@@ -176,6 +181,121 @@ func TestPostgresStoresAndAuditImmutability(t *testing.T) {
 	}
 	if _, err := pool.Exec(ctx, `DELETE FROM biz_release_audit_events WHERE event_id = $1`, relAudID); err == nil {
 		t.Fatalf("expected DELETE on biz_release_audit_events to be blocked by trigger")
+	}
+}
+
+func TestPostgresApprovalPlansAndAdvisoryLock(t *testing.T) {
+	dsn := strings.TrimSpace(os.Getenv("TEST_POSTGRES_DSN"))
+	if dsn == "" {
+		t.Skip("TEST_POSTGRES_DSN not set; skipping live PostgreSQL verification")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("pgxpool.New: %v", err)
+	}
+	defer pool.Close()
+
+	schemaBytes, err := os.ReadFile(filepath.Join("..", "storage", "postgres_schema.sql"))
+	if err != nil {
+		t.Fatalf("read postgres_schema.sql: %v", err)
+	}
+	if _, err := pool.Exec(ctx, string(schemaBytes)); err != nil {
+		t.Fatalf("apply postgres_schema.sql: %v", err)
+	}
+
+	pg := NewPostgresStore(pool)
+	prefix := fmt.Sprintf("pg-apr-%d", time.Now().UTC().UnixNano())
+	tid := prefix + "-ten"
+	aid1 := prefix + "-1"
+	aid2 := prefix + "-2"
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM biz_approval_plans WHERE tenant_id = $1`, tid)
+	})
+
+	now := time.Now().UTC()
+	p1 := ApprovalPlan{
+		ApprovalID: aid1, TenantID: tid, Env: "prod", PackID: "kp-mall", PackVersion: "0.2.0",
+		PackDigest: "sha256:pack1", SessionID: "sess-1", DraftID: "draft-1", DraftRevision: 1,
+		OperationID: "mall.product.create_basic", InitiatorUserID: "u-init",
+		ApproverRoute: []string{"u-mgr"}, Status: ApprovalStatusPending, PlanDigest: "sha256:plan1",
+		Before: map[string]any{}, Proposed: map[string]any{"price": "199.00"},
+		EditableFields: []string{"price"}, PolicyEpoch: 1, CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}
+	if err := pg.CreateApprovalPlan(ctx, p1); err != nil {
+		t.Fatalf("CreateApprovalPlan(p1): %v", err)
+	}
+	got, err := pg.GetApprovalPlan(ctx, tid, aid1)
+	if err != nil || got.ApprovalID != aid1 || got.Status != ApprovalStatusPending {
+		t.Fatalf("GetApprovalPlan: got=%+v err=%v", got, err)
+	}
+
+	// Verify role-scoped inbox query.
+	mgrPlans, counts, err := pg.ListApprovalPlans(ctx, tid, "u-mgr", "approver", "pending_approval")
+	if err != nil || len(mgrPlans) != 1 || counts.PendingApproval != 1 {
+		t.Fatalf("ListApprovalPlans(approver): len=%d counts=%+v err=%v", len(mgrPlans), counts, err)
+	}
+	strangerPlans, _, err := pg.ListApprovalPlans(ctx, tid, "u-stranger", "approver", "")
+	if err != nil || len(strangerPlans) != 0 {
+		t.Fatalf("ListApprovalPlans(stranger): len=%d err=%v", len(strangerPlans), err)
+	}
+
+	// Atomic CAS + unique used_jti anti-replay enforcement at PostgreSQL index level.
+	p1Next := p1
+	p1Next.Status = ApprovalStatusDispatching
+	p1Next.DecidedBy = "u-mgr"
+	p1Next.UsedJTI = prefix + "-jti-once"
+	if err := pg.CompareAndSwapApproval(ctx, tid, aid1, ApprovalStatusPending, p1Next); err != nil {
+		t.Fatalf("CompareAndSwapApproval(p1): %v", err)
+	}
+	if err := pg.CompareAndSwapApproval(ctx, tid, aid1, ApprovalStatusPending, p1Next); !errors.Is(err, ErrApprovalInvalidState) {
+		t.Fatalf("expected ErrApprovalInvalidState on stale CAS, got %v", err)
+	}
+
+	p2 := p1
+	p2.ApprovalID = aid2
+	if err := pg.CreateApprovalPlan(ctx, p2); err != nil {
+		t.Fatalf("CreateApprovalPlan(p2): %v", err)
+	}
+	p2Replay := p2
+	p2Replay.Status = ApprovalStatusDispatching
+	p2Replay.UsedJTI = prefix + "-jti-once"
+	if err := pg.CompareAndSwapApproval(ctx, tid, aid2, ApprovalStatusPending, p2Replay); !errors.Is(err, ErrApprovalReplay) {
+		t.Fatalf("expected ErrApprovalReplay from PG unique used_jti index, got %v", err)
+	}
+
+	// Verify PGAdvisoryLocker strictly serializes concurrent holders on the same key.
+	locker := NewPGAdvisoryLocker(pool)
+	var inCritical atomic.Int32
+	var maxOverlap atomic.Int32
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			unlock, lErr := locker.Lock(ctx, prefix+":lock-key")
+			if lErr != nil {
+				t.Errorf("PGAdvisoryLocker.Lock: %v", lErr)
+				return
+			}
+			cur := inCritical.Add(1)
+			for {
+				prev := maxOverlap.Load()
+				if cur <= prev || maxOverlap.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			time.Sleep(25 * time.Millisecond)
+			inCritical.Add(-1)
+			unlock()
+		}()
+	}
+	wg.Wait()
+	if maxOverlap.Load() != 1 {
+		t.Fatalf("PGAdvisoryLocker allowed concurrent overlap=%d, want 1", maxOverlap.Load())
 	}
 }
 

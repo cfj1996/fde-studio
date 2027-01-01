@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/cfj1996/fde-studio/hub/internal/security"
@@ -49,18 +48,14 @@ type AuthorizeStartResult struct {
 	ExpiresAt    time.Time `json:"expires_at"`
 }
 
-// OAuthServiceOptions configures clocks, HTTP clients, and refresh/state lifetimes for OAuthService.
+// OAuthServiceOptions configures clocks, HTTP clients, distributed locking, and refresh/state lifetimes.
 type OAuthServiceOptions struct {
 	HTTPClient         *http.Client
 	Now                func() time.Time
 	DefaultRedirectURI string
 	RefreshSkew        time.Duration
 	StateTTL           time.Duration
-}
-
-type keyedLockEntry struct {
-	mu   sync.Mutex
-	refs int
+	Locker             DistributedLocker
 }
 
 // OAuthService manages production OAuth 2.1 configs, conformance checks, PKCE employee bindings,
@@ -75,9 +70,7 @@ type OAuthService struct {
 	defaultRedirectURI string
 	refreshSkew        time.Duration
 	stateTTL           time.Duration
-
-	locksMu      sync.Mutex
-	bindingLocks map[string]*keyedLockEntry
+	locker             DistributedLocker
 }
 
 var _ engine.TokenProvider = (*OAuthService)(nil)
@@ -96,6 +89,10 @@ func NewOAuthService(stores *Stores, cipher *security.EnvelopeCipher, opts OAuth
 	if stateTTL <= 0 {
 		stateTTL = defaultOAuthStateTTL
 	}
+	locker := opts.Locker
+	if locker == nil {
+		locker = NewLocalKeyedLocker()
+	}
 	return &OAuthService{
 		stores: stores, cipher: cipher, customHTTP: opts.HTTPClient,
 		publicClient:       security.NewSSRFProtectedHTTPClient(security.SSRFClientConfig{Timeout: defaultOAuthHTTPTimeout, AllowPrivateForTests: false}),
@@ -104,7 +101,7 @@ func NewOAuthService(stores *Stores, cipher *security.EnvelopeCipher, opts OAuth
 		defaultRedirectURI: strings.TrimSpace(opts.DefaultRedirectURI),
 		refreshSkew:        skew,
 		stateTTL:           stateTTL,
-		bindingLocks:       make(map[string]*keyedLockEntry),
+		locker:             locker,
 	}
 }
 
@@ -331,7 +328,10 @@ func (s *OAuthService) AccessToken(ctx context.Context, p engine.Principal, pack
 	if s.now().UTC().Add(s.refreshSkew).Before(b.ExpiresAt) {
 		return s.decryptAccessToken(b.AccessTokenEnv, aad)
 	}
-	unlock := s.lockBinding(bindingLockKey(tid, uid, pid))
+	unlock, err := s.lockBinding(ctx, bindingLockKey(tid, uid, pid))
+	if err != nil {
+		return "", err
+	}
 	defer unlock()
 	return s.refreshBindingLocked(ctx, tid, uid, pid, aad)
 }
@@ -342,7 +342,10 @@ func (s *OAuthService) MarkBindingExpired(ctx context.Context, tenantID, fdeUser
 	if err != nil {
 		return err
 	}
-	unlock := s.lockBinding(bindingLockKey(tid, uid, pid))
+	unlock, err := s.lockBinding(ctx, bindingLockKey(tid, uid, pid))
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	if err := s.stores.OAuth.MarkBindingStatus(ctx, tid, uid, pid, BindingStatusExpired, s.now().UTC()); !errors.Is(err, ErrNotFound) {
 		return err
@@ -356,7 +359,10 @@ func (s *OAuthService) Disconnect(ctx context.Context, tenantID, fdeUserID, pack
 	if err != nil {
 		return err
 	}
-	unlock := s.lockBinding(bindingLockKey(tid, uid, pid))
+	unlock, err := s.lockBinding(ctx, bindingLockKey(tid, uid, pid))
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	b, err := s.stores.OAuth.GetBinding(ctx, tid, uid, pid)
 	if errors.Is(err, ErrNotFound) {
@@ -453,26 +459,11 @@ func (s *OAuthService) persistRotatedTokens(ctx context.Context, b *EmployeeOAut
 	return tok.AccessToken, nil
 }
 
-func (s *OAuthService) lockBinding(key string) func() {
-	s.locksMu.Lock()
-	entry, ok := s.bindingLocks[key]
-	if !ok {
-		entry = &keyedLockEntry{}
-		s.bindingLocks[key] = entry
+func (s *OAuthService) lockBinding(ctx context.Context, key string) (func(), error) {
+	if s.locker == nil {
+		s.locker = NewLocalKeyedLocker()
 	}
-	entry.refs++
-	s.locksMu.Unlock()
-
-	entry.mu.Lock()
-	return func() {
-		entry.mu.Unlock()
-		s.locksMu.Lock()
-		entry.refs--
-		if entry.refs == 0 {
-			delete(s.bindingLocks, key)
-		}
-		s.locksMu.Unlock()
-	}
+	return s.locker.Lock(ctx, key)
 }
 
 func (s *OAuthService) requireTenantPack(tenantID, packID string) (string, string, error) {

@@ -1,62 +1,58 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ApprovalPlanView, EmployeeTimelineState } from '@fde/a2ui-kit';
 import { HostedA2UIPage } from './HostedA2UIPage';
-import { HostedApiError, HostedSessionApi } from './hostedSessionApi';
-import type { HostedSessionState } from './hostedSessionApi';
 
-function jsonResponse(body: unknown, status = 200): Response {
+function jsonRes(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'Content-Type': 'application/json' },
   });
 }
 
-function makeRecordListSession(): HostedSessionState {
-  return {
-    session_id: 's1',
-    pack_id: 'kp-mall',
-    pack_version: '0.2.1',
-    slot: 'prod',
-    degraded: false,
-    oauth_required: false,
-    active_draft_id: 'draft-1',
-    active_draft_revision: 1,
-    a2ui_form: {
-      draft_id: 'draft-1',
-      revision: 1,
-      preferred_surface: 'hosted_view',
-      submit_action: '完成填写',
-      sections: [
-        {
-          op_id: 'product.price.batch',
-          aspect: 'pricing',
-          title: '会员等级价格明细',
-          preferred_surface: 'hosted_view',
-          fields: [
-            {
-              name: 'tiers',
-              label: '价格档位',
-              type: 'array',
-              widget: 'record_list',
-              required: true,
-              value: [{ _row_id: 'r1', tier: '黑卡', price: '168' }],
-              record_columns: [
-                { name: 'tier', label: '会员等级', type: 'string', widget: 'text_input', required: true },
-                { name: 'price', label: '售价', type: 'string', widget: 'text_input', required: true },
-              ],
-            },
-          ],
-          missing: [],
-          rule_errors: [],
-        },
-      ],
+function sseRes(frames: string[]): Response {
+  const enc = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      for (const f of frames) controller.enqueue(enc.encode(f));
+      controller.close();
     },
-    messages: [],
-  };
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { 'Content-Type': 'text/event-stream' },
+  });
 }
 
-describe('HostedA2UIPage & HostedSessionApi', () => {
+const sampleApproval: ApprovalPlanView = {
+  approval_id: 'ap_h5_1',
+  pack_id: 'kp-mall',
+  pack_title: '商城运营助手',
+  operation_id: 'product.price.batch',
+  operation_title: '批量调整会员等级价',
+  summary_title: '春季外套黑卡调价审批',
+  initiator_user_id: 'emp_a',
+  initiator_name: '林青',
+  status: 'pending_approval',
+  plan_digest: 'sha256:plan1',
+  has_high_risk: true,
+  editable_fields: ['black_card_price'],
+  diff: [
+    {
+      field: 'black_card_price',
+      label: '黑卡价',
+      before: '199',
+      after: '139',
+      high_risk: true,
+      risk_reason: '折扣超过 30%',
+      editable: true,
+    },
+  ],
+  created_at: '2027-01-01T09:00:00Z',
+};
+
+describe('FDE View H5 — Spec 016 & 017 Landing Micro-App', () => {
   beforeEach(() => {
     window.history.replaceState({}, '', '/h5/');
   });
@@ -65,446 +61,267 @@ describe('HostedA2UIPage & HostedSessionApi', () => {
     vi.restoreAllMocks();
   });
 
-  it('loads ?session_id=s1 form with record_list, adds a row, finishes to HostedConfirmCard, and confirms to readback-verified report', async () => {
+  it('renders clean mobile home (待我审批 + 我的常用快捷办理) with ZERO manual pack_id input when opened without deep-link params', async () => {
+    const fetchMock: typeof fetch = vi.fn(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/me')) return jsonRes({ user_id: 'mgr_b', display_name: '主管B', authenticated: true });
+      if (url.includes('/approvals')) return jsonRes({ approvals: [sampleApproval], counts: { pending_approval: 1 } });
+      if (url.includes('/packs')) {
+        return jsonRes({
+          packs: [
+            {
+              pack_id: 'kp-mall',
+              title: '商城运营助手',
+              version: '1.0.0',
+              top_ops: [{ op_id: 'product.price.batch', title: '调整会员等级价' }],
+            },
+          ],
+        });
+      }
+      return jsonRes({});
+    });
+
+    render(<HostedA2UIPage fetchImpl={fetchMock} />);
+
+    expect(await screen.findByTestId('h5-home-view')).toBeInTheDocument();
+    expect(screen.getByText('待我审批')).toBeInTheDocument();
+    expect(await screen.findByText('春季外套黑卡调价审批')).toBeInTheDocument();
+    expect(screen.getByText('我的常用快捷办理')).toBeInTheDocument();
+    expect(await screen.findByText('调整会员等级价')).toBeInTheDocument();
+    // Manual pack_id input MUST be eliminated
+    expect(screen.queryByLabelText(/pack_id/i)).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/kp-mall/)).not.toBeInTheDocument();
+  });
+
+  it('renders /h5/approvals/:id with ConfirmDiffCard, collapsible non-disruptive read-only follow-up bar, approve -> manual_review -> reconcile receipt', async () => {
     const user = userEvent.setup();
-    const initialSession = makeRecordListSession();
-    let currentRows: Record<string, unknown>[] = [{ _row_id: 'r1', tier: '黑卡', price: '168' }];
-    const buildPatchedSession = (): HostedSessionState => ({
-      ...initialSession,
-      active_draft_revision: 2,
+    let currentApproval: ApprovalPlanView = { ...sampleApproval };
+
+    const fetchMock: typeof fetch = vi.fn(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.endsWith('/me')) return jsonRes({ user_id: 'mgr_b', authenticated: true });
+      if (method === 'GET' && url.endsWith('/approvals/ap_h5_1')) {
+        return jsonRes({ approval: currentApproval });
+      }
+      if (method === 'POST' && url.endsWith('/timeline/runs')) {
+        return jsonRes({ run_id: 'run_q1', user_msg_seq: 1, status: 'running' }, 202);
+      }
+      if (method === 'GET' && url.includes('/timeline/runs/run_q1/stream')) {
+        return sseRes([
+          'id: 1\nevent: final\ndata: {"message":{"msg_id":"mq1","seq":2,"role":"assistant","kind":"text","content":"该商品近 7 天销量为 320 件，毛利率 42%。","created_at":"2027-01-01T09:05:00Z"}}\n\n',
+        ]);
+      }
+      if (method === 'POST' && url.endsWith('/approvals/ap_h5_1/approve')) {
+        currentApproval = {
+          ...currentApproval,
+          status: 'manual_review',
+          audit_id: 'aud_h5_77',
+        };
+        return jsonRes({ approval: currentApproval });
+      }
+      if (method === 'POST' && url.endsWith('/approvals/ap_h5_1/reconcile')) {
+        currentApproval = {
+          ...currentApproval,
+          status: 'executed',
+          audit_id: 'aud_h5_77',
+        };
+        return jsonRes({ approval: currentApproval, verified: true });
+      }
+      return jsonRes({});
+    });
+
+    window.history.replaceState({}, '', '/h5/approvals/ap_h5_1');
+    render(<HostedA2UIPage fetchImpl={fetchMock} onVoiceTranscript={async () => '查近7天销量'} />);
+
+    expect(await screen.findByTestId('h5-approval-view')).toBeInTheDocument();
+    expect(screen.getByText('春季外套黑卡调价审批')).toBeInTheDocument();
+
+    // Expand collapsible bottom read-only follow-up bar -> voice prefill -> ask AI without disturbing approval card
+    await user.click(screen.getByTestId('h5-followup-toggle'));
+    await user.click(screen.getByTestId('h5-followup-voice-btn'));
+    expect(await screen.findByDisplayValue('查近7天销量')).toBeInTheDocument();
+    await user.click(screen.getByTestId('h5-followup-send-btn'));
+
+    expect(await screen.findByText(/近 7 天销量为 320 件/)).toBeInTheDocument();
+    // Approval card is still intact!
+    expect(screen.getByText('春季外套黑卡调价审批')).toBeInTheDocument();
+
+    // Approve -> enters manual_review -> ExecutionReceiptCard shows audit_id & reconcile button
+    await user.click(screen.getByRole('button', { name: /批准/ }));
+    expect(await screen.findByText(/aud_h5_77/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /只读对账/ }));
+    expect(await screen.findByText(/已权威回读校验/)).toBeInTheDocument();
+  });
+
+  it('renders /h5/draft/:id inside MobileBottomSheet with AttachmentPrefillTrigger and sticky submit bar', async () => {
+    const user = userEvent.setup();
+    const draftTimeline: EmployeeTimelineState = {
+      timeline_id: 'tl_h5',
+      last_topic_seq: 0,
+      version: 1,
+      active_draft_ref: { draft_id: 'dr_h5', pack_id: 'kp-mall', revision: 1 },
       a2ui_form: {
-        ...initialSession.a2ui_form!,
-        revision: 2,
+        draft_id: 'dr_h5',
+        revision: 1,
+        preferred_surface: 'hosted_view',
+        submit_action: '完成填写',
         sections: [
           {
-            ...initialSession.a2ui_form!.sections[0],
+            op_id: 'product.price.batch',
+            aspect: 'pricing',
+            title: '会员等级价格明细',
+            preferred_surface: 'hosted_view',
             fields: [
-              {
-                ...initialSession.a2ui_form!.sections[0].fields[0],
-                value: currentRows,
-              },
+              { name: 'price', label: '售价', type: 'string', widget: 'text_input', required: true, value: '168' },
             ],
+            missing: [],
+            rule_errors: [],
           },
         ],
       },
-    });
-    const confirmSession: HostedSessionState = {
-      ...buildPatchedSession(),
-      messages: [
-        {
-          id: 'msg-confirm-1',
-          role: 'assistant',
-          kind: 'confirm_diff',
-          content: '请核对以下价格变更并点击确认保存',
-          created_at: '2026-12-31T10:00:00Z',
-          confirm: {
-            draft_id: 'draft-1',
-            draft_revision: 2,
-            confirm_token: 'tok-once-999',
-            expires_at: '2026-12-31T10:15:00Z',
-            summary_title: '批量更新会员等级价格',
-            has_high_risk: true,
-            rows: [
-              {
-                section_aspect: 'pricing',
-                field: 'tiers',
-                label: '价格档位',
-                before: '1 行',
-                after: '2 行（含新增档位）',
-                high_risk: true,
-                risk_reason: '影响全渠道结算价格',
-              },
-            ],
-          },
-        },
-      ],
     };
-    const executedSession: HostedSessionState = {
-      ...confirmSession,
-      a2ui_form: null,
-      messages: [
-        { ...confirmSession.messages[0], confirm_executed: true },
-        {
-          id: 'msg-report-1',
-          role: 'assistant',
-          kind: 'execution_report',
-          content: '写入完成并通过上游回读校验',
-          created_at: '2026-12-31T10:01:00Z',
-          execution_report: {
-            draft_id: 'draft-1',
-            status: 'succeeded',
-            readback_verified: true,
-            steps: [
-              {
-                aspect: 'pricing',
-                op_id: 'product.price.batch',
-                status: 'succeeded',
-                readback_verified: true,
-              },
-            ],
-            recommendations: [
-              { id: 'rec-1', op_id: 'product.audit.view', priority: 1, reason: '查看价格生效记录', title: '查看生效记录' },
-            ],
-          },
-        },
-      ],
-    };
+    let finished = false;
 
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchMock: typeof fetch = vi.fn(async (input, init) => {
       const url = String(input);
       const method = (init?.method ?? 'GET').toUpperCase();
-      expect(init?.credentials).toBe('include');
-
-      if (method === 'GET' && url === '/api/v2/agent/sessions/s1') {
-        return jsonResponse(initialSession);
-      }
-      if (method === 'PATCH' && url === '/api/v2/agent/sessions/s1/draft') {
-        const body = JSON.parse(String(init?.body ?? '{}'));
-        if (Array.isArray(body.patches)) {
-          for (const p of body.patches) {
-            if (p.row_op === 'insert' && p.value) {
-              const rowVal = p.value as Record<string, unknown>;
-              const rowId = String(rowVal._row_id ?? p.row_id ?? '');
-              if (!currentRows.some((r) => String(r._row_id) === rowId)) {
-                currentRows = [...currentRows, rowVal];
-              }
-            }
-          }
-        } else if (Array.isArray(body.values?.tiers)) {
-          currentRows = body.values.tiers as Record<string, unknown>[];
-        }
-        return jsonResponse(buildPatchedSession());
-      }
-      if (method === 'POST' && url === '/api/v2/agent/sessions/s1/draft/finish') {
-        return jsonResponse(confirmSession);
-      }
-      if (method === 'POST' && url === '/api/v2/agent/sessions/s1/confirm') {
-        const payload = JSON.parse(String(init?.body ?? '{}'));
-        expect(payload).toEqual({ confirm_token: 'tok-once-999' });
-        return jsonResponse(executedSession);
-      }
-      throw new Error(`Unexpected fetch: ${method} ${url}`);
-    });
-
-    window.history.replaceState({}, '', '/h5/?session_id=s1');
-    const api = new HostedSessionApi({ fetchImpl: fetchMock as unknown as typeof fetch });
-
-    render(<HostedA2UIPage api={api} debounceMs={10} />);
-
-    // 1. Form and record_list load
-    expect(await screen.findByTestId('a2ui-form-panel')).toBeInTheDocument();
-    expect(screen.getByTestId('a2ui-record-list-tiers')).toBeInTheDocument();
-
-    // 2. Add a row in record_list
-    await user.click(screen.getByRole('button', { name: '+ 添加一行' }));
-    await waitFor(() => {
-      expect(screen.getByText(/共 2 行/)).toBeInTheDocument();
-    });
-
-    // 3. Click 完成填写 -> renders HostedConfirmCard, does NOT call /confirm yet
-    await user.click(screen.getByRole('button', { name: '完成填写' }));
-    expect(await screen.findByTestId('hosted-confirm-card')).toBeInTheDocument();
-    expect(screen.getByText('含高风险变更')).toBeInTheDocument();
-    expect(
-      fetchMock.mock.calls.some(([u]) => String(u).endsWith('/confirm')),
-    ).toBe(false);
-
-    // 4. Click 确认保存 -> executes with single-use confirm_token -> shows 回读已核实
-    await user.click(screen.getByRole('button', { name: '确认保存' }));
-    expect(await screen.findByTestId('hosted-execution-report')).toBeInTheDocument();
-    expect(screen.getByText('回读已核实')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '查看生效记录' })).toBeInTheDocument();
-  });
-
-  it('renders a2ui_view block via A2UIViewRenderer and dispatches row action with prefill', async () => {
-    const user = userEvent.setup();
-    const viewSession: HostedSessionState = {
-      session_id: 's2',
-      pack_id: 'kp-mall',
-      pack_version: '0.2.1',
-      slot: 'prod',
-      degraded: false,
-      oauth_required: false,
-      messages: [
-        {
-          id: 'msg-view-1',
-          role: 'assistant',
-          kind: 'a2ui_view',
-          content: '为您找到 1 个商品',
-          created_at: '2026-12-31T10:00:00Z',
-          a2ui_view: {
-            view_id: 'view-products',
-            title: '在售商品列表',
-            preferred_surface: 'hosted_view',
-            blocks: [
-              {
-                id: 'tbl-1',
-                type: 'data_table',
-                title: '商品明细',
-                row_key: 'id',
-                columns: [
-                  { field: 'id', label: '商品ID' },
-                  { field: 'name', label: '名称' },
-                ],
-                rows: [{ id: 'P-1001', name: '春季针织外套' }],
-                row_actions: [
-                  {
-                    id: 'act-edit-price',
-                    label: '调整价格',
-                    op: 'product.price.update',
-                    prefill: { product_id: 'row.id', product_name: 'row.name' },
+      if (url.endsWith('/me')) return jsonRes({ user_id: 'emp_a', authenticated: true });
+      if (method === 'GET' && url.includes('/timeline')) {
+        return jsonRes({
+          timeline: finished ? { ...draftTimeline, a2ui_form: null } : draftTimeline,
+          messages: finished
+            ? [
+                {
+                  msg_id: 'm_c1',
+                  seq: 1,
+                  role: 'assistant',
+                  kind: 'confirm_diff',
+                  created_at: '2027-01-01T09:10:00Z',
+                  payload: {
+                    confirm: {
+                      draft_id: 'dr_h5',
+                      draft_revision: 1,
+                      confirm_token: 'tok_h5',
+                      summary_title: '提交价格修改',
+                      has_high_risk: false,
+                      rows: [{ field: 'price', label: '售价', before: '188', after: '168' }],
+                    },
                   },
-                ],
-              },
-            ],
-          },
-        },
-      ],
-    };
-
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = (init?.method ?? 'GET').toUpperCase();
-      if (method === 'GET' && url === '/api/v2/agent/sessions/s2') {
-        return jsonResponse(viewSession);
-      }
-      if (method === 'POST' && url === '/api/v2/agent/sessions/s2/messages') {
-        const body = JSON.parse(String(init?.body ?? '{}'));
-        expect(body).toEqual({
-          content: '调整价格',
-          trigger_op_id: 'product.price.update',
-          prefill: { product_id: 'P-1001', product_name: '春季针织外套' },
+                },
+              ]
+            : [],
+          has_more: false,
+          latest_seq: finished ? 1 : 0,
         });
-        return jsonResponse(viewSession);
       }
-      throw new Error(`Unexpected fetch: ${method} ${url}`);
+      if (method === 'POST' && url.endsWith('/timeline/draft/finish')) {
+        finished = true;
+        return jsonRes({ ...draftTimeline, a2ui_form: null });
+      }
+      return jsonRes({});
     });
 
-    window.history.replaceState({}, '', '/h5/?session_id=s2');
-    const api = new HostedSessionApi({ fetchImpl: fetchMock as unknown as typeof fetch });
+    window.history.replaceState({}, '', '/h5/draft/dr_h5');
+    render(<HostedA2UIPage fetchImpl={fetchMock} debounceMs={10} />);
 
-    render(<HostedA2UIPage api={api} />);
+    expect(await screen.findByTestId('mobile-bottom-sheet')).toBeInTheDocument();
+    expect(screen.getByTestId('a2ui-form-panel')).toBeInTheDocument();
+    expect(screen.getByText('+ 拍照 / 上传单据预填')).toBeInTheDocument();
 
-    expect(await screen.findByTestId('a2ui-view-renderer')).toBeInTheDocument();
-    expect(screen.getByText('春季针织外套')).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: '调整价格' }));
-
-    await waitFor(() => {
-      expect(
-        fetchMock.mock.calls.some(
-          ([u, init]) =>
-            String(u) === '/api/v2/agent/sessions/s2/messages' &&
-            (init?.method ?? 'GET').toUpperCase() === 'POST',
-        ),
-      ).toBe(true);
-    });
+    await user.click(screen.getByTestId('sheet-submit-draft-btn'));
+    expect(await screen.findByText('提交价格修改')).toBeInTheDocument();
   });
 
-  it('displays inline login card on 401, authenticates via HttpOnly cookie login, and never touches localStorage', async () => {
+  it('handles /h5/bind?bind_code=... securely and explicitly rejects legacy ?bind_im_user= hijack links', async () => {
+    const user = userEvent.setup();
+    const bindCalls: string[] = [];
+    const fetchMock: typeof fetch = vi.fn(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/me')) return jsonRes({ user_id: 'emp_a', authenticated: true });
+      if (url.endsWith('/channels/bind')) {
+        bindCalls.push(String(init?.body ?? ''));
+        return jsonRes({ ok: true, binding: { channel: 'wecom_ws' } });
+      }
+      return jsonRes({});
+    });
+
+    // 1. Legacy ?bind_im_user= MUST be rejected without calling bind API
+    window.history.replaceState({}, '', '/h5/bind?bind_im_user=victim_ext_1');
+    const { unmount } = render(<HostedA2UIPage fetchImpl={fetchMock} />);
+    expect(await screen.findByTestId('h5-bind-legacy-rejected')).toBeInTheDocument();
+    expect(bindCalls).toHaveLength(0);
+    unmount();
+
+    // 2. Signed ?bind_code= calls POST /api/v1/channels/bind
+    window.history.replaceState({}, '', '/h5/bind?bind_code=signed_code_5m');
+    render(<HostedA2UIPage fetchImpl={fetchMock} />);
+    await user.click(await screen.findByTestId('h5-bind-confirm-btn'));
+    expect(await screen.findByTestId('h5-bind-success')).toBeInTheDocument();
+    expect(bindCalls[0]).toContain('signed_code_5m');
+  });
+
+  it('shows HostedLoginCard without tenant_id input on 401, authenticates via HttpOnly cookie, and never touches localStorage', async () => {
     const user = userEvent.setup();
     const getItemSpy = vi.spyOn(Storage.prototype, 'getItem');
     const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
-    const removeItemSpy = vi.spyOn(Storage.prototype, 'removeItem');
-
     let authed = false;
-    const loadedSession: HostedSessionState = {
-      session_id: 's3',
-      pack_id: 'kp-mall',
-      pack_version: '0.2.1',
-      slot: 'prod',
-      degraded: false,
-      oauth_required: false,
-      messages: [],
-    };
 
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchMock: typeof fetch = vi.fn(async (input, init) => {
       const url = String(input);
-      const method = (init?.method ?? 'GET').toUpperCase();
       expect(init?.credentials).toBe('include');
-
-      if (method === 'GET' && url === '/api/v2/agent/sessions/s3') {
-        if (!authed) {
-          return jsonResponse({ error: { code: 'unauthorized', message: 'authentication required' } }, 401);
-        }
-        return jsonResponse(loadedSession);
+      if (url.endsWith('/me')) {
+        return authed ? jsonRes({ user_id: 'alice', authenticated: true }) : jsonRes({}, 401);
       }
-      if (method === 'POST' && url === '/api/v1/auth/login') {
-        const body = JSON.parse(String(init?.body ?? '{}'));
-        expect(body.username).toBe('alice');
-        expect(body.password).toBe('secret-pass');
+      if (url.endsWith('/auth/login')) {
         authed = true;
-        return jsonResponse({ user: { user_id: 'alice', display_name: 'Alice', authenticated: true } }, 200);
+        return jsonRes({ user: { user_id: 'alice', authenticated: true } });
       }
-      throw new Error(`Unexpected fetch: ${method} ${url}`);
+      if (url.includes('/approvals')) return jsonRes({ approvals: [] });
+      return jsonRes({ packs: [] });
     });
 
-    window.history.replaceState({}, '', '/h5/?session_id=s3');
-    const api = new HostedSessionApi({ fetchImpl: fetchMock as unknown as typeof fetch });
-
-    render(<HostedA2UIPage api={api} />);
-
+    render(<HostedA2UIPage fetchImpl={fetchMock} />);
     expect(await screen.findByTestId('hosted-login-card')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/租户/)).not.toBeInTheDocument();
+
     await user.type(screen.getByLabelText('员工账号'), 'alice');
     await user.type(screen.getByLabelText('密码'), 'secret-pass');
     await user.click(screen.getByRole('button', { name: '登录并继续' }));
 
-    await waitFor(() => {
-      expect(screen.queryByTestId('hosted-login-card')).not.toBeInTheDocument();
-      expect(screen.getByText('kp-mall')).toBeInTheDocument();
-    });
-
+    expect(await screen.findByTestId('h5-home-view')).toBeInTheDocument();
     expect(getItemSpy).not.toHaveBeenCalled();
     expect(setItemSpy).not.toHaveBeenCalled();
-    expect(removeItemSpy).not.toHaveBeenCalled();
   });
 
-  it('rejects raw data: base64 media payloads before network calls in HostedSessionApi', async () => {
-    const fetchMock = vi.fn();
-    const api = new HostedSessionApi({ fetchImpl: fetchMock as unknown as typeof fetch });
-
-    await expect(
-      api.patchDraft('s1', {
-        expected_revision: 1,
-        section_aspect: 'media',
-        values: { cover: 'data:image/png;base64,iVBORw0KGgo=' },
-      }),
-    ).rejects.toThrow();
-
-    await expect(
-      api.sendMessage('s1', {
-        content: '上传图片 data:image/jpeg;base64,/9j/4AAQSkZJRg==',
-      }),
-    ).rejects.toThrow();
-
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(new HostedApiError(401, 'unauthorized', 'denied').status).toBe(401);
-  });
-
-  it('exchanges OAuth callback params, strips code/state/iss from URL, and renders OAuth prompt when required', async () => {
-    const oauthSession: HostedSessionState = {
-      session_id: 's-oauth',
-      pack_id: 'kp-mall',
-      pack_version: '0.2.1',
-      slot: 'prod',
-      degraded: false,
-      oauth_required: true,
-      messages: [],
-    };
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+  it('exchanges OAuth callback params, strips code/state/iss from URL, and calls resumeAfterOAuth when resume_approval_id is present', async () => {
+    let resumedId = '';
+    const fetchMock: typeof fetch = vi.fn(async (input, init) => {
       const url = String(input);
       const method = (init?.method ?? 'GET').toUpperCase();
-      if (method === 'POST' && url === '/api/v2/agent/oauth/kp-mall/exchange') {
-        expect(JSON.parse(String(init?.body ?? '{}'))).toEqual({
-          code: 'code-123',
-          state: 'state-456',
-          iss: 'https://idp.example',
-        });
-        return jsonResponse({ pack_id: 'kp-mall', connected: true, status: 'active' });
+      if (url.endsWith('/me')) return jsonRes({ user_id: 'emp_a', authenticated: true });
+      if (method === 'POST' && url.endsWith('/oauth/kp-mall/exchange')) {
+        return jsonRes({ pack_id: 'kp-mall', connected: true, status: 'active' });
       }
-      if (method === 'POST' && url === '/api/v2/agent/sessions') {
-        return jsonResponse(oauthSession, 201);
+      if (method === 'POST' && url.endsWith('/approvals/ap_h5_1/resume-after-oauth')) {
+        resumedId = 'ap_h5_1';
+        return jsonRes({ approval: { ...sampleApproval, status: 'executed', audit_id: 'aud_resumed' } });
       }
-      throw new Error(`Unexpected fetch: ${method} ${url}`);
+      if (method === 'GET' && url.endsWith('/approvals/ap_h5_1')) {
+        return jsonRes({ approval: { ...sampleApproval, status: 'executed', audit_id: 'aud_resumed' } });
+      }
+      return jsonRes({});
     });
 
     window.history.replaceState(
       {},
       '',
-      '/h5/?pack_id=kp-mall&code=code-123&state=state-456&iss=https%3A%2F%2Fidp.example',
+      '/h5/approvals/ap_h5_1?pack_id=kp-mall&code=c1&state=s1&iss=https%3A%2F%2Fidp.example&resume_approval_id=ap_h5_1',
     );
-    const api = new HostedSessionApi({ fetchImpl: fetchMock as unknown as typeof fetch });
+    render(<HostedA2UIPage fetchImpl={fetchMock} />);
 
-    render(<HostedA2UIPage api={api} />);
-
-    expect(await screen.findByTestId('hosted-oauth-card')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '去授权' })).toBeInTheDocument();
-    expect(window.location.search).toBe('?pack_id=kp-mall');
-  });
-
-  it('collapses earlier session execution records by default and expands them in reverse chronological order on tap', async () => {
-    const user = userEvent.setup();
-    const historySession: HostedSessionState = {
-      session_id: 's-hist',
-      pack_id: 'kp-mall',
-      pack_version: '0.2.1',
-      slot: 'prod',
-      degraded: false,
-      oauth_required: false,
-      messages: [
-        {
-          id: 'msg-c1',
-          role: 'assistant',
-          kind: 'confirm_diff',
-          content: '确认首次创建草稿',
-          created_at: '2026-12-31T09:10:00Z',
-          confirm_executed: true,
-          confirm: {
-            draft_id: 'draft-0',
-            draft_revision: 1,
-            confirm_token: 'tok-old-1',
-            expires_at: '2026-12-31T09:20:00Z',
-            summary_title: '首次创建商品草稿',
-            has_high_risk: false,
-            rows: [],
-          },
-        },
-        {
-          id: 'msg-r1',
-          role: 'assistant',
-          kind: 'execution_report',
-          content: '首次创建商品已入库',
-          created_at: '2026-12-31T09:12:00Z',
-          execution_report: {
-            draft_id: 'draft-0',
-            status: 'succeeded',
-            readback_verified: true,
-            steps: [{ aspect: 'base', op_id: 'product.create', status: 'succeeded', readback_verified: true }],
-          },
-        },
-        {
-          id: 'msg-r2',
-          role: 'assistant',
-          kind: 'execution_report',
-          content: '二次会员价调整完成',
-          created_at: '2026-12-31T10:05:00Z',
-          execution_report: {
-            draft_id: 'draft-1',
-            status: 'succeeded',
-            readback_verified: true,
-            steps: [{ aspect: 'pricing', op_id: 'product.price.batch', status: 'succeeded', readback_verified: true }],
-          },
-        },
-      ],
-    };
-
-    const fetchMock = vi.fn(async () => jsonResponse(historySession));
-    window.history.replaceState({}, '', '/h5/?session_id=s-hist');
-    const api = new HostedSessionApi({ fetchImpl: fetchMock as unknown as typeof fetch });
-
-    render(<HostedA2UIPage api={api} />);
-
-    // Latest execution report is displayed prominently
-    expect(await screen.findByTestId('hosted-execution-report')).toBeInTheDocument();
-    expect(screen.getByText('product.price.batch')).toBeInTheDocument();
-
-    // Earlier history is collapsed by default without cluttering the viewport
-    const toggle = screen.getByTestId('hosted-history-toggle');
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByTestId('hosted-history-list')).not.toBeInTheDocument();
-    expect(screen.queryByText('首次创建商品已入库')).not.toBeInTheDocument();
-
-    // Expanding shows earlier records in reverse chronological order
-    await user.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    const list = screen.getByTestId('hosted-history-list');
-    const items = list.querySelectorAll('li');
-    expect(items).toHaveLength(2);
-    expect(items[0].textContent).toContain('首次创建商品已入库');
-    expect(items[1].textContent).toContain('首次创建商品草稿');
-
-    // Tapping again collapses cleanly
-    await user.click(toggle);
-    expect(screen.queryByTestId('hosted-history-list')).not.toBeInTheDocument();
+    await waitFor(() => expect(resumedId).toBe('ap_h5_1'));
+    expect(window.location.search).not.toContain('code=');
+    expect(window.location.search).not.toContain('state=');
   });
 });

@@ -72,8 +72,15 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request, user Ses
 	}
 
 	wsID := firstNonEmpty(req.WorkspaceID, req.WorkspaceIDCamel)
+	hubToken := user.HubToken
+	if c, err := r.Cookie(SessionCookieName); err == nil && strings.TrimSpace(c.Value) != "" && s.hubAuth != nil {
+		if fresh, ok := s.sessions.EnsureFreshHubToken(r.Context(), c.Value, s.hubAuth, false); ok && strings.TrimSpace(fresh.HubToken) != "" {
+			hubToken = fresh.HubToken
+		}
+	}
 	handle, err := s.assistant.StartRun(r.Context(), brain.AskRequest{
 		UserID:             user.UserID,
+		HubToken:           hubToken,
 		WorkspaceID:        wsID,
 		Domain:             strings.TrimSpace(req.Domain),
 		WorkspaceTitle:     strings.TrimSpace(req.WorkspaceTitle),
@@ -104,17 +111,39 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request, user Ses
 }
 
 func (s *Server) recordRunOwner(runID, userID string) {
+	now := s.now().UTC()
 	s.runOwnersMu.Lock()
-	s.runOwners[runID] = userID
+	if len(s.runOwners) >= maxRunOwners {
+		for k, entry := range s.runOwners {
+			if !now.Before(entry.expiresAt) {
+				delete(s.runOwners, k)
+			}
+		}
+		if len(s.runOwners) >= maxRunOwners {
+			drop := len(s.runOwners) / 4
+			for k := range s.runOwners {
+				delete(s.runOwners, k)
+				drop--
+				if drop <= 0 {
+					break
+				}
+			}
+		}
+	}
+	s.runOwners[runID] = runOwnerEntry{
+		userID:    userID,
+		expiresAt: now.Add(defaultRunOwnerTTL),
+	}
 	s.runOwnersMu.Unlock()
 }
 
 func (s *Server) lookupRunOwner(ctx context.Context, runID string) (string, bool) {
+	now := s.now().UTC()
 	s.runOwnersMu.RLock()
-	owner, ok := s.runOwners[runID]
+	entry, ok := s.runOwners[runID]
 	s.runOwnersMu.RUnlock()
-	if ok && owner != "" {
-		return owner, true
+	if ok && entry.userID != "" && now.Before(entry.expiresAt) {
+		return entry.userID, true
 	}
 	evts, err := s.store.ListStreamEvents(ctx, runID, 0)
 	if err != nil || len(evts) == 0 || strings.TrimSpace(evts[0].ThreadID) == "" {
@@ -135,7 +164,13 @@ func (s *Server) handleStreamRun(w http.ResponseWriter, r *http.Request, user Se
 		return
 	}
 
-	if owner, ok := s.lookupRunOwner(r.Context(), runID); ok && owner != user.UserID {
+	// Strict Fail-Closed ownership check: reject unknown runs (404) and cross-user runs (403).
+	owner, ok := s.lookupRunOwner(r.Context(), runID)
+	if !ok {
+		writeError(w, http.StatusNotFound, "ERR_RUN_NOT_FOUND", "assistant run not found")
+		return
+	}
+	if owner != user.UserID {
 		writeError(w, http.StatusForbidden, "ERR_FORBIDDEN", "cannot subscribe to another user's assistant run")
 		return
 	}

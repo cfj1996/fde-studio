@@ -7,18 +7,15 @@ import (
 	"strings"
 
 	"github.com/cfj1996/fde-studio/agent-web/server/internal/channels"
-	"github.com/cfj1996/fde-studio/agent-web/server/internal/store"
 )
 
 type bindIMUserRequest struct {
-	ChannelType      string `json:"channel_type"`
-	ChannelTypeCamel string `json:"channelType"`
-	ExternalUserID   string `json:"external_user_id"`
-	ExternalUserCamel string `json:"externalUserId"`
+	BindCode      string `json:"bind_code"`
+	BindCodeCamel string `json:"bindCode"`
 }
 
 func (s *Server) handleBindIMUser(w http.ResponseWriter, r *http.Request, user SessionUser) {
-	if s.imBindings == nil {
+	if s.imBindings == nil || s.imBindChallenges == nil || s.imBindSigner == nil {
 		writeError(w, http.StatusServiceUnavailable, "ERR_UNAVAILABLE", "IM user binding store is not configured")
 		return
 	}
@@ -29,33 +26,47 @@ func (s *Server) handleBindIMUser(w http.ResponseWriter, r *http.Request, user S
 		return
 	}
 
-	chType := store.IMChannelType(strings.TrimSpace(firstNonEmpty(req.ChannelType, req.ChannelTypeCamel)))
-	if err := channels.ValidateLongConnChannelType(chType); err != nil {
-		writeError(w, http.StatusBadRequest, "ERR_INVALID_CHANNEL_TYPE", err.Error())
+	bindCode := strings.TrimSpace(firstNonEmpty(req.BindCode, req.BindCodeCamel))
+	if bindCode == "" {
+		writeError(w, http.StatusBadRequest, "ERR_BIND_CODE_REQUIRED", "signed single-use bind_code is required")
 		return
 	}
 
-	extUserID := strings.TrimSpace(firstNonEmpty(req.ExternalUserID, req.ExternalUserCamel))
-	if extUserID == "" {
-		writeError(w, http.StatusBadRequest, "ERR_INVALID_ARGUMENT", "external_user_id is required")
+	ch, err := s.imBindSigner.VerifyAndConsume(r.Context(), s.imBindChallenges, bindCode, user.UserID)
+	if err != nil {
+		switch {
+		case errors.Is(err, channels.ErrBindCodeExpired):
+			writeError(w, http.StatusBadRequest, "ERR_BIND_CODE_EXPIRED", "IM bind code has expired; please request a new link in IM")
+		case errors.Is(err, channels.ErrBindCodeUsed):
+			writeError(w, http.StatusBadRequest, "ERR_BIND_CODE_USED", "IM bind code has already been used")
+		default:
+			writeError(w, http.StatusBadRequest, "ERR_BIND_CODE_INVALID", "invalid or tampered IM bind code")
+		}
 		return
 	}
 
-	binding, err := s.imBindings.UpsertBinding(r.Context(), channels.IMUserBinding{
-		ChannelType:    chType,
-		ExternalUserID: extUserID,
-		TenantID:       firstNonEmpty(user.TenantID, "default"),
+	tenantID := strings.TrimSpace(user.TenantID)
+	if tenantID == "" {
+		writeError(w, http.StatusForbidden, "ERR_TENANT_REQUIRED", "authenticated tenant_id is required")
+		return
+	}
+
+	binding, err := s.imBindings.ClaimBinding(r.Context(), channels.IMUserBinding{
+		ChannelType:    ch.ChannelType,
+		ExternalUserID: ch.ExternalUserID,
+		TenantID:       tenantID,
 		FDEUserID:      user.UserID,
 		DisplayName:    user.DisplayName,
 	})
 	if err != nil {
-		status := http.StatusInternalServerError
-		code := "ERR_STORE"
-		if errors.Is(err, channels.ErrInvalidChannelConfig) || errors.Is(err, channels.ErrUnsupportedChannelType) {
-			status = http.StatusBadRequest
-			code = "ERR_INVALID_ARGUMENT"
+		switch {
+		case errors.Is(err, channels.ErrBindingConflict):
+			writeError(w, http.StatusConflict, "ERR_BINDING_CONFLICT", "this IM account is already bound to a different user")
+		case errors.Is(err, channels.ErrInvalidChannelConfig) || errors.Is(err, channels.ErrUnsupportedChannelType):
+			writeError(w, http.StatusBadRequest, "ERR_INVALID_ARGUMENT", err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "ERR_STORE", err.Error())
 		}
-		writeError(w, status, code, err.Error())
 		return
 	}
 

@@ -38,22 +38,26 @@ type InboundBizReply struct {
 
 // BizBridgeConfig wires two-way IM channels directly into v2 bizsession.Orchestrator + /h5/ deep-links.
 type BizBridgeConfig struct {
-	Orchestrator  *bizsession.Orchestrator
-	Client        bizsession.RuntimeClient
-	BindingStore  IMUserBindingStore
-	H5BaseURL     string
-	DefaultPackID string
-	ResolveCaller func(ctx context.Context, imUserID string) (*bizsession.CallerIdentity, error)
+	Orchestrator   *bizsession.Orchestrator
+	Client         bizsession.RuntimeClient
+	BindingStore   IMUserBindingStore
+	ChallengeStore IMBindChallengeStore
+	BindSigner     *BindCodeSigner
+	H5BaseURL      string
+	DefaultPackID  string
+	ResolveCaller  func(ctx context.Context, imUserID string) (*bizsession.CallerIdentity, error)
 }
 
 // BizBridge routes IM messages into persistent v2 BizPack sessions (degraded conversational mode + /h5/ handoff).
 type BizBridge struct {
-	orch          *bizsession.Orchestrator
-	client        bizsession.RuntimeClient
-	bindingStore  IMUserBindingStore
-	h5BaseURL     string
-	defaultPackID string
-	resolveCaller func(ctx context.Context, imUserID string) (*bizsession.CallerIdentity, error)
+	orch           *bizsession.Orchestrator
+	client         bizsession.RuntimeClient
+	bindingStore   IMUserBindingStore
+	challengeStore IMBindChallengeStore
+	bindSigner     *BindCodeSigner
+	h5BaseURL      string
+	defaultPackID  string
+	resolveCaller  func(ctx context.Context, imUserID string) (*bizsession.CallerIdentity, error)
 
 	mu       sync.RWMutex
 	bindings map[string]string // "<channel>:<userID>" -> biz_session_id
@@ -68,14 +72,24 @@ func NewBizBridge(cfg BizBridgeConfig) *BizBridge {
 	if h5 == "" {
 		h5 = "/h5"
 	}
+	chStore := cfg.ChallengeStore
+	if chStore == nil {
+		chStore = NewMemoryIMBindChallengeStore()
+	}
+	signer := cfg.BindSigner
+	if signer == nil {
+		signer = NewBindCodeSigner(nil, DefaultBindChallengeTTL, nil)
+	}
 	return &BizBridge{
-		orch:          cfg.Orchestrator,
-		client:        cfg.Client,
-		bindingStore:  cfg.BindingStore,
-		h5BaseURL:     h5,
-		defaultPackID: strings.TrimSpace(cfg.DefaultPackID),
-		resolveCaller: cfg.ResolveCaller,
-		bindings:      make(map[string]string),
+		orch:           cfg.Orchestrator,
+		client:         cfg.Client,
+		bindingStore:   cfg.BindingStore,
+		challengeStore: chStore,
+		bindSigner:     signer,
+		h5BaseURL:      h5,
+		defaultPackID:  strings.TrimSpace(cfg.DefaultPackID),
+		resolveCaller:  cfg.ResolveCaller,
+		bindings:       make(map[string]string),
 	}
 }
 
@@ -88,13 +102,21 @@ func (b *BizBridge) BuildH5SessionURL(sessionID string) string {
 	return fmt.Sprintf("%s/?session_id=%s", b.h5BaseURL, url.QueryEscape(sid))
 }
 
-// BuildH5BindURL constructs the Hosted H5 deep-link guiding an unbound IM user to log in and bind their account.
-func (b *BizBridge) BuildH5BindURL(channelType store.IMChannelType, externalUserID string) string {
-	return fmt.Sprintf("%s/?bind_im_channel=%s&bind_im_user=%s",
-		b.h5BaseURL,
-		url.QueryEscape(strings.TrimSpace(string(channelType))),
-		url.QueryEscape(strings.TrimSpace(externalUserID)),
-	)
+// BuildH5BindURL issues a 5-minute single-use HMAC-signed bind_code persisted in challengeStore
+// and constructs the secure Hosted H5 binding link (/h5/bind?bind_code=...).
+// Plaintext ?bind_im_user=<extID> is strictly forbidden to prevent account takeover.
+func (b *BizBridge) BuildH5BindURL(ctx context.Context, channelType store.IMChannelType, externalUserID string) (string, error) {
+	if b == nil || b.bindSigner == nil || b.challengeStore == nil {
+		return "", fmt.Errorf("%w: bind challenge signer unavailable", ErrInvalidChannelConfig)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	code, err := b.bindSigner.Issue(ctx, b.challengeStore, channelType, externalUserID, "default")
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s/bind?bind_code=%s", b.h5BaseURL, url.QueryEscape(code)), nil
 }
 
 // HandleInbound routes an IM message into the user's active v2 BizPack session, auto-creating
@@ -115,10 +137,13 @@ func (b *BizBridge) HandleInbound(ctx context.Context, req InboundBizRequest) (*
 	caller, err := b.lookupCaller(ctx, req.ChannelType, userID)
 	if err != nil {
 		if errors.Is(err, bizsession.ErrUnauthorized) {
-			bindURL := b.BuildH5BindURL(req.ChannelType, userID)
+			bindURL, bErr := b.BuildH5BindURL(ctx, req.ChannelType, userID)
+			if bErr != nil {
+				return nil, bErr
+			}
 			return &InboundBizReply{
 				H5URL: bindURL,
-				Text:  fmt.Sprintf("🔗 您的 IM 账号尚未绑定 FDE 员工身份，请先打开链接登录并完成绑定：\n%s", bindURL),
+				Text:  fmt.Sprintf("🔗 您的 IM 账号尚未绑定 FDE 员工身份，请在 5 分钟内打开一次性绑定链接登录完成绑定：\n%s", bindURL),
 			}, nil
 		}
 		return nil, err

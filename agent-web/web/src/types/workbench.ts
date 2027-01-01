@@ -3,7 +3,7 @@
  * Aligned with `@fde/a2ui-kit` and `agent-web/server` bizsession, automation, and IM WS models.
  */
 
-export type WorkbenchViewId = 'biz-agent' | 'automations' | 'im-channels';
+export type WorkbenchViewId = 'biz-agent' | 'approvals' | 'reminders';
 
 export type HostLevel = 'L0_TEXT' | 'L1_LINK' | 'L2_IM' | 'L2_5_H5' | 'L3_WEB';
 

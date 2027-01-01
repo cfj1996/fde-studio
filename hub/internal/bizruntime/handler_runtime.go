@@ -25,6 +25,7 @@ type RuntimeHandler struct {
 	runtime      *RuntimeService
 	oauth        *OAuthService
 	capabilities *CapabilityGrantService
+	approvals    *ApprovalService
 	auth         EmployeeAuthenticator
 }
 
@@ -65,6 +66,7 @@ func (h *RuntimeHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/v2/bizruntime/packs/{packId}/value-sets/{valueSetId}", h.withEmployee(h.handleQueryValueSet))
 	mux.Handle("POST /api/v2/bizruntime/packs/{packId}/uploads/{channelId}", h.withEmployee(h.handleUploadAsset))
 	mux.Handle("POST /api/v2/bizruntime/packs/{packId}/flows/{flowName}/run", h.withEmployee(h.handleRunPackFlow))
+	h.registerApprovalRoutes(mux)
 	h.registerCapabilityPreviewRoute(mux)
 }
 
@@ -249,14 +251,21 @@ func (h *RuntimeHandler) handleRunPackFlow(w http.ResponseWriter, r *http.Reques
 	packID := strings.TrimSpace(r.PathValue("packId"))
 	flowName := strings.TrimSpace(r.PathValue("flowName"))
 	var req struct {
-		Inputs map[string]any `json:"inputs"`
-		DryRun bool           `json:"dry_run"`
+		Inputs       map[string]any `json:"inputs"`
+		DryRun       bool           `json:"dry_run"`
+		ConfirmToken string         `json:"confirm_token,omitempty"`
+		ApprovalID   string         `json:"approval_id,omitempty"`
+		PlanDigest   string         `json:"plan_digest,omitempty"`
 	}
 	if err := decodeControlJSON(w, r, &req, true); err != nil {
 		writeControlError(w, http.StatusBadRequest, "invalid_input", err.Error())
 		return
 	}
-	res, err := h.runtime.RunPackFlow(r.Context(), tenantID, userID, packID, flowName, req.Inputs, req.DryRun)
+	res, err := h.runtime.RunPackFlowWithOptions(r.Context(), tenantID, userID, packID, flowName, req.Inputs, req.DryRun, FlowRunOptions{
+		ConfirmToken: req.ConfirmToken,
+		ApprovalID:   req.ApprovalID,
+		PlanDigest:   req.PlanDigest,
+	})
 	if err != nil {
 		writeRuntimeDomainError(w, err)
 		return
@@ -265,11 +274,13 @@ func (h *RuntimeHandler) handleRunPackFlow(w http.ResponseWriter, r *http.Reques
 }
 
 func writeRuntimeDomainError(w http.ResponseWriter, err error) {
-	if writeCapabilityDomainError(w, err) {
+	if writeCapabilityDomainError(w, err) || writeApprovalDomainError(w, err) {
 		return
 	}
 	msg := err.Error()
 	switch {
+	case errors.Is(err, ErrFlowCommitApprovalRequired):
+		writeControlError(w, http.StatusForbidden, "commit_approval_required", msg)
 	case errors.Is(err, ErrOAuthReconnectRequired):
 		writeControlError(w, http.StatusUnauthorized, "oauth_reconnect_required", msg)
 	case errors.Is(err, ErrVersionRevoked):

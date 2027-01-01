@@ -11,7 +11,6 @@ import (
 
 	"github.com/cfj1996/fde-studio/agent-web/server/internal/automation"
 	"github.com/cfj1996/fde-studio/agent-web/server/internal/brain"
-	"github.com/cfj1996/fde-studio/agent-web/server/internal/mcpclient"
 	"github.com/cfj1996/fde-studio/agent-web/server/internal/store"
 )
 
@@ -81,9 +80,11 @@ type Manager struct {
 	factory    DriverFactory
 	now        func() time.Time
 
-	mu      sync.RWMutex
-	drivers map[string]*managedDriver
-	runCtx  context.Context
+	mu           sync.RWMutex
+	drivers      map[string]*managedDriver
+	leaderCancel map[string]context.CancelFunc
+	leaderTTL    time.Duration
+	runCtx       context.Context
 }
 
 // NewManager creates an IM long-connection Manager.
@@ -93,15 +94,17 @@ func NewManager(cfg ManagerConfig) *Manager {
 		nowFn = time.Now
 	}
 	m := &Manager{
-		store:      cfg.Store,
-		assistant:  cfg.Assistant,
-		bizBridge:  cfg.BizBridge,
-		leaderLock: cfg.LeaderLock,
-		webBaseURL: strings.TrimRight(strings.TrimSpace(cfg.WebBaseURL), "/"),
-		h5BaseURL:  strings.TrimRight(strings.TrimSpace(cfg.H5BaseURL), "/"),
-		httpClient: cfg.HTTPClient,
-		now:        nowFn,
-		drivers:    make(map[string]*managedDriver),
+		store:        cfg.Store,
+		assistant:    cfg.Assistant,
+		bizBridge:    cfg.BizBridge,
+		leaderLock:   cfg.LeaderLock,
+		webBaseURL:   strings.TrimRight(strings.TrimSpace(cfg.WebBaseURL), "/"),
+		h5BaseURL:    strings.TrimRight(strings.TrimSpace(cfg.H5BaseURL), "/"),
+		httpClient:   cfg.HTTPClient,
+		now:          nowFn,
+		drivers:      make(map[string]*managedDriver),
+		leaderCancel: make(map[string]context.CancelFunc),
+		leaderTTL:    2 * time.Minute,
 	}
 	if cfg.DriverFactory != nil {
 		m.factory = cfg.DriverFactory
@@ -217,7 +220,12 @@ func (m *Manager) RemoveChannel(ctx context.Context, channelID string) error {
 	if ok {
 		delete(m.drivers, channelID)
 	}
+	cancelHB := m.leaderCancel[channelID]
+	delete(m.leaderCancel, channelID)
 	m.mu.Unlock()
+	if cancelHB != nil {
+		cancelHB()
+	}
 	if ok && md != nil {
 		_ = md.driver.Stop()
 	}
@@ -267,12 +275,18 @@ func (m *Manager) StartAll(ctx context.Context) error {
 	m.mu.RUnlock()
 
 	var firstErr error
+	ttl := m.leaderTTL
+	if ttl <= 0 {
+		ttl = 2 * time.Minute
+	}
 	for _, md := range list {
 		if m.leaderLock != nil {
-			won, lErr := m.leaderLock(ctx, "im:channel:"+md.channelID, 2*time.Minute)
+			lockKey := "im:channel:" + md.channelID
+			won, lErr := m.leaderLock(ctx, lockKey, ttl)
 			if lErr != nil || !won {
 				continue
 			}
+			m.startLeaderHeartbeat(ctx, md, lockKey, ttl)
 		}
 		if err := md.driver.Start(ctx); err != nil && firstErr == nil {
 			firstErr = err
@@ -283,12 +297,23 @@ func (m *Manager) StartAll(ctx context.Context) error {
 
 // StopAll gracefully stops every supervised IM long-connection driver.
 func (m *Manager) StopAll() error {
-	m.mu.RLock()
+	m.mu.Lock()
 	list := make([]*managedDriver, 0, len(m.drivers))
 	for _, md := range m.drivers {
 		list = append(list, md)
 	}
-	m.mu.RUnlock()
+	cancels := make([]context.CancelFunc, 0, len(m.leaderCancel))
+	for id, fn := range m.leaderCancel {
+		if fn != nil {
+			cancels = append(cancels, fn)
+		}
+		delete(m.leaderCancel, id)
+	}
+	m.mu.Unlock()
+
+	for _, fn := range cancels {
+		fn()
+	}
 
 	var firstErr error
 	for _, md := range list {
@@ -348,132 +373,4 @@ func (m *Manager) ListStatuses() []ChannelStatus {
 		return out[i].ChannelID < out[j].ChannelID
 	})
 	return out
-}
-
-// SendTestMessage executes a genuine bidirectional test round-trip, preferring the v2 BizPack
-// BizBridge (with /h5/?session_id=... deep-link) when configured, falling back to brain.Assistant.
-func (m *Manager) SendTestMessage(ctx context.Context, req TestMessageRequest) (*TestMessageResult, error) {
-	if err := ValidateLongConnChannelType(req.ChannelType); err != nil {
-		return nil, err
-	}
-	text := strings.TrimSpace(req.Text)
-	if text == "" {
-		return nil, fmt.Errorf("%w: test message text is required", ErrInvalidChannelConfig)
-	}
-	userID := strings.TrimSpace(req.UserID)
-	if userID == "" {
-		userID = "im_test_user"
-	}
-	mode := strings.TrimSpace(req.Mode)
-	if mode == "" {
-		mode = "dm"
-	}
-
-	started := m.now()
-	status := m.resolveStatus(req.ChannelID, req.ChannelType)
-
-	if m.bizBridge != nil {
-		reply, err := m.bizBridge.HandleInbound(ctx, InboundBizRequest{
-			ChannelType: req.ChannelType,
-			UserID:      userID,
-			PackID:      req.PackID,
-			Text:        text,
-		})
-		if err != nil {
-			return nil, err
-		}
-		latency := m.now().Sub(started).Milliseconds()
-		if latency < 0 {
-			latency = 0
-		}
-		return &TestMessageResult{
-			ChannelID:    status.ChannelID,
-			ChannelType:  req.ChannelType,
-			Mode:         mode,
-			RunID:        "biz_" + reply.SessionID,
-			SessionID:    reply.SessionID,
-			H5URL:        reply.H5URL,
-			InboundText:  text,
-			OutboundText: reply.Text,
-			StreamChunks: 1,
-			WorkspaceID:  reply.SessionID,
-			LatencyMs:    latency,
-			Status:       status,
-		}, nil
-	}
-
-	if m.assistant == nil {
-		return nil, fmt.Errorf("%w: Assistant is not configured", ErrInvalidChannelConfig)
-	}
-	var (
-		chunks int
-		mu     sync.Mutex
-	)
-	handle, err := m.assistant.StartRun(ctx, brain.AskRequest{
-		UserID:      userID,
-		WorkspaceID: strings.TrimSpace(req.WorkspaceID),
-		Text:        text,
-		Channel:     string(req.ChannelType),
-		HostLevel:   mcpclient.HostLevelL2IM,
-		Scopes:      mcpclient.DefaultScopes(),
-		OnDelta: func(evt store.StreamEvent) {
-			if evt.Type == store.StreamEventDelta {
-				mu.Lock()
-				chunks++
-				mu.Unlock()
-			}
-		},
-	})
-	if err != nil {
-		return nil, err
-	}
-	res, err := handle.Wait(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	replyText := ""
-	wsID := strings.TrimSpace(req.WorkspaceID)
-	if res != nil {
-		if res.AssistantMessage != nil {
-			replyText = res.AssistantMessage.Content
-		}
-		if res.WorkspaceID != "" {
-			wsID = res.WorkspaceID
-		}
-	}
-
-	latency := m.now().Sub(started).Milliseconds()
-	if latency < 0 {
-		latency = 0
-	}
-	return &TestMessageResult{
-		ChannelID:    status.ChannelID,
-		ChannelType:  req.ChannelType,
-		Mode:         mode,
-		RunID:        handle.RunID,
-		InboundText:  text,
-		OutboundText: replyText,
-		StreamChunks: chunks,
-		WorkspaceID:  wsID,
-		LatencyMs:    latency,
-		Status:       status,
-	}, nil
-}
-
-func (m *Manager) resolveStatus(channelID string, channelType store.IMChannelType) ChannelStatus {
-	status := ChannelStatus{
-		ChannelID:        channelID,
-		ChannelType:      channelType,
-		State:            StateDisconnected,
-		StreamingEnabled: true,
-	}
-	if channelID != "" {
-		if drv, ok := m.GetDriver(channelID); ok {
-			return drv.Status()
-		}
-	} else if drv, ok := m.GetDriverByType(channelType); ok {
-		return drv.Status()
-	}
-	return status
 }

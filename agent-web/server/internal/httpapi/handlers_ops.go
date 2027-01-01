@@ -211,7 +211,21 @@ func (s *Server) handleRunAutomationNow(w http.ResponseWriter, r *http.Request, 
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (s *Server) handleListChannels(w http.ResponseWriter, r *http.Request, _ SessionUser) {
+func isChannelAdminRole(role string) bool {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "tenant_admin", "operator":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Server) handleListChannels(w http.ResponseWriter, r *http.Request, user SessionUser) {
+	tenantID := strings.TrimSpace(user.TenantID)
+	if tenantID == "" {
+		writeError(w, http.StatusForbidden, "ERR_TENANT_REQUIRED", "authenticated tenant_id is required")
+		return
+	}
 	cfgs, err := s.store.ListIMChannelConfigs(r.Context(), "", false)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "ERR_STORE", err.Error())
@@ -219,6 +233,9 @@ func (s *Server) handleListChannels(w http.ResponseWriter, r *http.Request, _ Se
 	}
 	redacted := make([]*store.IMChannelConfig, 0, len(cfgs))
 	for _, c := range cfgs {
+		if c.TenantID != "" && c.TenantID != tenantID {
+			continue
+		}
 		cp := *c
 		if cp.SecretRef != "" {
 			cp.SecretRef = "***"
@@ -238,6 +255,16 @@ func (s *Server) handleListChannels(w http.ResponseWriter, r *http.Request, _ Se
 }
 
 func (s *Server) handleUpsertChannel(w http.ResponseWriter, r *http.Request, user SessionUser) {
+	if !isChannelAdminRole(user.Role) {
+		writeError(w, http.StatusForbidden, "ERR_FORBIDDEN", "tenant_admin or operator role is required to manage IM channels")
+		return
+	}
+	principalTenant := strings.TrimSpace(user.TenantID)
+	if principalTenant == "" {
+		writeError(w, http.StatusForbidden, "ERR_TENANT_REQUIRED", "authenticated tenant_id is required")
+		return
+	}
+
 	var req struct {
 		ID          string              `json:"id"`
 		TenantID    string              `json:"tenant_id"`
@@ -256,6 +283,11 @@ func (s *Server) handleUpsertChannel(w http.ResponseWriter, r *http.Request, use
 		return
 	}
 
+	if bodyTenant := strings.TrimSpace(req.TenantID); bodyTenant != "" && bodyTenant != principalTenant {
+		writeError(w, http.StatusForbidden, "ERR_CROSS_TENANT_FORBIDDEN", "cannot modify IM channels for another tenant")
+		return
+	}
+
 	ct := req.ChannelType
 	if ct == "" {
 		ct = req.TypeCamel
@@ -269,7 +301,7 @@ func (s *Server) handleUpsertChannel(w http.ResponseWriter, r *http.Request, use
 	appID := firstNonEmpty(req.AppID, req.BotID)
 	cfg := &store.IMChannelConfig{
 		ID:          id,
-		TenantID:    firstNonEmpty(req.TenantID, user.TenantID, "default"),
+		TenantID:    principalTenant, // ALWAYS derived from authenticated Principal
 		ChannelType: ct,
 		Name:        firstNonEmpty(req.Name, string(ct)),
 		Enabled:     req.Enabled,
@@ -322,6 +354,10 @@ func (s *Server) handleUpsertChannel(w http.ResponseWriter, r *http.Request, use
 }
 
 func (s *Server) handleTestChannel(w http.ResponseWriter, r *http.Request, user SessionUser) {
+	if !isChannelAdminRole(user.Role) {
+		writeError(w, http.StatusForbidden, "ERR_FORBIDDEN", "tenant_admin or operator role is required to test IM channels")
+		return
+	}
 	if s.channels == nil {
 		writeError(w, http.StatusServiceUnavailable, "ERR_CHANNELS_UNAVAILABLE", "channels manager not configured")
 		return

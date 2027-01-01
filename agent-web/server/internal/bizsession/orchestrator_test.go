@@ -344,7 +344,7 @@ func TestOrchestrator_OAuthReconnectPrompt(t *testing.T) {
 	hub := newFakeRuntimeClient()
 	hub.oauthErr = &APIError{Status: 401, Code: "oauth_reconnect_required", Message: "token expired", Err: ErrOAuthReconnectRequired}
 	orch := NewOrchestrator(hub, nil, func() time.Time { return time.Date(2026, 12, 31, 1, 0, 0, 0, time.UTC) })
-	caller := CallerIdentity{UserID: "emp_a", HubToken: "tok_a"}
+	caller := CallerIdentity{UserID: "emp_a", TenantID: "t1", HubToken: "tok_a"}
 
 	st, err := orch.CreateSession(context.Background(), caller, "kp-mall", false)
 	if err != nil {
@@ -362,7 +362,7 @@ func TestOrchestrator_Scenario1And2_Supersede_RefuseTextConfirm_ExecuteAndRecomm
 	hub := newFakeRuntimeClient()
 	orch := NewOrchestrator(hub, nil, nil)
 	ctx := context.Background()
-	caller := CallerIdentity{UserID: "emp_a", HubToken: "tok_a"}
+	caller := CallerIdentity{UserID: "emp_a", TenantID: "t1", HubToken: "tok_a"}
 
 	st, err := orch.CreateSession(ctx, caller, "kp-mall", false)
 	if err != nil || st.Slot != "candidate" || st.PackVersion != "0.2.1" {
@@ -475,7 +475,7 @@ func TestOrchestrator_DegradedModeFallbackPromptFlow(t *testing.T) {
 	hub := newFakeRuntimeClient()
 	orch := NewOrchestrator(hub, nil, nil)
 	ctx := context.Background()
-	caller := CallerIdentity{UserID: "emp_deg", HubToken: "tok_deg"}
+	caller := CallerIdentity{UserID: "emp_deg", TenantID: "t1", HubToken: "tok_deg"}
 
 	st, err := orch.CreateSession(ctx, caller, "kp-mall", true)
 	if err != nil || !st.Degraded {
@@ -529,8 +529,8 @@ func TestOrchestrator_Disambiguate_RevisionConflict_And_CrossUserIsolation(t *te
 	}
 	orch := NewOrchestrator(hub, nil, nil)
 	ctx := context.Background()
-	userA := CallerIdentity{UserID: "emp_a", HubToken: "tok_a"}
-	userB := CallerIdentity{UserID: "emp_b", HubToken: "tok_b"}
+	userA := CallerIdentity{UserID: "emp_a", TenantID: "t1", HubToken: "tok_a"}
+	userB := CallerIdentity{UserID: "emp_b", TenantID: "t1", HubToken: "tok_b"}
 
 	st, err := orch.CreateSession(ctx, userA, "kp-mall", false)
 	if err != nil {

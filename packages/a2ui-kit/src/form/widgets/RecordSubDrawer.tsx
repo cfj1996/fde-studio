@@ -10,6 +10,7 @@ export interface RecordSubDrawerProps {
   columns: UIRecordColumn[];
   rows: Record<string, unknown>[];
   disabled?: boolean;
+  mobileBottomSheet?: boolean;
   onChange: (nextRows: Record<string, unknown>[]) => void;
   onClose: () => void;
   onQueryValueSet?: (params: ValueSetQueryParams) => Promise<ValueSetQueryResult>;
@@ -68,6 +69,7 @@ export const RecordSubDrawer: React.FC<RecordSubDrawerProps> = ({
   columns,
   rows,
   disabled = false,
+  mobileBottomSheet = false,
   onChange,
   onClose,
   onQueryValueSet,
@@ -92,8 +94,16 @@ export const RecordSubDrawer: React.FC<RecordSubDrawerProps> = ({
   };
 
   return (
-    <div className="a2ui-subdrawer-backdrop" role="dialog" aria-modal="true" aria-label={title}>
+    <div
+      className={`a2ui-subdrawer-backdrop${mobileBottomSheet ? ' is-mobile-sheet' : ''}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+    >
       <div className="a2ui-subdrawer-panel">
+        <div className="a2ui-sheet-handle-bar a2ui-subdrawer-handle" aria-hidden="true">
+          <span className="a2ui-sheet-handle" />
+        </div>
         <div className="a2ui-subdrawer-header">
           <h4>{title}</h4>
           <button type="button" className="a2ui-btn-secondary" onClick={onClose}>

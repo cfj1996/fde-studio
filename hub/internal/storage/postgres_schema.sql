@@ -1169,3 +1169,58 @@ BEGIN
     END IF;
 END $$;
 
+-- =============================================================================
+-- Spec 016: CAP v1.5 Multi-Actor Approval Plans
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS biz_approval_plans (
+    approval_id          TEXT        PRIMARY KEY,
+    tenant_id            TEXT        NOT NULL,
+    env                  TEXT        NOT NULL DEFAULT 'prod',
+    pack_id              TEXT        NOT NULL,
+    pack_version         TEXT        NOT NULL,
+    pack_digest          TEXT        NOT NULL,
+    session_id           TEXT        NOT NULL DEFAULT '',
+    draft_id             TEXT        NOT NULL,
+    draft_revision       BIGINT      NOT NULL,
+    operation_id         TEXT        NOT NULL,
+    initiator_user_id    TEXT        NOT NULL,
+    approver_route       JSONB       NOT NULL DEFAULT '[]'::jsonb,
+    status               TEXT        NOT NULL
+                         CHECK (status IN (
+                             'pending_approval',
+                             'dispatching',
+                             'executed',
+                             'rejected',
+                             'manual_review',
+                             'expired_by_upgrade',
+                             'withdrawn',
+                             'oauth_pending'
+                         )),
+    plan_digest          TEXT        NOT NULL,
+    before_json          JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    proposed_json        JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    diff_json            JSONB       NOT NULL DEFAULT '[]'::jsonb,
+    editable_fields_json JSONB       NOT NULL DEFAULT '[]'::jsonb,
+    decided_by           TEXT        NOT NULL DEFAULT '',
+    decision_reason      TEXT        NOT NULL DEFAULT '',
+    audit_id             TEXT        NOT NULL DEFAULT '',
+    readback_json        JSONB,
+    policy_epoch         BIGINT      NOT NULL DEFAULT 0,
+    used_jti             TEXT        NOT NULL DEFAULT '',
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at           TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_biz_approval_plans_tenant_status
+    ON biz_approval_plans (tenant_id, status, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_biz_approval_plans_tenant_initiator
+    ON biz_approval_plans (tenant_id, initiator_user_id, created_at DESC);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_biz_approval_plans_used_jti
+    ON biz_approval_plans (tenant_id, used_jti)
+    WHERE used_jti <> '';
+
+

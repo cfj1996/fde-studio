@@ -22,8 +22,30 @@ export { RecordSubDrawer } from './form/widgets/RecordSubDrawer';
 export { KpiGridBlock } from './view/KpiGridBlock';
 export { ChoiceCardsBlock } from './view/ChoiceCardsBlock';
 export { DataTableBlock } from './view/DataTableBlock';
+export type { DataTableBlockProps, DataTableQuery } from './view/DataTableBlock';
+export { buildUtf8BomCsv, downloadCsvFile } from './view/tableCsvExport';
 export { DetailCardBlock } from './view/DetailCardBlock';
 export { ChartBlock } from './view/ChartBlock';
 export { StatusTimelineBlock } from './view/StatusTimelineBlock';
 export { A2UIViewRenderer } from './view/A2UIViewRenderer';
 export type { A2UIViewRendererProps } from './view/A2UIViewRenderer';
+
+export { ConfirmDiffCard } from './protocol/ConfirmDiffCard';
+export type {
+  ConfirmDiffCardMode,
+  ConfirmDiffCardProps,
+  ConfirmDiffCardStatus,
+} from './protocol/ConfirmDiffCard';
+export { ExecutionReceiptCard } from './protocol/ExecutionReceiptCard';
+export type { ExecutionReceiptCardProps } from './protocol/ExecutionReceiptCard';
+export { MobileBottomSheet } from './protocol/MobileBottomSheet';
+export type { MobileBottomSheetProps } from './protocol/MobileBottomSheet';
+export { PrefillReviewBadge } from './protocol/PrefillReviewBadge';
+export type { PrefillReviewBadgeProps } from './protocol/PrefillReviewBadge';
+export { AttachmentPrefillTrigger } from './protocol/AttachmentPrefillTrigger';
+export type {
+  AttachmentPrefillTriggerProps,
+  PrefillExtractionResult,
+} from './protocol/AttachmentPrefillTrigger';
+
+export * from './sdk';

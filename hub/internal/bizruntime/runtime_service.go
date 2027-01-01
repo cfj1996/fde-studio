@@ -403,17 +403,33 @@ func (s *RuntimeService) interceptAuthErr(ctx context.Context, tenantID, fdeUser
 }
 
 // RunPackFlow compiles and executes a verified pack's FlowLang .flow DAG using Hub SPI bridges.
-// Write commits remain fail-closed unless an explicit CommitGate is configured.
+// Live upstream permission_keys and CommitGate are enforced on every invocation.
 func (s *RuntimeService) RunPackFlow(
 	ctx context.Context,
 	tenantID, fdeUserID, packID, flowName string,
 	inputs map[string]any,
 	dryRun bool,
 ) (any, error) {
+	return s.RunPackFlowWithOptions(ctx, tenantID, fdeUserID, packID, flowName, inputs, dryRun, FlowRunOptions{})
+}
+
+// RunPackFlowWithOptions compiles and executes a verified pack's FlowLang .flow DAG with live
+// upstream permission checks and a fail-closed HubFlowCommitGate wired into every write commit.
+func (s *RuntimeService) RunPackFlowWithOptions(
+	ctx context.Context,
+	tenantID, fdeUserID, packID, flowName string,
+	inputs map[string]any,
+	dryRun bool,
+	opts FlowRunOptions,
+) (any, error) {
 	if anyBlank(tenantID, fdeUserID, packID, flowName) {
 		return nil, fmt.Errorf("%w: tenant_id, fde_user_id, pack_id, and flow_name are required", ErrInvalidInput)
 	}
 	exec, res, envCfg, err := s.buildExecutorForUser(ctx, tenantID, fdeUserID, packID)
+	if err != nil {
+		return nil, err
+	}
+	engPrincipal, perms, authHeaders, err := s.prepareFlowAuthAndPerms(ctx, exec, tenantID, fdeUserID, packID, flowName, dryRun)
 	if err != nil {
 		return nil, err
 	}
@@ -426,8 +442,17 @@ func (s *RuntimeService) RunPackFlow(
 	if err != nil {
 		return nil, err
 	}
+	commitGate := &HubFlowCommitGate{
+		stores:    s.stores,
+		exec:      exec,
+		principal: engPrincipal,
+		permKeys:  perms,
+		opts:      opts,
+	}
 	flowExec, err := NewFlowLangExecutor(exec.Pack(), FlowLangExecConfig{
 		BaseURL:           envCfg.BaseURL,
+		Headers:           authHeaders,
+		CommitGate:        commitGate,
 		AuditStore:        s.stores.Audits,
 		Capabilities:      capStubs,
 		CapabilityInvoker: invoker,
