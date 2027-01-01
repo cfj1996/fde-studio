@@ -18,6 +18,8 @@ type lexer struct {
 	diags    []Diagnostic
 }
 
+const maxTokens = 200000
+
 func tokenize(filename, src string) ([]Token, []Diagnostic) {
 	l := &lexer{
 		file:     filename,
@@ -31,6 +33,16 @@ func tokenize(filename, src string) ([]Token, []Diagnostic) {
 		tok := l.nextToken()
 		tokens = append(tokens, tok)
 		if tok.Kind == TokEOF {
+			break
+		}
+		if len(tokens) >= maxTokens {
+			l.diags = append(l.diags, newErrorDiag(
+				CodeBudgetExceeded,
+				tok.Span,
+				fmt.Sprintf("source exceeds maximum token limit (%d)", maxTokens),
+				"split large source into smaller files",
+			))
+			tokens = append(tokens, Token{Kind: TokEOF, Span: tok.Span})
 			break
 		}
 	}

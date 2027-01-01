@@ -4,6 +4,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
+use crate::bizpack_studio::flowlang_files::{
+    list_flowlang_files, save_flowlang_file, FlowLangFileEntry, FlowLangFilesSnapshot,
+};
 use crate::bizpack_studio::importers::{import_har_or_curl, import_openapi, import_routes};
 use crate::bizpack_studio::rescan::rescan_evidence;
 use crate::bizpack_studio::secret_vault::LocalSecretVault;
@@ -144,6 +147,20 @@ pub fn bizpack_upload_to_hub(
         auto_deploy.unwrap_or(false),
         release_notes.as_deref(),
     )
+}
+
+#[tauri::command]
+pub fn bizpack_list_flowlang_files(pack_dir: String) -> Result<FlowLangFilesSnapshot, String> {
+    list_flowlang_files(Path::new(&pack_dir))
+}
+
+#[tauri::command]
+pub fn bizpack_save_flowlang_file(
+    pack_dir: String,
+    rel_path: String,
+    content: String,
+) -> Result<FlowLangFileEntry, String> {
+    save_flowlang_file(Path::new(&pack_dir), &rel_path, &content)
 }
 
 /// Posts raw `.fdepack` bytes (`application/octet-stream` + `Authorization: Bearer`)

@@ -126,6 +126,7 @@ type runtimeHarness struct {
 	runtime *RuntimeService
 	kp      *runtimeTestKPServer
 	authSrv *mockauth.Server
+	priv    ed25519.PrivateKey
 }
 
 func newRuntimeTestHarness(t *testing.T, customAudit AuditStore) *runtimeHarness {
@@ -249,7 +250,7 @@ func newRuntimeTestHarness(t *testing.T, customAudit AuditStore) *runtimeHarness
 	if err != nil {
 		t.Fatalf("NewRuntimeService: %v", err)
 	}
-	return &runtimeHarness{stores: stores, packs: packs, oauth: oauth, runtime: rt, kp: kp, authSrv: authSrv}
+	return &runtimeHarness{stores: stores, packs: packs, oauth: oauth, runtime: rt, kp: kp, authSrv: authSrv, priv: priv}
 }
 
 func approveMockAuthorize(t *testing.T, authURL, username string) (code, state, iss string) {

@@ -45,6 +45,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runPlan(args[1:], stdout, stderr)
 	case "eval":
 		return runEval(args[1:], stdout, stderr)
+	case "fmt":
+		return runFmt(args[1:], stdin, stdout, stderr)
+	case "import":
+		return runImport(args[1:], stdin, stdout, stderr)
 	case "protocol":
 		return runProtocol(stdin, stdout, stderr)
 	case "-h", "--help", "help":
@@ -63,6 +67,8 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  check [--json] [--require-docs] [--extern-funcs manifest.json] <file.api|file.flow>")
 	fmt.Fprintln(w, "  plan [--require-docs] [--extern-funcs manifest.json] <file.flow>")
 	fmt.Fprintln(w, "  eval --expr <expr> [--env JSON] [--vars JSON] [--expected TYPE]")
+	fmt.Fprintln(w, "  fmt [-w] [--check] [file...]")
+	fmt.Fprintln(w, "  import --format <openapi|har|curl> [--module NAME] [--out FILE] [input-file]")
 	fmt.Fprintln(w, "  protocol                                               Read ProtocolRequest JSON from stdin")
 }
 

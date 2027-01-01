@@ -1,19 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, PowerOff, Server } from 'lucide-react';
-import {
-  createBizRuntimeClient,
-  type BizRuntimeClient,
-} from './api/bizRuntimeClient';
-import {
-  createControlClient,
-  type ControlPlaneClient,
-} from './api/controlClient';
+import { createBizRuntimeClient, type BizRuntimeClient } from './api/bizRuntimeClient';
+import { createControlClient, type ControlPlaneClient } from './api/controlClient';
 import type { HubStatusSummaryDTO } from './api/types';
 import {
-  HubSidebarNav,
-  HubWorkspaceContent,
-  readHubTabFromHash,
-  type WorkspaceTab,
+  HubSidebarNav, HubWorkspaceContent, readHubTabFromHash, type WorkspaceTab,
 } from './components/HubTabRouter';
 import { EnvBadge } from './components/StatusBadges';
 import { LanguageSwitcher, useI18n } from './i18n';
@@ -136,6 +127,8 @@ export function App({
 
   const [status, setStatus] = useState<HubStatusSummaryDTO | null>(null);
   const [mode, setMode] = useState<'live' | 'demo'>(client.getMode());
+  const [pendingReleaseCount, setPendingReleaseCount] = useState(0);
+  const showModeSwitcher = import.meta.env.DEV || import.meta.env.MODE === 'test';
 
   useEffect(() => {
     if (injectedBizClient) return;
@@ -144,6 +137,15 @@ export function App({
       accessToken: authToken === 'bypass' ? null : authToken,
     });
   }, [bizClient, injectedBizClient, mode, authToken]);
+
+  const refreshPendingReleases = useCallback(async () => {
+    try {
+      const list = await bizClient.listReleaseRequests({ status: 'pending_review' });
+      setPendingReleaseCount(list.length);
+    } catch {
+      // Keep previous pending badge count if transient error occurs
+    }
+  }, [bizClient]);
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -158,6 +160,12 @@ export function App({
   useEffect(() => {
     void refreshStatus();
   }, [refreshStatus]);
+
+  useEffect(() => {
+    if (!requireLogin || authToken || isDemoSession) {
+      void refreshPendingReleases();
+    }
+  }, [requireLogin, authToken, isDemoSession, mode, refreshPendingReleases]);
 
   const handleToggleConnectionMode = () => {
     const next = mode === 'demo' ? 'live' : 'demo';
@@ -195,15 +203,8 @@ export function App({
       cancelled = true;
     };
   }, [
-    client,
-    requireLogin,
-    inviteParams,
-    inviteDismissed,
-    regParams,
-    regDismissed,
-    resetParams,
-    resetDismissed,
-    showRegister,
+    client, requireLogin, inviteParams, inviteDismissed,
+    regParams, regDismissed, resetParams, resetDismissed, showRegister,
   ]);
 
   if (resetParams && !resetDismissed) {
@@ -292,7 +293,12 @@ export function App({
           </div>
         </div>
 
-        <HubSidebarNav activeTab={activeTab} status={status} onSelectTab={setActiveTab} />
+        <HubSidebarNav
+          activeTab={activeTab}
+          status={status}
+          pendingReleaseCount={pendingReleaseCount}
+          onSelectTab={setActiveTab}
+        />
 
         <div className="sidebar-footer">
           <div>
@@ -355,9 +361,11 @@ export function App({
             <span className="badge badge-neutral" data-testid="topbar-connection-mode">
               {mode === 'live' ? t('app.topbar.apiLive') : t('app.topbar.apiDemo')}
             </span>
-            <button type="button" className="btn btn-sm" onClick={handleToggleConnectionMode}>
-              {mode === 'demo' ? t('app.topbar.switchToLive') : t('app.topbar.switchToDemo')}
-            </button>
+            {showModeSwitcher && (
+              <button type="button" className="btn btn-sm" onClick={handleToggleConnectionMode}>
+                {mode === 'demo' ? t('app.topbar.switchToLive') : t('app.topbar.switchToDemo')}
+              </button>
+            )}
           </div>
         </header>
 
@@ -368,6 +376,7 @@ export function App({
           authToken={authToken}
           mode={mode}
           onDataMutated={refreshStatus}
+          onReleasesChanged={() => void refreshPendingReleases()}
         />
       </div>
     </div>

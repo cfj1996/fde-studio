@@ -24,6 +24,7 @@ const ALLOWED_ACTION_KINDS = new Set<StudioAiActionKind>([
   'propose_rule',
   'upsert_ui_section',
   'upsert_ui_view',
+  'propose_flowlang_diff',
   'open_import',
   'run_validation',
 ]);
@@ -54,7 +55,7 @@ const SYSTEM_PROMPT = `你是 FDE Studio 全能研发 Agent。你不仅能梳理
   "reply": "给用户的简洁中文回复",
   "actions": [
     {
-      "kind": "upsert_environment | set_env_vars | attach_material | upsert_mcp_server | update_scope | create_object | propose_rule | upsert_ui_section | upsert_ui_view | open_import | run_validation",
+      "kind": "upsert_environment | set_env_vars | attach_material | upsert_mcp_server | update_scope | create_object | propose_rule | upsert_ui_section | upsert_ui_view | propose_flowlang_diff | open_import | run_validation",
       "title": "卡片短标题",
       "summary": "变更摘要",
       "payload": { ... }
@@ -72,6 +73,7 @@ const SYSTEM_PROMPT = `你是 FDE Studio 全能研发 Agent。你不仅能梳理
 - propose_rule: { "operationId": "mall.product.set_level_price", "expr": "input.vip_price <= current.price", "message": "VIP价不能高于原价" }
 - upsert_ui_section: { "id": "ui.order.create", "forOperation": "mall.order.create", "title": "新建订单", "preferredSurface": "hosted_view", "overrides": { "fields": { "items": { "widget": "record_list" } } } }
 - upsert_ui_view: { "id": "ui.sales.overview", "forOperation": "mall.sales.summary", "title": "销售概览", "preferredSurface": "side_panel", "blocks": [{ "id": "trend", "type": "chart", "chart_type": "line" }] }
+- propose_flowlang_diff: { "path": "flows/orders.flow", "content": "import mall from \"./mall.api\"\\n...", "summary": "新增订单聚合编排" }
 - open_import: { "hint": "打开 OpenAPI / HAR / curl 导入器" }
 - run_validation: { "check": "validate|rescan" }`;
 

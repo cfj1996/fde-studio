@@ -36,16 +36,24 @@ async function clickAsyncButtonByText(text: string | RegExp, root: HTMLElement =
 
 describe('BizRuntimeClient — frozen /control/v2/bizruntime/* live contract', () => {
   it('issues exact REST routes with Bearer token and parses error envelopes', async () => {
-    const calls: Array<{ url: string; method: string; auth?: string }> = [];
+    const calls: Array<{ url: string; method: string; auth?: string; body?: string }> = [];
     const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const headers = (init?.headers ?? {}) as Record<string, string>;
-      calls.push({ url, method: init?.method ?? 'GET', auth: headers.Authorization });
+      calls.push({
+        url,
+        method: init?.method ?? 'GET',
+        auth: headers.Authorization,
+        body: typeof init?.body === 'string' ? init.body : undefined,
+      });
 
       if (url.endsWith('/packs')) return new Response(JSON.stringify({ items: [] }), { status: 200 });
       if (url.includes('/diff?')) {
         return new Response(
-          JSON.stringify({ pack_id: 'kp-mall', from_version: '0.1.0', to_version: '0.2.0', changes: [] }),
+          JSON.stringify({
+            pack_id: 'kp-mall', from_version: '0.1.0', to_version: '0.2.0',
+            changes: [], highest_risk: 'low', high_risk_count: 0, breaking_count: 0,
+          }),
           { status: 200 },
         );
       }
@@ -54,6 +62,27 @@ describe('BizRuntimeClient — frozen /control/v2/bizruntime/* live contract', (
           JSON.stringify({ error: { code: 'manual_token_forbidden', message: '生产环境禁止手填 token' } }),
           { status: 400 },
         );
+      }
+      if (url.includes('/release-requests') && init?.method === 'GET') {
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }
+      if (url.endsWith('/release-requests') && init?.method === 'POST') {
+        return new Response(JSON.stringify({ release_request: { id: 'rel_1', status: 'pending_review' } }), { status: 201 });
+      }
+      if (url.endsWith('/approve')) {
+        return new Response(JSON.stringify({ release_request: { id: 'rel_1', status: 'active' }, release: { active_version: '0.2.0' } }), { status: 200 });
+      }
+      if (url.endsWith('/reject')) {
+        return new Response(JSON.stringify({ release_request: { id: 'rel_1', status: 'rejected' } }), { status: 200 });
+      }
+      if (url.endsWith('/revoke')) {
+        return new Response(JSON.stringify({ version: { pack_id: 'kp-mall', version: '0.2.0', status: 'revoked' } }), { status: 200 });
+      }
+      if (url.includes('/release-audit')) {
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }
+      if (url.endsWith('/envs/prod/rollback')) {
+        return new Response(JSON.stringify({ release: { env_id: 'prod', active_version: '0.0.9' } }), { status: 200 });
       }
       if (url.includes('/audit')) {
         return new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 });
@@ -72,6 +101,13 @@ describe('BizRuntimeClient — frozen /control/v2/bizruntime/* live contract', (
     await client.diffVersions('kp-mall', '0.1.0', '0.2.0');
     await client.deleteKillSwitch('kp-mall', 'op_write');
     await client.queryAudit({ pack_id: 'kp-mall', fde_user_id: 'fde_alice', kind: 'WRITE_INTENT' });
+    await client.listReleaseRequests({ status: 'pending_review' });
+    await client.createReleaseRequest({ pack_id: 'kp-mall', version: '0.2.0', env_id: 'prod', release_notes: 'ready' });
+    await client.approveReleaseRequest('rel_1', { decision_note: 'ok', confirm_high_risk: true });
+    await client.rejectReleaseRequest('rel_1', { decision_note: 'needs fix' });
+    await client.revokePackVersion('kp-mall', '0.2.0', 'security flaw');
+    await client.listReleaseAudit('kp-mall');
+    await client.rollbackPackEnv('kp-mall', 'prod', '0.0.9');
 
     const rejected = client.saveProdEnv('kp-mall', {
       base_url: 'https://mall.example.com',
@@ -88,8 +124,17 @@ describe('BizRuntimeClient — frozen /control/v2/bizruntime/* live contract', (
       'GET /hub/api/control/v2/bizruntime/packs/kp-mall/diff?from=0.1.0&to=0.2.0',
       'DELETE /hub/api/control/v2/bizruntime/kill-switches?pack_id=kp-mall&op_id=op_write',
       'GET /hub/api/control/v2/bizruntime/audit?pack_id=kp-mall&fde_user_id=fde_alice&kind=WRITE_INTENT',
+      'GET /hub/api/control/v2/bizruntime/release-requests?status=pending_review',
+      'POST /hub/api/control/v2/bizruntime/release-requests',
+      'POST /hub/api/control/v2/bizruntime/release-requests/rel_1/approve',
+      'POST /hub/api/control/v2/bizruntime/release-requests/rel_1/reject',
+      'POST /hub/api/control/v2/bizruntime/packs/kp-mall/versions/0.2.0/revoke',
+      'GET /hub/api/control/v2/bizruntime/release-audit?pack_id=kp-mall',
+      'POST /hub/api/control/v2/bizruntime/packs/kp-mall/envs/prod/rollback',
       'PUT /hub/api/control/v2/bizruntime/packs/kp-mall/env',
     ]);
+    const rollbackCall = calls.find((c) => c.url.endsWith('/envs/prod/rollback'));
+    expect(JSON.parse(rollbackCall?.body ?? '{}')).toEqual({ target_version: '0.0.9' });
     expect(calls.every((c) => c.auth === 'Bearer jwt-admin-123')).toBe(true);
   });
 });
@@ -125,14 +170,17 @@ describe('BizPacksPage — upload, candidate modal, diff drawer, promote & rollb
     expect(screen.getByText('set_member_tier_prices')).toBeInTheDocument();
   }, 15000);
 
-  it('assigns candidate testers, promotes candidate to prod, and rolls back via Popconfirm', async () => {
+  // Security upgrade: insecure "一键转正" direct-promote bypass removed; candidate promotion now
+  // routes through governed Release Approval (pending_review + SoD + Pre-Flight High-Risk Diff).
+  it('assigns candidate testers, submits governed prod review (no一键转正 bypass), and rolls back via Popconfirm', async () => {
     const client = createBizRuntimeClient({ mode: 'demo' });
     const assignSpy = vi.spyOn(client, 'assignCandidate');
-    const promoteSpy = vi.spyOn(client, 'promoteCandidate');
+    const submitReviewSpy = vi.spyOn(client, 'createReleaseRequest');
     const rollbackSpy = vi.spyOn(client, 'rollbackProd');
 
     renderWithAntd(<BizPacksPage client={client} />);
     expect(await screen.findByText('kp-mall')).toBeInTheDocument();
+    expect(screen.queryByText('一键转正')).toBeNull();
 
     clickButtonByText('指定灰度');
     const candModal = (await screen.findByText(/指定候选版本与验收账号：kp-mall/)).closest('.ant-modal') as HTMLElement;
@@ -141,15 +189,19 @@ describe('BizPacksPage — upload, candidate modal, diff drawer, promote & rollb
       expect(assignSpy).toHaveBeenCalledWith('kp-mall', expect.objectContaining({ version: '0.2.0' })),
     );
 
-    clickButtonByText('一键转正');
-    await clickAsyncButtonByText('确认转正');
-    await waitFor(() => expect(promoteSpy).toHaveBeenCalledWith('kp-mall'));
-    expect(await screen.findByText(/kp-mall 已转正至正式版本 0\.2\.0/)).toBeInTheDocument();
+    clickButtonByText('提交生产审核');
+    await clickAsyncButtonByText('确认提审');
+    await waitFor(() =>
+      expect(submitReviewSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ pack_id: 'kp-mall', version: '0.2.0', env_id: 'prod' }),
+      ),
+    );
+    expect(await screen.findByText(/已为 kp-mall@0\.2\.0 创建生产发布审核单/)).toBeInTheDocument();
 
     clickButtonByText('版本回滚');
     await clickAsyncButtonByText('确认回滚');
     await waitFor(() => expect(rollbackSpy).toHaveBeenCalledWith('kp-mall'));
-    expect(await screen.findByText(/kp-mall 已回滚至正式版本 0\.1\.0/)).toBeInTheDocument();
+    expect(await screen.findByText(/kp-mall 已回滚至正式版本 0\.0\.9/)).toBeInTheDocument();
   }, 15000);
 });
 
@@ -263,6 +315,11 @@ describe('App HubTabRouter — navigates unified FDE Hub workspaces', () => {
     const saveEnvBtn = await screen.findByTestId('save-pack-env-btn');
     fireEvent.click(saveEnvBtn);
     expect(await screen.findByText(/已保存 kp-mall \[test\] 环境与认证配置/)).toBeInTheDocument();
+
+    // 发布审核导航及实时待审核徽标
+    expect(await screen.findByTestId('nav-pending-releases-badge')).toHaveTextContent('1');
+    fireEvent.click(within(nav).getByText('发布审核'));
+    expect(await screen.findByText('发布审核与治理')).toBeInTheDocument();
 
     fireEvent.click(within(nav).getByText('熔断与漂移'));
     expect(await screen.findByText('熔断与漂移自动停用（Kill-Switch）')).toBeInTheDocument();

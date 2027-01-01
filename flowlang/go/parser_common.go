@@ -216,6 +216,14 @@ func (p *parser) parseFieldPath() ([]string, Span) {
 }
 
 func (p *parser) parseTypeRef() TypeRef {
+	p.exprDepth++
+	defer func() { p.exprDepth-- }()
+	if p.exprDepth > maxParseRecursionDepth {
+		tok := p.cur()
+		p.addErr(CodeBudgetExceeded, tok.Span, "type nesting exceeds parser limit", "simplify nested type definitions")
+		p.skipTypeOverflow()
+		return TypeRef{Kind: "named", Name: "any", Span: tok.Span}
+	}
 	p.skipSep()
 	tok := p.cur()
 	var tr TypeRef
@@ -249,6 +257,44 @@ func (p *parser) parseTypeRef() TypeRef {
 	return tr
 }
 
+func (p *parser) skipTypeOverflow() {
+	angleDepth := 0
+	braceDepth := 0
+	for p.cur().Kind != TokEOF {
+		k := p.cur().Kind
+		if k == TokLt {
+			angleDepth++
+			p.advance()
+			continue
+		}
+		if k == TokLBrace {
+			braceDepth++
+			p.advance()
+			continue
+		}
+		if k == TokGt {
+			if angleDepth == 0 {
+				return
+			}
+			angleDepth--
+			p.advance()
+			continue
+		}
+		if k == TokRBrace {
+			if braceDepth == 0 {
+				return
+			}
+			braceDepth--
+			p.advance()
+			continue
+		}
+		if angleDepth == 0 && braceDepth == 0 && (k == TokNewline || k == TokSemi || k == TokComma) {
+			return
+		}
+		p.advance()
+	}
+}
+
 func (p *parser) ensureProgress(startPos int) {
 	if p.pos == startPos && p.cur().Kind != TokEOF {
 		p.advance()
@@ -256,6 +302,14 @@ func (p *parser) ensureProgress(startPos int) {
 }
 
 func (p *parser) parseInlineObjectTypeRef() TypeRef {
+	p.exprDepth++
+	defer func() { p.exprDepth-- }()
+	if p.exprDepth > maxParseRecursionDepth {
+		tok := p.cur()
+		p.addErr(CodeBudgetExceeded, tok.Span, "inline object type nesting exceeds parser limit", "simplify nested object types")
+		p.skipTypeOverflow()
+		return TypeRef{Kind: "object", Span: tok.Span}
+	}
 	start := p.advance() // '{'
 	var fields []FieldDecl
 	p.skipSep()
@@ -320,3 +374,70 @@ func spanOf(e Expr, fallback Span) Span {
 	}
 	return e.GetSpan()
 }
+
+func isFlowStmtSyncKeyword(k TokenKind) bool {
+	switch k {
+	case TokInputs, TokFetch, TokParallel, TokLet, TokView, TokRules,
+		TokReturn, TokOutput, TokCommit, TokEndpoint, TokType, TokFlow, TokFn:
+		return true
+	default:
+		return false
+	}
+}
+
+func (p *parser) syncToTopAPI() {
+	for p.cur().Kind != TokEOF {
+		switch p.cur().Kind {
+		case TokSemi, TokRBrace:
+			p.advance()
+			return
+		case TokConnector, TokType, TokEndpoint, TokDocComment, TokAt:
+			return
+		default:
+			p.advance()
+		}
+	}
+}
+
+func (p *parser) syncToTopFlow() {
+	for p.cur().Kind != TokEOF {
+		switch p.cur().Kind {
+		case TokSemi, TokRBrace:
+			p.advance()
+			return
+		case TokImport, TokType, TokFn, TokFlow, TokDocComment, TokAt:
+			return
+		default:
+			p.advance()
+		}
+	}
+}
+
+func (p *parser) syncToFlowStmt() {
+	for p.cur().Kind != TokEOF {
+		k := p.cur().Kind
+		if k == TokSemi {
+			p.advance()
+			return
+		}
+		if k == TokRBrace || k == TokDocComment || k == TokAt || isFlowStmtSyncKeyword(k) {
+			return
+		}
+		p.advance()
+	}
+}
+
+func (p *parser) syncToLineOrBlockEnd() {
+	for p.cur().Kind != TokEOF {
+		k := p.cur().Kind
+		if k == TokNewline || k == TokSemi {
+			p.advance()
+			return
+		}
+		if k == TokRBrace || isFlowStmtSyncKeyword(k) {
+			return
+		}
+		p.advance()
+	}
+}
+

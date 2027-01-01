@@ -11,6 +11,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 )
@@ -58,6 +59,7 @@ func VerifyAndLoadArchive(
 	if err != nil {
 		return nil, err
 	}
+	remaining -= int64(len(bundleBytes))
 
 	if err := verifyOuterDigests(att, bundleBytes, manifestBytes); err != nil {
 		return nil, err
@@ -71,6 +73,10 @@ func VerifyAndLoadArchive(
 	var pack Pack
 	if err := decodeStrictJSON(bundleBytes, &pack, true); err != nil {
 		return nil, fmt.Errorf("bizpack: decode bundle.jcs.json: %w", err)
+	}
+
+	if err := verifyAndLoadFlowLangEntries(entries, manifest.FlowLangDigests, &pack, remaining); err != nil {
+		return nil, err
 	}
 
 	digests, features, err := verifyPackConsistency(&pack, manifest, att, sha256Digest(bundleBytes))
@@ -104,7 +110,7 @@ func indexArchiveEntries(data []byte) (map[string]*zip.File, error) {
 		return nil, fmt.Errorf("bizpack: invalid zip archive: %w", err)
 	}
 
-	entries := make(map[string]*zip.File, 4)
+	entries := make(map[string]*zip.File, len(zr.File))
 	for _, f := range zr.File {
 		if err := validateArchiveEntry(f); err != nil {
 			return nil, err
@@ -113,9 +119,6 @@ func indexArchiveEntries(data []byte) (map[string]*zip.File, error) {
 			return nil, fmt.Errorf("bizpack: duplicate archive entry %q", f.Name)
 		}
 		entries[f.Name] = f
-	}
-	if len(zr.File) != 4 || len(entries) != 4 {
-		return nil, fmt.Errorf("bizpack: archive must contain exact 4 entries (got %d)", len(zr.File))
 	}
 	for _, required := range []string{
 		archiveFileAttestation,
@@ -132,8 +135,7 @@ func indexArchiveEntries(data []byte) (map[string]*zip.File, error) {
 
 func validateArchiveEntry(f *zip.File) error {
 	name := f.Name
-	if name == "" || strings.HasPrefix(name, "/") || strings.ContainsAny(name, `\:`+"\x00") ||
-		strings.Contains(name, "..") || strings.Contains(name, "/") {
+	if name == "" || strings.HasPrefix(name, "/") || strings.ContainsAny(name, `\:`+"\x00") || strings.Contains(name, "..") {
 		return fmt.Errorf("bizpack: unsafe archive entry path %q", name)
 	}
 	if !isAllowedArchiveEntry(name) {
@@ -150,8 +152,76 @@ func isAllowedArchiveEntry(name string) bool {
 	case archiveFileAttestation, archiveFileSignature, archiveFileBundle, archiveFileManifest:
 		return true
 	default:
-		return false
+		return isFlowLangArchiveEntry(name)
 	}
+}
+
+func isFlowLangArchiveEntry(name string) bool {
+	return validateFlowLangRelPath(name, "apis/", ".api") == nil ||
+		validateFlowLangRelPath(name, "flows/", ".flow") == nil
+}
+
+func verifyAndLoadFlowLangEntries(
+	entries map[string]*zip.File,
+	manifestDigests map[string]string,
+	pack *Pack,
+	remaining int64,
+) error {
+	var flowNames []string
+	for name := range entries {
+		if isFlowLangArchiveEntry(name) {
+			flowNames = append(flowNames, name)
+		}
+	}
+	sort.Strings(flowNames)
+
+	if len(flowNames) != len(manifestDigests) {
+		return fmt.Errorf("bizpack: FlowLang entry count mismatch (zip=%d manifest=%d)",
+			len(flowNames), len(manifestDigests))
+	}
+	if len(flowNames) == 0 {
+		if len(pack.APIFiles) > 0 || len(pack.FlowFiles) > 0 {
+			return errors.New("bizpack: bundle.jcs.json declares FlowLang files missing from archive")
+		}
+		return nil
+	}
+
+	verifiedAPIs := make(map[string]string)
+	verifiedFlows := make(map[string]string)
+	for _, name := range flowNames {
+		expectedDigest, ok := manifestDigests[name]
+		if !ok {
+			return fmt.Errorf("bizpack: archive FlowLang entry %q missing from manifest.json", name)
+		}
+		raw, err := readBoundedZipEntry(entries[name], remaining)
+		if err != nil {
+			return err
+		}
+		remaining -= int64(len(raw))
+		actualDigest := sha256Digest(raw)
+		if !digestEqual(actualDigest, expectedDigest) {
+			return fmt.Errorf("bizpack: FlowLang entry %q digest mismatch (actual %s, manifest %s)",
+				name, actualDigest, expectedDigest)
+		}
+		content := string(raw)
+		if strings.HasPrefix(name, "apis/") {
+			if existing, ok := pack.APIFiles[name]; !ok || existing != content {
+				return fmt.Errorf("bizpack: FlowLang entry %q does not match bundle.jcs.json", name)
+			}
+			verifiedAPIs[name] = content
+		} else {
+			if existing, ok := pack.FlowFiles[name]; !ok || existing != content {
+				return fmt.Errorf("bizpack: FlowLang entry %q does not match bundle.jcs.json", name)
+			}
+			verifiedFlows[name] = content
+		}
+	}
+	if len(verifiedAPIs) != len(pack.APIFiles) || len(verifiedFlows) != len(pack.FlowFiles) {
+		return errors.New("bizpack: bundle.jcs.json FlowLang files do not match archive entries")
+	}
+	pack.APIFiles = verifiedAPIs
+	pack.FlowFiles = verifiedFlows
+	return nil
 }
 
 func readBoundedZipEntry(f *zip.File, maxBytes int64) ([]byte, error) {

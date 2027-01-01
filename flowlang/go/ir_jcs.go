@@ -1,13 +1,9 @@
 package flowlang
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
-	"sort"
-	"strconv"
 )
 
 // canonicalClosureIR is the comment-free, span-free, cross-language FlowIR closure
@@ -423,73 +419,4 @@ func exprToIR(e Expr) any {
 	default:
 		return nil
 	}
-}
-
-// canonicalizeJCS implements deterministic RFC 8785 JSON Canonicalization Scheme serialization.
-func canonicalizeJCS(raw []byte) ([]byte, error) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
-		return nil, err
-	}
-	var buf bytes.Buffer
-	if err := writeJCSValue(&buf, v); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
-
-func writeJCSValue(buf *bytes.Buffer, v any) error {
-	switch x := v.(type) {
-	case nil:
-		buf.WriteString("null")
-	case bool:
-		if x {
-			buf.WriteString("true")
-		} else {
-			buf.WriteString("false")
-		}
-	case json.Number:
-		buf.WriteString(x.String())
-	case string:
-		b, err := json.Marshal(x)
-		if err != nil {
-			return err
-		}
-		buf.Write(b)
-	case []any:
-		buf.WriteByte('[')
-		for i, elem := range x {
-			if i > 0 {
-				buf.WriteByte(',')
-			}
-			if err := writeJCSValue(buf, elem); err != nil {
-				return err
-			}
-		}
-		buf.WriteByte(']')
-	case map[string]any:
-		keys := make([]string, 0, len(x))
-		for k := range x {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		buf.WriteByte('{')
-		for i, k := range keys {
-			if i > 0 {
-				buf.WriteByte(',')
-			}
-			kb, _ := json.Marshal(k)
-			buf.Write(kb)
-			buf.WriteByte(':')
-			if err := writeJCSValue(buf, x[k]); err != nil {
-				return err
-			}
-		}
-		buf.WriteByte('}')
-	default:
-		buf.WriteString(strconv.Quote(fmt.Sprint(x)))
-	}
-	return nil
 }

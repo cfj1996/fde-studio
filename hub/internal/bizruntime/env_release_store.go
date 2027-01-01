@@ -108,27 +108,14 @@ func (m *MemoryStore) ListPackEnvReleases(_ context.Context, tenantID, packID st
 // --- PostgresStore implementation of ListVersionSummaries (ZERO archive_bytes) & MultiEnvStore ---
 
 func (s *PostgresStore) ListVersionSummaries(ctx context.Context, tenantID, packID string) ([]PackVersionSummary, error) {
-	var (
-		rows pgx.Rows
-		err  error
-	)
-	if packID == "" {
-		rows, err = s.pool.Query(ctx, `
-			SELECT pack_id, version, bundle_sha256, security_epoch,
-			       uploaded_by, uploaded_at, COALESCE(release_notes, ''), COALESCE(prerelease, FALSE)
-			  FROM biz_pack_versions
-			 WHERE tenant_id = $1
-			 ORDER BY uploaded_at DESC, version DESC
-		`, tenantID)
-	} else {
-		rows, err = s.pool.Query(ctx, `
-			SELECT pack_id, version, bundle_sha256, security_epoch,
-			       uploaded_by, uploaded_at, COALESCE(release_notes, ''), COALESCE(prerelease, FALSE)
-			  FROM biz_pack_versions
-			 WHERE tenant_id = $1 AND pack_id = $2
-			 ORDER BY uploaded_at DESC, version DESC
-		`, tenantID, packID)
-	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT pack_id, version, bundle_sha256, security_epoch,
+		       uploaded_by, uploaded_at, COALESCE(release_notes, ''), COALESCE(prerelease, FALSE),
+		       COALESCE(status, 'uploaded'), revoked_at, COALESCE(revoked_by, ''), COALESCE(revoked_reason, '')
+		  FROM biz_pack_versions
+		 WHERE tenant_id = $1 AND ($2 = '' OR pack_id = $2)
+		 ORDER BY uploaded_at DESC, version DESC
+	`, tenantID, packID)
 	if err != nil {
 		return nil, fmt.Errorf("bizruntime: list biz_pack_versions summaries: %w", err)
 	}
@@ -140,9 +127,11 @@ func (s *PostgresStore) ListVersionSummaries(ctx context.Context, tenantID, pack
 		if err := rows.Scan(
 			&item.PackID, &item.Version, &item.BundleSHA256, &item.SecurityEpoch,
 			&item.UploadedBy, &item.UploadedAt, &item.ReleaseNotes, &item.Prerelease,
+			&item.Status, &item.RevokedAt, &item.RevokedBy, &item.RevokedReason,
 		); err != nil {
 			return nil, fmt.Errorf("bizruntime: scan version summary: %w", err)
 		}
+		item.Status = normalizeVersionStatus(item.Status)
 		if !item.Prerelease {
 			item.Prerelease = IsPrerelease(item.Version)
 		}

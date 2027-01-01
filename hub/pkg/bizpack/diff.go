@@ -11,15 +11,81 @@ const (
 	diffActionAdded    = "added"
 	diffActionModified = "modified"
 	diffActionRemoved  = "removed"
+
+	RiskLevelLow    = "low"
+	RiskLevelMedium = "medium"
+	RiskLevelHigh   = "high"
 )
 
 // DiffChange describes a single resource-level change between two Pack versions.
 type DiffChange struct {
-	Kind     string `json:"kind"`
-	ID       string `json:"id"`
-	Action   string `json:"action"` // added | modified | removed
-	Breaking bool   `json:"breaking"`
-	Reason   string `json:"reason"`
+	Kind      string `json:"kind"`
+	ID        string `json:"id"`
+	Action    string `json:"action"` // added | modified | removed
+	Breaking  bool   `json:"breaking"`
+	RiskLevel string `json:"risk_level,omitempty"` // high | medium | low
+	Reason    string `json:"reason"`
+}
+
+// DiffReport summarizes semantic changes and aggregate risk metrics between two Pack versions.
+type DiffReport struct {
+	Changes       []DiffChange `json:"changes"`
+	BreakingCount int          `json:"breaking_count"`
+	HighRiskCount int          `json:"high_risk_count"`
+	HighestRisk   string       `json:"highest_risk,omitempty"`
+}
+
+// BuildDiffReport computes aggregate risk metrics from a list of DiffChange items.
+func BuildDiffReport(changes []DiffChange) DiffReport {
+	out := make([]DiffChange, len(changes))
+	copy(out, changes)
+	rep := DiffReport{
+		Changes:     out,
+		HighestRisk: RiskLevelLow,
+	}
+	for i := range rep.Changes {
+		if rep.Changes[i].Breaking {
+			rep.BreakingCount++
+			rep.Changes[i].RiskLevel = RiskLevelHigh
+		}
+		if rep.Changes[i].RiskLevel == "" {
+			rep.Changes[i].RiskLevel = defaultRiskForKind(rep.Changes[i].Kind)
+		}
+		if rep.Changes[i].RiskLevel == RiskLevelHigh {
+			rep.HighRiskCount++
+		}
+		if riskRank(rep.Changes[i].RiskLevel) > riskRank(rep.HighestRisk) {
+			rep.HighestRisk = rep.Changes[i].RiskLevel
+		}
+	}
+	return rep
+}
+
+// DiffWithReport compares oldPack and newPack and returns both changes and aggregate risk report.
+func DiffWithReport(oldPack, newPack *Pack) DiffReport {
+	return BuildDiffReport(Diff(oldPack, newPack))
+}
+
+func riskRank(level string) int {
+	switch level {
+	case RiskLevelHigh:
+		return 3
+	case RiskLevelMedium:
+		return 2
+	case RiskLevelLow:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func defaultRiskForKind(kind string) string {
+	switch kind {
+	case KindUISection, KindEvidence, KindConflict, KindPack:
+		return RiskLevelLow
+	default:
+		return RiskLevelMedium
+	}
 }
 
 // Diff compares oldPack and newPack without mutating either pack and returns a
@@ -34,16 +100,16 @@ func Diff(oldPack, newPack *Pack) []DiffChange {
 
 	var changes []DiffChange
 	diffManifest(oldPack == nil, newPack == nil, oldN.Manifest, newN.Manifest, &changes)
-	diffResourceSlice(KindShared, oldN.Shared, newN.Shared, func(v Shared) string { return v.ID }, true, classifySharedModify, &changes)
-	diffResourceSlice(KindRequest, oldN.Requests, newN.Requests, func(v Request) string { return v.ID }, true, classifyRequestModify, &changes)
-	diffResourceSlice(KindUploadChannel, oldN.UploadChannels, newN.UploadChannels, func(v UploadChannel) string { return v.ID }, true, classifyUploadChannelModify, &changes)
-	diffResourceSlice(KindValueSet, oldN.ValueSets, newN.ValueSets, func(v ValueSet) string { return v.ID }, true, classifyValueSetModify, &changes)
-	diffResourceSlice(KindObject, oldN.Objects, newN.Objects, func(v Object) string { return v.ID }, true, classifyObjectModify, &changes)
-	diffResourceSlice(KindMapping, oldN.Mappings, newN.Mappings, func(v Mapping) string { return v.ID }, true, classifyMappingModify, &changes)
-	diffResourceSlice(KindOperation, oldN.Operations, newN.Operations, func(v Operation) string { return v.ID }, true, classifyOperationModify, &changes)
-	diffResourceSlice(KindUISection, oldN.UISections, newN.UISections, func(v UISection) string { return v.ID }, false, classifyUISectionModify, &changes)
-	diffResourceSlice(KindEvidence, oldN.Evidence, newN.Evidence, func(v Evidence) string { return v.ID }, false, classifyEvidenceModify, &changes)
-	diffResourceSlice(KindConflict, oldN.Conflicts, newN.Conflicts, func(v Conflict) string { return v.ID }, false, classifyConflictModify, &changes)
+	diffResourceSlice(KindShared, oldN.Shared, newN.Shared, func(v Shared) string { return v.ID }, true, nil, classifySharedModifyRisk, &changes)
+	diffResourceSlice(KindRequest, oldN.Requests, newN.Requests, func(v Request) string { return v.ID }, true, nil, wrapModifyClassifier(KindRequest, classifyRequestModify), &changes)
+	diffResourceSlice(KindUploadChannel, oldN.UploadChannels, newN.UploadChannels, func(v UploadChannel) string { return v.ID }, true, nil, wrapModifyClassifier(KindUploadChannel, classifyUploadChannelModify), &changes)
+	diffResourceSlice(KindValueSet, oldN.ValueSets, newN.ValueSets, func(v ValueSet) string { return v.ID }, true, nil, wrapModifyClassifier(KindValueSet, classifyValueSetModify), &changes)
+	diffResourceSlice(KindObject, oldN.Objects, newN.Objects, func(v Object) string { return v.ID }, true, nil, wrapModifyClassifier(KindObject, classifyObjectModify), &changes)
+	diffResourceSlice(KindMapping, oldN.Mappings, newN.Mappings, func(v Mapping) string { return v.ID }, true, nil, wrapModifyClassifier(KindMapping, classifyMappingModify), &changes)
+	diffResourceSlice(KindOperation, oldN.Operations, newN.Operations, func(v Operation) string { return v.ID }, true, classifyOperationAdd, classifyOperationModifyRisk, &changes)
+	diffResourceSlice(KindUISection, oldN.UISections, newN.UISections, func(v UISection) string { return v.ID }, false, nil, wrapModifyClassifier(KindUISection, classifyUISectionModify), &changes)
+	diffResourceSlice(KindEvidence, oldN.Evidence, newN.Evidence, func(v Evidence) string { return v.ID }, false, nil, wrapModifyClassifier(KindEvidence, classifyEvidenceModify), &changes)
+	diffResourceSlice(KindConflict, oldN.Conflicts, newN.Conflicts, func(v Conflict) string { return v.ID }, false, nil, wrapModifyClassifier(KindConflict, classifyConflictModify), &changes)
 
 	sort.Slice(changes, func(i, j int) bool {
 		if changes[i].Kind != changes[j].Kind {
@@ -77,13 +143,13 @@ func diffManifest(oldNil, newNil bool, oldM, newM Manifest, out *[]DiffChange) {
 	case oldNil && !newNil:
 		if newM.ID != "" {
 			*out = append(*out, DiffChange{
-				Kind: KindPack, ID: newM.ID, Action: diffActionAdded, Breaking: false, Reason: "pack added",
+				Kind: KindPack, ID: newM.ID, Action: diffActionAdded, Breaking: false, RiskLevel: RiskLevelLow, Reason: "pack added",
 			})
 		}
 	case !oldNil && newNil:
 		if oldM.ID != "" {
 			*out = append(*out, DiffChange{
-				Kind: KindPack, ID: oldM.ID, Action: diffActionRemoved, Breaking: true, Reason: "pack removed",
+				Kind: KindPack, ID: oldM.ID, Action: diffActionRemoved, Breaking: true, RiskLevel: RiskLevelHigh, Reason: "pack removed",
 			})
 		}
 	case !canonicalEqual(oldM, newM):
@@ -92,10 +158,31 @@ func diffManifest(oldNil, newNil bool, oldM, newM Manifest, out *[]DiffChange) {
 		if id == "" {
 			id = oldM.ID
 		}
+		risk := RiskLevelLow
+		if breaking {
+			risk = RiskLevelHigh
+		}
 		*out = append(*out, DiffChange{
-			Kind: KindPack, ID: id, Action: diffActionModified, Breaking: breaking, Reason: reason,
+			Kind: KindPack, ID: id, Action: diffActionModified, Breaking: breaking, RiskLevel: risk, Reason: reason,
 		})
 	}
+}
+
+func wrapModifyClassifier[T any](kind string, fn func(oldItem, newItem T) (bool, string)) func(oldItem, newItem T) (bool, string, string) {
+	return func(oldItem, newItem T) (bool, string, string) {
+		breaking, reason := fn(oldItem, newItem)
+		if breaking {
+			return true, RiskLevelHigh, reason
+		}
+		return false, defaultRiskForKind(kind), reason
+	}
+}
+
+func classifyOperationAdd(op Operation) (string, string) {
+	if isHighRiskAddedOperation(op) {
+		return RiskLevelHigh, "operation added: write/commit operation"
+	}
+	return RiskLevelLow, KindOperation + " added"
 }
 
 func diffResourceSlice[T any](
@@ -103,7 +190,8 @@ func diffResourceSlice[T any](
 	oldItems, newItems []T,
 	idFn func(T) string,
 	removeBreaking bool,
-	classifyModify func(oldItem, newItem T) (bool, string),
+	classifyAdd func(newItem T) (string, string),
+	classifyModify func(oldItem, newItem T) (bool, string, string),
 	out *[]DiffChange,
 ) {
 	oldMap := make(map[string]T, len(oldItems))
@@ -126,17 +214,28 @@ func diffResourceSlice[T any](
 		newVal, inNew := newMap[id]
 		switch {
 		case !inOld && inNew:
+			risk, reason := defaultRiskForKind(kind), kind+" added"
+			if classifyAdd != nil {
+				risk, reason = classifyAdd(newVal)
+			}
 			*out = append(*out, DiffChange{
-				Kind: kind, ID: id, Action: diffActionAdded, Breaking: false, Reason: kind + " added",
+				Kind: kind, ID: id, Action: diffActionAdded, Breaking: false, RiskLevel: risk, Reason: reason,
 			})
 		case inOld && !inNew:
+			risk := defaultRiskForKind(kind)
+			if removeBreaking {
+				risk = RiskLevelHigh
+			}
 			*out = append(*out, DiffChange{
-				Kind: kind, ID: id, Action: diffActionRemoved, Breaking: removeBreaking, Reason: kind + " removed",
+				Kind: kind, ID: id, Action: diffActionRemoved, Breaking: removeBreaking, RiskLevel: risk, Reason: kind + " removed",
 			})
 		case !canonicalEqual(oldVal, newVal):
-			breaking, reason := classifyModify(oldVal, newVal)
+			breaking, risk, reason := classifyModify(oldVal, newVal)
+			if breaking {
+				risk = RiskLevelHigh
+			}
 			*out = append(*out, DiffChange{
-				Kind: kind, ID: id, Action: diffActionModified, Breaking: breaking, Reason: reason,
+				Kind: kind, ID: id, Action: diffActionModified, Breaking: breaking, RiskLevel: risk, Reason: reason,
 			})
 		}
 	}
@@ -177,7 +276,7 @@ func classifyManifestModify(oldM, newM Manifest) (bool, string) {
 	return false, "pack metadata updated"
 }
 
-func classifyOperationModify(oldOp, newOp Operation) (bool, string) {
+func classifyOperationModifyRisk(oldOp, newOp Operation) (bool, string, string) {
 	var reasons []string
 	if oldOp.Object != newOp.Object {
 		reasons = append(reasons, fmt.Sprintf("object changed from %q to %q", oldOp.Object, newOp.Object))
@@ -191,7 +290,10 @@ func classifyOperationModify(oldOp, newOp Operation) (bool, string) {
 	if oldOp.Confirm != newOp.Confirm {
 		reasons = append(reasons, fmt.Sprintf("confirm changed from %q to %q", oldOp.Confirm, newOp.Confirm))
 	}
-	if !slices.Equal(oldOp.PermissionKeys.AllOf, newOp.PermissionKeys.AllOf) ||
+	relaxReasons := detectPermissionKeyRelaxation(oldOp.PermissionKeys, newOp.PermissionKeys)
+	if len(relaxReasons) > 0 {
+		reasons = append(reasons, relaxReasons...)
+	} else if !slices.Equal(oldOp.PermissionKeys.AllOf, newOp.PermissionKeys.AllOf) ||
 		!slices.Equal(oldOp.PermissionKeys.AnyOf, newOp.PermissionKeys.AnyOf) {
 		reasons = append(reasons, "permission_keys changed")
 	}
@@ -204,10 +306,15 @@ func classifyOperationModify(oldOp, newOp Operation) (bool, string) {
 	if oldOp.Readback != nil && newOp.Readback == nil {
 		reasons = append(reasons, "readback removed")
 	}
+	ruleExprReasons := detectModifiedRuleExprs(oldOp.Rules, newOp.Rules)
 	if len(reasons) > 0 {
-		return true, joinReasons(reasons)
+		reasons = append(reasons, ruleExprReasons...)
+		return true, RiskLevelHigh, joinReasons(reasons)
 	}
-	return false, "operation updated (non-breaking)"
+	if len(ruleExprReasons) > 0 {
+		return false, RiskLevelHigh, joinReasons(ruleExprReasons)
+	}
+	return false, RiskLevelMedium, "operation updated (non-breaking)"
 }
 
 func classifyRequestModify(oldReq, newReq Request) (bool, string) {
@@ -282,7 +389,7 @@ func classifyMappingModify(oldM, newM Mapping) (bool, string) {
 	return false, "mapping updated (non-breaking)"
 }
 
-func classifySharedModify(oldS, newS Shared) (bool, string) {
+func classifySharedModifyRisk(oldS, newS Shared) (bool, string, string) {
 	var reasons []string
 	reasons = append(reasons, removedMapKeys("type", oldS.Types, newS.Types)...)
 	reasons = append(reasons, removedMapKeys("codec", oldS.Codecs, newS.Codecs)...)
@@ -310,10 +417,15 @@ func classifySharedModify(oldS, newS Shared) (bool, string) {
 			reasons = append(reasons, fmt.Sprintf("added required context_param %q", k))
 		}
 	}
+	exprReasons := detectModifiedSharedExprs(oldS.Exprs, newS.Exprs)
 	if len(reasons) > 0 {
-		return true, joinReasons(reasons)
+		reasons = append(reasons, exprReasons...)
+		return true, RiskLevelHigh, joinReasons(reasons)
 	}
-	return false, "shared updated (non-breaking)"
+	if len(exprReasons) > 0 {
+		return false, RiskLevelHigh, joinReasons(exprReasons)
+	}
+	return false, RiskLevelMedium, "shared updated (non-breaking)"
 }
 
 func classifyUploadChannelModify(oldU, newU UploadChannel) (bool, string) {

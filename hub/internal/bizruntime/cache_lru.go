@@ -86,6 +86,39 @@ func (c *packLRUCache) Len() int {
 	return c.ll.Len()
 }
 
+// Delete removes one exact cache entry if present.
+func (c *packLRUCache) Delete(key packCacheKey) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if elem, ok := c.items[key]; ok {
+		ent := elem.Value.(*packCacheEntry)
+		delete(c.items, key)
+		c.curBytes -= ent.sizeBytes
+		c.ll.Remove(elem)
+	}
+}
+
+// EvictVersion removes all cached entries matching (tenantID, packID, version) or matching bundleSHA256.
+func (c *packLRUCache) EvictVersion(tenantID, packID, version, bundleSHA256 string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	removed := 0
+	for k, elem := range c.items {
+		if k.tenantID != tenantID || k.packID != packID {
+			continue
+		}
+		if version != "" && k.version != version && (bundleSHA256 == "" || k.bundleSHA256 != bundleSHA256) {
+			continue
+		}
+		ent := elem.Value.(*packCacheEntry)
+		delete(c.items, k)
+		c.curBytes -= ent.sizeBytes
+		c.ll.Remove(elem)
+		removed++
+	}
+	return removed
+}
+
 func (c *packLRUCache) evictLocked() {
 	for c.ll.Len() > c.maxEntries || (c.curBytes > c.maxBytes && c.ll.Len() > 1) {
 		back := c.ll.Back()
@@ -98,3 +131,4 @@ func (c *packLRUCache) evictLocked() {
 		c.ll.Remove(back)
 	}
 }
+

@@ -61,28 +61,38 @@ func decodeProtocolPolicy(raw json.RawMessage) (*CheckPolicy, error) {
 
 // HandleProtocolJSON processes a stateless cross-language JSON request (zero OS syscalls, WASM-ready).
 func HandleProtocolJSON(reqJSON []byte) []byte {
-	var req ProtocolRequest
-	if err := json.Unmarshal(reqJSON, &req); err != nil {
+	var probe struct {
+		Op      string          `json:"op"`
+		Version string          `json:"version"`
+		Method  string          `json:"method"`
+		Params  json.RawMessage `json:"params"`
+	}
+	if err := json.Unmarshal(reqJSON, &probe); err != nil {
 		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Error: "invalid protocol JSON: " + err.Error()})
 	}
-	if req.Version != "" && req.Version != "v1" {
-		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Error: fmt.Sprintf("unsupported protocol version %q", req.Version)})
+	if probe.Op != "" && probe.Method == "" {
+		return handleIDEOpFlat(probe.Op, reqJSON)
 	}
-	switch req.Method {
+	if probe.Version != "" && probe.Version != "v1" {
+		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Error: fmt.Sprintf("unsupported protocol version %q", probe.Version)})
+	}
+	switch probe.Method {
 	case "parse_api":
-		return handleProtoParseAPI(req.Params)
+		return handleProtoParseAPI(probe.Params)
 	case "parse_flow":
-		return handleProtoParseFlow(req.Params)
+		return handleProtoParseFlow(probe.Params)
 	case "check_flow":
-		return handleProtoCheckOrPlan(req.Params, false, false)
+		return handleProtoCheckOrPlan(probe.Params, false, false)
 	case "plan":
-		return handleProtoCheckOrPlan(req.Params, true, false)
+		return handleProtoCheckOrPlan(probe.Params, true, false)
 	case "compile_flow":
-		return handleProtoCheckOrPlan(req.Params, true, true)
+		return handleProtoCheckOrPlan(probe.Params, true, true)
 	case "eval_expr":
-		return handleProtoEvalExpr(req.Params)
+		return handleProtoEvalExpr(probe.Params)
+	case "format", "import_api", "complete", "hover", "dry_run_flow":
+		return handleIDEOpEnvelope(probe.Method, probe.Params)
 	default:
-		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Error: fmt.Sprintf("unknown protocol method %q", req.Method)})
+		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Error: fmt.Sprintf("unknown protocol method %q", probe.Method)})
 	}
 }
 

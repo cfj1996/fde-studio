@@ -92,6 +92,15 @@ func (p *parser) parsePrefix() Expr {
 	tok := p.cur()
 	switch tok.Kind {
 	case TokBang, TokMinus:
+		p.exprDepth++
+		defer func() { p.exprDepth-- }()
+		if p.exprDepth > maxParseRecursionDepth {
+			p.addErr(CodeBudgetExceeded, tok.Span, "expression nesting exceeds parser limit", "simplify nested unary operators")
+			for p.cur().Kind == TokBang || p.cur().Kind == TokMinus {
+				p.advance()
+			}
+			return &LiteralExpr{Val: NullValue(), Span: tok.Span}
+		}
 		p.advance()
 		arg := p.parsePrefix()
 		return &UnaryExpr{Op: tok.Kind, Arg: arg, Span: MergeSpan(tok.Span, spanOf(arg, tok.Span))}

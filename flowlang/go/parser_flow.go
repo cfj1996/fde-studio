@@ -27,6 +27,7 @@ func ParseFlow(filename, src string) (*FlowFile, []Diagnostic) {
 		default:
 			t := p.advance()
 			p.addErr(CodeSyntaxUnexpected, t.Span, fmt.Sprintf("unexpected top-level token %q in .flow file", t.Text), "expected import, type, fn, or flow")
+			p.syncToTopFlow()
 		}
 	}
 	return ff, p.diags
@@ -91,8 +92,11 @@ func (p *parser) parseFnDecl(doc string, anns []AnnotationSpec) FnDecl {
 func (p *parser) parseFlowDecl(doc string, anns []AnnotationSpec) FlowDecl {
 	start := p.advance() // flow
 	nameTok, _ := p.expectIdentLike()
-	p.expect(TokLBrace)
-	fl := FlowDecl{Name: nameTok.Text, Doc: doc, Annotations: anns}
+	fl := FlowDecl{Name: nameTok.Text, Doc: doc, Annotations: anns, Span: MergeSpan(start.Span, nameTok.Span)}
+	if _, ok := p.expect(TokLBrace); !ok {
+		p.syncToTopFlow()
+		return fl
+	}
 	for {
 		sDoc, sAnns := p.parseMetaPrefix()
 		if p.cur().Kind == TokRBrace || p.cur().Kind == TokEOF {
@@ -141,6 +145,7 @@ func (p *parser) parseFlowDecl(doc string, anns []AnnotationSpec) FlowDecl {
 		default:
 			t := p.advance()
 			p.addErr(CodeSyntaxUnexpected, t.Span, fmt.Sprintf("unexpected token %q in flow block", t.Text), "expected inputs, fetch, parallel, let, view, rules, return, output, or commit")
+			p.syncToFlowStmt()
 		}
 	}
 	end, _ := p.expect(TokRBrace)
@@ -151,10 +156,16 @@ func (p *parser) parseFlowDecl(doc string, anns []AnnotationSpec) FlowDecl {
 func (p *parser) parseFetchDecl(doc string, anns []AnnotationSpec) FetchDecl {
 	start := p.advance() // fetch
 	idTok, _ := p.expectIdentLike()
-	p.expect(TokAssign)
-	epID, _ := p.parseQualifiedIdent()
-	p.expect(TokLBrace)
-	fd := FetchDecl{ID: idTok.Text, EndpointID: epID, Doc: doc, Annotations: anns}
+	fd := FetchDecl{ID: idTok.Text, Doc: doc, Annotations: anns, Span: MergeSpan(start.Span, idTok.Span)}
+	if _, ok := p.expect(TokAssign); !ok {
+		p.syncToFlowStmt()
+		return fd
+	}
+	fd.EndpointID, _ = p.parseQualifiedIdent()
+	if _, ok := p.expect(TokLBrace); !ok {
+		p.syncToFlowStmt()
+		return fd
+	}
 	p.skipSep()
 	for p.cur().Kind != TokRBrace && p.cur().Kind != TokEOF {
 		switch p.cur().Kind {
@@ -190,10 +201,12 @@ func (p *parser) parseFetchDecl(doc string, anns []AnnotationSpec) FetchDecl {
 			} else {
 				t := p.advance()
 				p.addErr(CodeSyntaxUnexpected, t.Span, fmt.Sprintf("unexpected attribute %q in fetch block", t.Text), "expected with, when, timeout_ms, on_error, paginate, for_each_batch, or transform")
+				p.syncToLineOrBlockEnd()
 			}
 		default:
 			t := p.advance()
 			p.addErr(CodeSyntaxUnexpected, t.Span, fmt.Sprintf("unexpected attribute %q in fetch block", t.Text), "")
+			p.syncToLineOrBlockEnd()
 		}
 		if p.cur().Kind == TokComma {
 			p.advance()

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cfj1996/fde-studio/hub/pkg/engine"
+	"github.com/cfj1996/flowlang"
 )
 
 // RuntimeService orchestrates BizPack v0.2 capability pruning, read execution,
@@ -181,7 +182,7 @@ func (s *RuntimeService) PatchDraft(ctx context.Context, tenantID, fdeUserID, pa
 	if req.ExpectedRevision != draftRec.Revision {
 		return nil, fmt.Errorf("%w: expected %d, current %d", ErrDraftRevisionConflict, req.ExpectedRevision, draftRec.Revision)
 	}
-	exec, _, _, err := s.buildExecutorForUser(ctx, tenantID, fdeUserID, packID)
+	exec, _, _, err := s.buildExecutorForPinnedVersion(ctx, tenantID, fdeUserID, draftRec.PackID, draftRec.PackVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +208,7 @@ func (s *RuntimeService) RequestConfirmation(ctx context.Context, tenantID, fdeU
 	if err != nil {
 		return nil, err
 	}
-	exec, res, envCfg, err := s.buildExecutorForUser(ctx, tenantID, fdeUserID, packID)
+	exec, res, envCfg, err := s.buildExecutorForPinnedVersion(ctx, tenantID, fdeUserID, draftRec.PackID, draftRec.PackVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +245,7 @@ func (s *RuntimeService) ConfirmAndExecute(ctx context.Context, tenantID, fdeUse
 	if err != nil {
 		return nil, err
 	}
-	exec, res, envCfg, err := s.buildExecutorForUser(ctx, tenantID, fdeUserID, packID)
+	exec, res, envCfg, err := s.buildExecutorForPinnedVersion(ctx, tenantID, fdeUserID, draftRec.PackID, draftRec.PackVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -282,6 +283,25 @@ func (s *RuntimeService) buildExecutorForUser(ctx context.Context, tenantID, fde
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	return s.buildExecutorWithPack(ctx, tenantID, packID, res)
+}
+
+func (s *RuntimeService) buildExecutorForPinnedVersion(ctx context.Context, tenantID, fdeUserID, packID, packVersion string) (*engine.Executor, *ResolvedPack, *ProdEnvConfig, error) {
+	if anyBlank(tenantID, fdeUserID, packID) {
+		return nil, nil, nil, fmt.Errorf("%w: tenant_id, fde_user_id, and pack_id are required", ErrInvalidInput)
+	}
+	ver := strings.TrimSpace(packVersion)
+	if ver == "" {
+		return s.buildExecutorForUser(ctx, tenantID, fdeUserID, packID)
+	}
+	res, err := s.packs.GetVerifiedVersion(ctx, tenantID, packID, ver)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return s.buildExecutorWithPack(ctx, tenantID, packID, res)
+}
+
+func (s *RuntimeService) buildExecutorWithPack(ctx context.Context, tenantID, packID string, res *ResolvedPack) (*engine.Executor, *ResolvedPack, *ProdEnvConfig, error) {
 	envCfg, err := s.stores.EnvConfigs.GetEnvConfig(ctx, tenantID, packID)
 	if err != nil {
 		return nil, nil, nil, err
@@ -360,3 +380,42 @@ func (s *RuntimeService) interceptAuthErr(ctx context.Context, tenantID, fdeUser
 	}
 	return err
 }
+
+// RunPackFlow compiles and executes a verified pack's FlowLang .flow DAG using Hub SPI bridges.
+// Write commits remain fail-closed unless an explicit CommitGate is configured.
+func (s *RuntimeService) RunPackFlow(
+	ctx context.Context,
+	tenantID, fdeUserID, packID, flowName string,
+	inputs map[string]any,
+	dryRun bool,
+) (any, error) {
+	if anyBlank(tenantID, fdeUserID, packID, flowName) {
+		return nil, fmt.Errorf("%w: tenant_id, fde_user_id, pack_id, and flow_name are required", ErrInvalidInput)
+	}
+	exec, res, envCfg, err := s.buildExecutorForUser(ctx, tenantID, fdeUserID, packID)
+	if err != nil {
+		return nil, err
+	}
+	flowExec, err := NewFlowLangExecutor(exec.Pack(), FlowLangExecConfig{
+		BaseURL:    envCfg.BaseURL,
+		AuditStore: s.stores.Audits,
+		Principal: flowlang.Principal{
+			TenantID: tenantID,
+			UserID:   fdeUserID,
+		},
+		Meta: map[string]any{
+			"pack_id":      packID,
+			"pack_version": res.Version,
+		},
+		Now: s.now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	envVars := map[string]string{"base_url": envCfg.BaseURL}
+	if dryRun {
+		return flowExec.DryRunFlow(ctx, flowName, inputs, envVars)
+	}
+	return flowExec.ExecuteFlow(ctx, flowName, inputs, envVars)
+}
+

@@ -55,6 +55,7 @@ type PackService struct {
 	minSecurityEpoch int
 	now              func() time.Time
 	cache            *packLRUCache
+	invalidator      *PackCacheInvalidator
 }
 
 // NewPackService constructs a PackService with defensively copied Ed25519 trusted keys and bounded LRU cache.
@@ -79,6 +80,38 @@ func NewPackService(stores *Stores, trustedKeys map[string]ed25519.PublicKey, mi
 	}
 }
 
+// SetInvalidator attaches a PackCacheInvalidator and registers local LRU eviction on receipt.
+func (s *PackService) SetInvalidator(inv *PackCacheInvalidator) {
+	s.invalidator = inv
+	if inv != nil {
+		inv.OnInvalidate(func(ev PackCacheInvalidationEvent) {
+			s.EvictVersion(ev.TenantID, ev.PackID, ev.Version, ev.BundleSHA256)
+		})
+	}
+}
+
+// EvictVersion evicts matching entries from the local bounded LRU cache.
+func (s *PackService) EvictVersion(tenantID, packID, version, bundleSHA256 string) {
+	if s == nil || s.cache == nil {
+		return
+	}
+	s.cache.EvictVersion(tenantID, packID, version, bundleSHA256)
+}
+
+// NotifyCacheInvalidation evicts local cache and publishes a multi-pod invalidation event if configured.
+func (s *PackService) NotifyCacheInvalidation(ctx context.Context, ev PackCacheInvalidationEvent) {
+	if s == nil {
+		return
+	}
+	if ev.EmittedAt.IsZero() {
+		ev.EmittedAt = s.now().UTC()
+	}
+	s.EvictVersion(ev.TenantID, ev.PackID, ev.Version, ev.BundleSHA256)
+	if s.invalidator != nil {
+		_ = s.invalidator.Publish(ctx, ev)
+	}
+}
+
 // UploadAndVerifyPack verifies an Ed25519-signed .fdepack archive and stores it immutably per tenant.
 func (s *PackService) UploadAndVerifyPack(ctx context.Context, tenantID string, archiveBytes []byte, uploadedBy string) (*PackVersionSummary, error) {
 	return s.UploadAndVerifyPackWithNotes(ctx, tenantID, archiveBytes, "", uploadedBy)
@@ -100,6 +133,9 @@ func (s *PackService) UploadAndVerifyPackWithNotes(ctx context.Context, tenantID
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidInput, err)
 	}
+	if _, err := ParseSemVer(verified.Pack.Manifest.Version); err != nil {
+		return nil, err
+	}
 
 	rec := PackVersionRecord{
 		TenantID:      tenantID,
@@ -119,6 +155,7 @@ func (s *PackService) UploadAndVerifyPackWithNotes(ctx context.Context, tenantID
 		Attestation:  verified.Attestation,
 		ReleaseNotes: strings.TrimSpace(releaseNotes),
 		Prerelease:   IsPrerelease(verified.Pack.Manifest.Version),
+		Status:       VersionStatusUploaded,
 		UploadedBy:   uploadedBy,
 		UploadedAt:   s.now().UTC(),
 	}
@@ -192,8 +229,12 @@ func (s *PackService) AssignCandidate(ctx context.Context, tenantID, packID, ver
 	if len(normTesters) == 0 {
 		return nil, fmt.Errorf("%w: at least one candidate tester is required", ErrInvalidInput)
 	}
-	if _, err := s.packs.GetVersion(ctx, tenantID, packID, version); err != nil {
+	meta, err := s.packs.GetVersionMeta(ctx, tenantID, packID, version)
+	if err != nil {
 		return nil, err
+	}
+	if meta.Status == VersionStatusRevoked {
+		return nil, fmt.Errorf("%w: %s@%s", ErrVersionRevoked, packID, version)
 	}
 
 	slot, err := s.packs.GetSlot(ctx, tenantID, packID)
@@ -228,8 +269,12 @@ func (s *PackService) PromoteCandidate(ctx context.Context, tenantID, packID, ac
 	if IsPrerelease(cand) {
 		return nil, ErrPrereleaseForbiddenInProd
 	}
-	if _, err := s.packs.GetVersion(ctx, tenantID, packID, cand); err != nil {
+	meta, err := s.packs.GetVersionMeta(ctx, tenantID, packID, cand)
+	if err != nil {
 		return nil, err
+	}
+	if meta.Status == VersionStatusRevoked {
+		return nil, fmt.Errorf("%w: %s@%s", ErrVersionRevoked, packID, cand)
 	}
 	if slot.ProdVersion != "" && slot.ProdVersion != cand {
 		slot.PrevProdVersion = slot.ProdVersion
@@ -242,6 +287,9 @@ func (s *PackService) PromoteCandidate(ctx context.Context, tenantID, packID, ac
 	if err := s.packs.SaveSlot(ctx, *slot); err != nil {
 		return nil, err
 	}
+	s.NotifyCacheInvalidation(ctx, PackCacheInvalidationEvent{
+		TenantID: tenantID, PackID: packID, Version: cand, BundleSHA256: meta.BundleSHA256, Action: InvalidationActionActivate,
+	})
 	return slot, nil
 }
 
@@ -261,8 +309,12 @@ func (s *PackService) RollbackProd(ctx context.Context, tenantID, packID, actor 
 	if prev == "" {
 		return nil, ErrNoPreviousVersion
 	}
-	if _, err := s.packs.GetVersion(ctx, tenantID, packID, prev); err != nil {
+	meta, err := s.packs.GetVersionMeta(ctx, tenantID, packID, prev)
+	if err != nil {
 		return nil, err
+	}
+	if meta.Status == VersionStatusRevoked {
+		return nil, fmt.Errorf("%w: %s@%s", ErrVersionRevoked, packID, prev)
 	}
 	slot.ProdVersion = prev
 	slot.PrevProdVersion = ""
@@ -271,6 +323,9 @@ func (s *PackService) RollbackProd(ctx context.Context, tenantID, packID, actor 
 	if err := s.packs.SaveSlot(ctx, *slot); err != nil {
 		return nil, err
 	}
+	s.NotifyCacheInvalidation(ctx, PackCacheInvalidationEvent{
+		TenantID: tenantID, PackID: packID, Version: prev, BundleSHA256: meta.BundleSHA256, Action: InvalidationActionRollback,
+	})
 	return slot, nil
 }
 
@@ -292,6 +347,15 @@ func (s *PackService) DiffVersions(ctx context.Context, tenantID, packID, fromVe
 		return []bizpack.DiffChange{}, nil
 	}
 	return changes, nil
+}
+
+// DiffVersionsReport computes semantic changes and aggregate high-risk classification between two versions.
+func (s *PackService) DiffVersionsReport(ctx context.Context, tenantID, packID, fromVer, toVer string) (bizpack.DiffReport, error) {
+	changes, err := s.DiffVersions(ctx, tenantID, packID, fromVer, toVer)
+	if err != nil {
+		return bizpack.DiffReport{}, err
+	}
+	return bizpack.BuildDiffReport(changes), nil
 }
 
 // ResolvePackForUser resolves candidate vs prod slot for fdeUserID and returns the verified parsed pack.
@@ -341,13 +405,25 @@ func (s *PackService) GetVerifiedVersion(ctx context.Context, tenantID, packID, 
 }
 
 func (s *PackService) loadVerifiedPack(ctx context.Context, tenantID, packID, version string) (*cachedVerifiedPack, string, error) {
+	meta, err := s.packs.GetVersionMeta(ctx, tenantID, packID, version)
+	if err != nil {
+		return nil, "", err
+	}
+	if meta.Status == VersionStatusRevoked {
+		s.EvictVersion(tenantID, packID, version, meta.BundleSHA256)
+		return nil, "", fmt.Errorf("%w: %s@%s", ErrVersionRevoked, packID, version)
+	}
+	key := packCacheKey{tenantID, packID, version, meta.BundleSHA256}
+	if cached := s.getCached(key); cached != nil {
+		return cached, meta.BundleSHA256, nil
+	}
 	rec, err := s.packs.GetVersion(ctx, tenantID, packID, version)
 	if err != nil {
 		return nil, "", err
 	}
-	key := packCacheKey{tenantID, packID, version, rec.BundleSHA256}
-	if cached := s.getCached(key); cached != nil {
-		return cached, rec.BundleSHA256, nil
+	if rec.Status == VersionStatusRevoked {
+		s.EvictVersion(tenantID, packID, version, rec.BundleSHA256)
+		return nil, "", fmt.Errorf("%w: %s@%s", ErrVersionRevoked, packID, version)
 	}
 	verified, err := bizpack.VerifyAndLoadArchive(rec.ArchiveBytes, s.trustedKeys, s.minSecurityEpoch)
 	if err != nil {

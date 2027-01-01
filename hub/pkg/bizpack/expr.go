@@ -37,7 +37,15 @@ func compileExpandedFlowExpr(
 	requireBool bool,
 	scopeVars []string,
 ) (*flowlang.CompiledExpr, error) {
-	env := buildFlowStaticEnv(scopeVars)
+	return compileExpandedFlowExprWithEnv(expanded, builtins, requireBool, buildFlowStaticEnv(scopeVars))
+}
+
+func compileExpandedFlowExprWithEnv(
+	expanded string,
+	builtins flowlang.BuiltinRegistry,
+	requireBool bool,
+	env flowlang.StaticEnv,
+) (*flowlang.CompiledExpr, error) {
 	var expected *flowlang.Type
 	if requireBool {
 		expected = flowlang.BoolType()
@@ -90,20 +98,22 @@ func uniqueValidVars(vars []string) []string {
 }
 
 type exprChecker struct {
-	pack     *Pack
-	idx      *packIndex
-	cat      *macroCatalog
-	builtins flowlang.BuiltinRegistry
-	issues   *issueCollector
+	pack        *Pack
+	idx         *packIndex
+	cat         *macroCatalog
+	sharedTypes map[string]SchemaDef
+	builtins    flowlang.BuiltinRegistry
+	issues      *issueCollector
 }
 
 func checkAllExprs(p *Pack, idx *packIndex, c *issueCollector) {
 	ec := &exprChecker{
-		pack:     p,
-		idx:      idx,
-		cat:      buildMacroCatalog(p),
-		builtins: NewFlowLangBuiltins(p),
-		issues:   c,
+		pack:        p,
+		idx:         idx,
+		cat:         buildMacroCatalog(p),
+		sharedTypes: buildSharedTypeIndex(p),
+		builtins:    NewFlowLangBuiltins(p),
+		issues:      c,
 	}
 	ec.checkManifestExprs(p.Manifest)
 	ec.checkSharedExprs(p.Shared)
@@ -117,7 +127,7 @@ func (e *exprChecker) checkOptExpr(rawExpr, path, callerNS string, requireBool b
 	if strings.TrimSpace(rawExpr) == "" {
 		return
 	}
-	e.compileSlot(rawExpr, path, callerNS, nil, requireBool, scopeVars)
+	e.compileSlotWithEnv(rawExpr, path, callerNS, nil, requireBool, buildFlowStaticEnv(scopeVars))
 }
 
 func (e *exprChecker) checkReqExpr(rawExpr, path, callerNS string, requireBool bool, scopeVars ...string) {
@@ -125,10 +135,25 @@ func (e *exprChecker) checkReqExpr(rawExpr, path, callerNS string, requireBool b
 		e.issues.add(CodeExprInvalid, path, "expression is required and must not be empty")
 		return
 	}
-	e.compileSlot(rawExpr, path, callerNS, nil, requireBool, scopeVars)
+	e.compileSlotWithEnv(rawExpr, path, callerNS, nil, requireBool, buildFlowStaticEnv(scopeVars))
 }
 
-func (e *exprChecker) compileSlot(rawExpr, path, callerNS string, seedActive []string, requireBool bool, scopeVars []string) {
+func (e *exprChecker) checkOptExprTyped(rawExpr, path, callerNS string, requireBool bool, overrides flowlang.StaticEnv, scopeVars ...string) {
+	if strings.TrimSpace(rawExpr) == "" {
+		return
+	}
+	e.compileSlotWithEnv(rawExpr, path, callerNS, nil, requireBool, mergeStaticEnv(scopeVars, overrides))
+}
+
+func (e *exprChecker) checkReqExprTyped(rawExpr, path, callerNS string, requireBool bool, overrides flowlang.StaticEnv, scopeVars ...string) {
+	if strings.TrimSpace(rawExpr) == "" {
+		e.issues.add(CodeExprInvalid, path, "expression is required and must not be empty")
+		return
+	}
+	e.compileSlotWithEnv(rawExpr, path, callerNS, nil, requireBool, mergeStaticEnv(scopeVars, overrides))
+}
+
+func (e *exprChecker) compileSlotWithEnv(rawExpr, path, callerNS string, seedActive []string, requireBool bool, env flowlang.StaticEnv) {
 	expanded, err := expandMacrosWithContext(e.cat, rawExpr, callerNS, seedActive)
 	if err != nil {
 		if isExprLimitError(err) {
@@ -138,7 +163,7 @@ func (e *exprChecker) compileSlot(rawExpr, path, callerNS string, seedActive []s
 		}
 		return
 	}
-	compiled, err := compileExpandedFlowExpr(expanded, e.builtins, requireBool, scopeVars)
+	compiled, err := compileExpandedFlowExprWithEnv(expanded, e.builtins, requireBool, env)
 	if err != nil {
 		if isExprLimitError(err) {
 			e.issues.add(CodeExprASTLimit, path, err.Error())
@@ -266,7 +291,7 @@ func (e *exprChecker) checkSharedMacroDefs(s Shared, base, ns string) {
 		def := s.Exprs[macroKey]
 		mPath := fmt.Sprintf("%s[%s]", base, macroKey)
 		canon := SharedCanonicalID(s.ID, macroKey)
-		paramNames := make([]string, 0, len(def.Params))
+		paramEnv := make(flowlang.StaticEnv, len(def.Params))
 		seen := make(map[string]bool, len(def.Params))
 		paramValid := true
 		for j, pm := range def.Params {
@@ -277,7 +302,7 @@ func (e *exprChecker) checkSharedMacroDefs(s Shared, base, ns string) {
 				continue
 			}
 			seen[pm.Name] = true
-			paramNames = append(paramNames, pm.Name)
+			paramEnv[pm.Name] = paramTypeToFlowType(pm.Type, e.sharedTypes)
 		}
 		if !paramValid {
 			continue
@@ -286,7 +311,7 @@ func (e *exprChecker) checkSharedMacroDefs(s Shared, base, ns string) {
 			e.issues.add(CodeExprInvalid, mPath+".expr", "macro expr must not be empty")
 			continue
 		}
-		e.compileSlot(def.Expr, mPath+".expr", ns, []string{canon}, false, paramNames)
+		e.compileSlotWithEnv(def.Expr, mPath+".expr", ns, []string{canon}, false, paramEnv)
 	}
 }
 
@@ -295,20 +320,23 @@ func (e *exprChecker) checkRequestLayerExprs(p *Pack) {
 		base := fmt.Sprintf("requests[%s]", elemKey(req.ID, i))
 		ns := sharedNamespace(req.ID)
 		reqScope := []string{"params", "ctx", "env", "page"}
+		reqTypes := flowlang.StaticEnv{
+			"params": schemaToFlowType(req.Params, e.sharedTypes, nil),
+		}
 		for _, k := range sortedMapKeys(req.PathParams) {
-			e.checkReqExpr(req.PathParams[k], fmt.Sprintf("%s.path_params[%s]", base, k), ns, false, reqScope...)
+			e.checkReqExprTyped(req.PathParams[k], fmt.Sprintf("%s.path_params[%s]", base, k), ns, false, reqTypes, reqScope...)
 		}
 		for _, k := range sortedMapKeys(req.Headers) {
-			e.checkReqExpr(req.Headers[k], fmt.Sprintf("%s.headers[%s]", base, k), ns, false, reqScope...)
+			e.checkReqExprTyped(req.Headers[k], fmt.Sprintf("%s.headers[%s]", base, k), ns, false, reqTypes, reqScope...)
 		}
 		for _, k := range sortedMapKeys(req.Query) {
-			e.checkReqExpr(req.Query[k], fmt.Sprintf("%s.query[%s]", base, k), ns, false, reqScope...)
+			e.checkReqExprTyped(req.Query[k], fmt.Sprintf("%s.query[%s]", base, k), ns, false, reqTypes, reqScope...)
 		}
 		if req.Body != nil {
 			for _, k := range sortedMapKeys(req.Body.Fields) {
-				e.checkReqExpr(req.Body.Fields[k], fmt.Sprintf("%s.body.fields[%s]", base, k), ns, false, reqScope...)
+				e.checkReqExprTyped(req.Body.Fields[k], fmt.Sprintf("%s.body.fields[%s]", base, k), ns, false, reqTypes, reqScope...)
 			}
-			e.checkOptExpr(req.Body.RawExpr, base+".body.raw_expr", ns, false, reqScope...)
+			e.checkOptExprTyped(req.Body.RawExpr, base+".body.raw_expr", ns, false, reqTypes, reqScope...)
 		}
 	}
 	for i, uc := range p.UploadChannels {
@@ -337,11 +365,15 @@ func (e *exprChecker) checkObjectExprs(objects []Object) {
 	for i, obj := range objects {
 		base := fmt.Sprintf("objects[%s]", elemKey(obj.ID, i))
 		ns := sharedNamespace(obj.ID)
+		objCopy := obj
+		objTypes := flowlang.StaticEnv{
+			"self": objectToFlowType(&objCopy, e.sharedTypes),
+		}
 		for _, relName := range sortedMapKeys(obj.Relations) {
 			rel := obj.Relations[relName]
 			for _, bk := range sortedMapKeys(rel.Bind) {
 				p := fmt.Sprintf("%s.relations[%s].bind[%s]", base, relName, bk)
-				e.checkReqExpr(rel.Bind[bk], p, ns, false, "self", "ctx")
+				e.checkReqExprTyped(rel.Bind[bk], p, ns, false, objTypes, "self", "ctx")
 			}
 		}
 	}

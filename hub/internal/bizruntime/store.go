@@ -14,6 +14,8 @@ import (
 type PackStore interface {
 	PutVersion(ctx context.Context, rec PackVersionRecord) error
 	GetVersion(ctx context.Context, tenantID, packID, version string) (*PackVersionRecord, error)
+	GetVersionMeta(ctx context.Context, tenantID, packID, version string) (*PackVersionMeta, error)
+	RevokeVersion(ctx context.Context, tenantID, packID, version, actor, reason string, revokedAt time.Time) error
 	ListVersions(ctx context.Context, tenantID, packID string) ([]PackVersionRecord, error)
 	ListVersionSummaries(ctx context.Context, tenantID, packID string) ([]PackVersionSummary, error)
 	GetSlot(ctx context.Context, tenantID, packID string) (*TenantPackSlot, error)
@@ -63,16 +65,17 @@ type AuditStore interface {
 	QueryAudits(ctx context.Context, q AuditQuery) ([]BizAuditRecord, int, error)
 }
 
-// Stores aggregates all seven BizPack v0.2 runtime repositories.
+// Stores aggregates all BizPack v0.2 runtime and release governance repositories.
 type Stores struct {
-	Packs        PackStore
-	EnvConfigs   EnvConfigStore
-	MultiEnv     MultiEnvStore
-	OAuth        OAuthStore
-	KillSwitches KillSwitchStore
-	Confirm      ConfirmTokenStore
-	Drafts       DraftStore
-	Audits       AuditStore
+	Packs            PackStore
+	EnvConfigs       EnvConfigStore
+	MultiEnv         MultiEnvStore
+	ReleaseApprovals ReleaseApprovalStore
+	OAuth            OAuthStore
+	KillSwitches     KillSwitchStore
+	Confirm          ConfirmTokenStore
+	Drafts           DraftStore
+	Audits           AuditStore
 }
 
 func normalizeAuditPage(limit, offset int) (int, int) {
@@ -181,3 +184,22 @@ func anyBlank(vals ...string) bool {
 	}
 	return false
 }
+
+// NormalizeStringSlice trims, deduplicates, and preserves order of non-empty strings.
+func NormalizeStringSlice(items []string) []string {
+	out := make([]string, 0, len(items))
+	seen := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" {
+			continue
+		}
+		if _, dup := seen[trimmed]; dup {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	return out
+}
+

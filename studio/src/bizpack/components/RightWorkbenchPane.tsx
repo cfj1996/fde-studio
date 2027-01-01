@@ -37,6 +37,7 @@ export interface RightWorkbenchPaneProps {
   onCreateObject: (title: string, scopeRef: string) => void;
   onOpenImportModal: () => void;
   onOpenLocalEnv: () => void;
+  flowLangReloadToken?: number;
 }
 
 function EmptyBlueprintCanvas({
@@ -64,7 +65,7 @@ function EmptyBlueprintCanvas({
 }
 
 export function RightWorkbenchPane({
-  ws, client, activeTab, selectedObjectId, dirOpen, envKeys,
+  ws, client, activeTab, selectedObjectId, dirOpen, envKeys, flowLangReloadToken = 0,
   onTabChange, onToggleDir, onSelectObject, onSaveScopes, onSaveObject,
   onSaveOperation, onSaveUISection, onSaveUIView, onResolveConflict, onCreateObject, onOpenImportModal, onOpenLocalEnv,
 }: RightWorkbenchPaneProps) {
@@ -217,7 +218,12 @@ export function RightWorkbenchPane({
           )}
 
           {activeTab === 'flowlang' && (
-            <FlowLangEditorPane packTitle={ws.manifest.title} envKeys={envKeys} />
+            <FlowLangEditorPane
+              packDir={ws.packDir}
+              packTitle={ws.manifest.title}
+              envKeys={envKeys}
+              reloadToken={flowLangReloadToken}
+            />
           )}
         </div>
       </div>

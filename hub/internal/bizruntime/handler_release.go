@@ -3,6 +3,8 @@ package bizruntime
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"strings"
 )
@@ -89,7 +91,12 @@ func (h *ControlHandler) handleRollbackPackEnv(w http.ResponseWriter, r *http.Re
 	}
 	packID := strings.TrimSpace(r.PathValue("packId"))
 	envID := strings.TrimSpace(r.PathValue("envId"))
-	rel, err := h.releases.RollbackEnv(r.Context(), tenantID, packID, envID, actor)
+	var req RollbackEnvRequest
+	if err := decodeControlJSON(w, r, &req, true); err != nil {
+		writeControlError(w, http.StatusBadRequest, "invalid_input", err.Error())
+		return
+	}
+	rel, err := h.releases.RollbackEnvToVersion(r.Context(), tenantID, packID, envID, req.TargetVersion, actor)
 	if err != nil {
 		writeReleaseDomainError(w, err)
 		return
@@ -98,6 +105,9 @@ func (h *ControlHandler) handleRollbackPackEnv(w http.ResponseWriter, r *http.Re
 }
 
 func writeReleaseDomainError(w http.ResponseWriter, err error) {
+	if writeReleaseApprovalError(w, err) {
+		return
+	}
 	var gateErr *BreakingChangeGateError
 	if errors.As(err, &gateErr) {
 		writeControlJSON(w, http.StatusConflict, map[string]any{
@@ -124,3 +134,47 @@ func writeReleaseDomainError(w http.ResponseWriter, err error) {
 		writeControlDomainError(w, err)
 	}
 }
+
+func readControlBodyBytes(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxControlJSONBytes)
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read request body: %w", err)
+	}
+	return data, nil
+}
+
+func decodeControlJSON(w http.ResponseWriter, r *http.Request, dst any, allowEmpty bool) error {
+	raw, err := readControlBodyBytes(w, r)
+	if err != nil {
+		return err
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		if allowEmpty {
+			return nil
+		}
+		return errors.New("request body is required")
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
+		return fmt.Errorf("invalid JSON payload: %w", err)
+	}
+	return nil
+}
+
+func writeControlJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func writeControlError(w http.ResponseWriter, status int, code, message string) {
+	writeControlJSON(w, status, map[string]any{
+		"error": map[string]string{
+			"code":    code,
+			"message": message,
+		},
+	})
+}
+
+

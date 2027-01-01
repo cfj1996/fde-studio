@@ -30,6 +30,11 @@ func NewHandler(svc *Service) http.Handler {
 	h.mux.HandleFunc("/studio/v2/simulate/value-sets", h.handleSimulateValueSet)
 	h.mux.HandleFunc("/studio/v2/simulate/uploads", h.handleSimulateUpload)
 	h.mux.HandleFunc("/studio/v2/flowlang/protocol", h.handleFlowLangProtocol)
+	h.mux.HandleFunc("/studio/v2/flowlang/files", h.handleFlowLangFiles)
+	h.mux.HandleFunc("/studio/v2/flowlang/files/save", h.handleFlowLangFilesSave)
+	h.mux.HandleFunc("/api/v1/flowlang/protocol", h.handleFlowLangProtocol)
+	h.mux.HandleFunc("/api/v1/flowlang/files", h.handleFlowLangFiles)
+	h.mux.HandleFunc("/api/v1/flowlang/files/save", h.handleFlowLangFilesSave)
 	h.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "studio endpoint not found")
 	})

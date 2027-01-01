@@ -8,6 +8,8 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -665,6 +667,172 @@ func TestUnpackRejectsZipSlipAndTamper(t *testing.T) {
 			{name: "manifest.json", data: origManifest, mode: 0o644},
 		}), trusted, 1); err == nil {
 			t.Fatal("expected rejection for year <= 1 verified_at timestamp")
+		}
+	})
+}
+
+func TestFlowLangFilesLoadPackAndVerifyArchive(t *testing.T) {
+	const mallAPI = "connector mall_erp { protocol: http }\ntype Order { id: string }\n"
+	const ordersFlow = "import mall from \"./mall.api\"\nflow list_orders {\n  output { ok: true }\n}\n"
+
+	// Copy kp-mall to a temp dir and add apis/mall.api + flows/orders.flow
+	tmpDir := t.TempDir()
+	srcRoot := filepath.Join("testdata", "kp-mall")
+	if err := filepath.WalkDir(srcRoot, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(srcRoot, p)
+		if err != nil {
+			return err
+		}
+		dst := filepath.Join(tmpDir, rel)
+		if d.IsDir() {
+			return os.MkdirAll(dst, 0o755)
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(dst, data, 0o644)
+	}); err != nil {
+		t.Fatalf("copy kp-mall fixture: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(tmpDir, "apis"), 0o755); err != nil {
+		t.Fatalf("mkdir apis: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(tmpDir, "flows"), 0o755); err != nil {
+		t.Fatalf("mkdir flows: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, "apis", "mall.api"), []byte(mallAPI), 0o644); err != nil {
+		t.Fatalf("write apis/mall.api: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, "flows", "orders.flow"), []byte(ordersFlow), 0o644); err != nil {
+		t.Fatalf("write flows/orders.flow: %v", err)
+	}
+
+	// 1) LoadDir from disk loads apis/*.api and flows/*.flow cleanly
+	p, err := LoadDir(os.DirFS(tmpDir))
+	if err != nil {
+		t.Fatalf("LoadDir(tmpDir): %v", err)
+	}
+	if p.APIFiles["apis/mall.api"] != mallAPI {
+		t.Fatalf("APIFiles[apis/mall.api] = %q, want %q", p.APIFiles["apis/mall.api"], mallAPI)
+	}
+	if p.FlowFiles["flows/orders.flow"] != ordersFlow {
+		t.Fatalf("FlowFiles[flows/orders.flow] = %q, want %q", p.FlowFiles["flows/orders.flow"], ordersFlow)
+	}
+
+	// 2) BuildArchive packs apis/mall.api and flows/orders.flow deterministically + VerifyAndLoadArchive reloads them
+	pub, priv := mustGenerateEd25519Key(t)
+	trusted := map[string]ed25519.PublicKey{"studio-key-1": pub}
+	ts := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+
+	raw1, err := BuildArchive(p, BuildOptions{KeyID: "studio-key-1", PrivateKey: priv, VerifiedAt: ts})
+	if err != nil {
+		t.Fatalf("BuildArchive: %v", err)
+	}
+	raw2, err := BuildArchive(p, BuildOptions{KeyID: "studio-key-1", PrivateKey: priv, VerifiedAt: ts})
+	if err != nil {
+		t.Fatalf("BuildArchive repeat: %v", err)
+	}
+	if !bytes.Equal(raw1, raw2) {
+		t.Fatal("BuildArchive with FlowLang files must be byte-deterministic")
+	}
+
+	zipEntries := readRawZipEntries(t, raw1)
+	if len(zipEntries) != 6 {
+		t.Fatalf("expected 6 ZIP entries (4 core + 1 api + 1 flow), got %d", len(zipEntries))
+	}
+	if zipEntries[4].name != "apis/mall.api" || zipEntries[5].name != "flows/orders.flow" {
+		t.Fatalf("unexpected sorted FlowLang ZIP entry order: %q, %q", zipEntries[4].name, zipEntries[5].name)
+	}
+
+	va, err := VerifyAndLoadArchive(raw1, trusted, 1)
+	if err != nil {
+		t.Fatalf("VerifyAndLoadArchive: %v", err)
+	}
+	if va.Pack.APIFiles["apis/mall.api"] != mallAPI {
+		t.Fatalf("reloaded APIFiles[apis/mall.api] mismatch: %q", va.Pack.APIFiles["apis/mall.api"])
+	}
+	if va.Pack.FlowFiles["flows/orders.flow"] != ordersFlow {
+		t.Fatalf("reloaded FlowFiles[flows/orders.flow] mismatch: %q", va.Pack.FlowFiles["flows/orders.flow"])
+	}
+
+	// 3) Tampering with apis/mall.api or flows/orders.flow must fail verification
+	for _, target := range []string{"apis/mall.api", "flows/orders.flow"} {
+		t.Run("tamper_"+target, func(t *testing.T) {
+			tampered := make([]rawZipEntry, 0, len(zipEntries))
+			for _, e := range zipEntries {
+				cp := slices.Clone(e.data)
+				if e.name == target {
+					cp = append(cp, '\n')
+				}
+				tampered = append(tampered, rawZipEntry{name: e.name, data: cp, mode: e.mode})
+			}
+			if _, err := VerifyAndLoadArchive(buildRawZip(t, tampered), trusted, 1); err == nil {
+				t.Fatalf("expected VerifyAndLoadArchive to reject tampered %s", target)
+			}
+		})
+	}
+
+	// 4) LoadDir directly from a ZIP archive loads apis/*.api and flows/*.flow, and rejects traversal
+	t.Run("load_from_zip_and_reject_traversal", func(t *testing.T) {
+		var diskEntries []rawZipEntry
+		if err := filepath.WalkDir(tmpDir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			rel, err := filepath.Rel(tmpDir, path)
+			if err != nil {
+				return err
+			}
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			diskEntries = append(diskEntries, rawZipEntry{
+				name: filepath.ToSlash(rel),
+				data: b,
+				mode: 0o644,
+			})
+			return nil
+		}); err != nil {
+			t.Fatalf("walk tmpDir: %v", err)
+		}
+		goodZip := buildRawZip(t, diskEntries)
+		zr, err := zip.NewReader(bytes.NewReader(goodZip), int64(len(goodZip)))
+		if err != nil {
+			t.Fatalf("zip.NewReader: %v", err)
+		}
+		loadedFromZip, err := LoadDir(zr)
+		if err != nil {
+			t.Fatalf("LoadDir(zip.Reader): %v", err)
+		}
+		if loadedFromZip.APIFiles["apis/mall.api"] != mallAPI || loadedFromZip.FlowFiles["flows/orders.flow"] != ordersFlow {
+			t.Fatalf("ZIP LoadDir missing FlowLang files: apis=%+v flows=%+v", loadedFromZip.APIFiles, loadedFromZip.FlowFiles)
+		}
+
+		badZip := buildRawZip(t, append(slices.Clone(diskEntries), rawZipEntry{
+			name: "apis/../evil.api",
+			data: []byte("bad"),
+			mode: 0o644,
+		}))
+		badZR, err := zip.NewReader(bytes.NewReader(badZip), int64(len(badZip)))
+		if err != nil {
+			t.Fatalf("zip.NewReader(bad): %v", err)
+		}
+		if _, err := LoadDir(badZR); err == nil {
+			t.Fatal("expected LoadDir(zip.Reader) to reject path traversal entry")
+		}
+	})
+
+	// 5) BuildArchive rejects invalid FlowLang paths
+	t.Run("build_rejects_traversal_keys", func(t *testing.T) {
+		badPack := mustLoadKpMall(t)
+		badPack.APIFiles = map[string]string{"../evil.api": "x"}
+		if _, err := BuildArchive(badPack, BuildOptions{KeyID: "studio-key-1", PrivateKey: priv, VerifiedAt: ts}); err == nil {
+			t.Fatal("expected BuildArchive to reject traversal APIFiles key")
 		}
 	})
 }

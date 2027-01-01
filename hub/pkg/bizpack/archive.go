@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"sort"
 	"strings"
 	"time"
 )
@@ -33,12 +34,13 @@ type BuildOptions struct {
 
 // ArchiveManifest is the canonical manifest.json embedded inside a .fdepack archive.
 type ArchiveManifest struct {
-	APIVersion    string   `json:"api_version"`
-	PackID        string   `json:"pack_id"`
-	Version       string   `json:"version"`
-	SecurityEpoch int      `json:"security_epoch"`
-	Digests       Digests  `json:"digests"`
-	Features      []string `json:"features"`
+	APIVersion      string            `json:"api_version"`
+	PackID          string            `json:"pack_id"`
+	Version         string            `json:"version"`
+	SecurityEpoch   int               `json:"security_epoch"`
+	Digests         Digests           `json:"digests"`
+	Features        []string          `json:"features"`
+	FlowLangDigests map[string]string `json:"flowlang_digests,omitempty"`
 }
 
 // ArchiveAttestation is the signed outer metadata envelope (attestation.json).
@@ -81,6 +83,11 @@ func BuildArchive(p *Pack, opts BuildOptions) ([]byte, error) {
 			len(issues), first.Code, first.Path, first.Message)
 	}
 
+	flowLangEntries, flowLangDigests, err := collectPackFlowLangArchiveEntries(p)
+	if err != nil {
+		return nil, err
+	}
+
 	bundleBytes, err := CanonicalBundleJSON(p)
 	if err != nil {
 		return nil, fmt.Errorf("bizpack: canonicalize bundle: %w", err)
@@ -92,12 +99,13 @@ func BuildArchive(p *Pack, opts BuildOptions) ([]byte, error) {
 	features := DeriveFeatures(p)
 
 	manifestBytes, err := marshalJCS(ArchiveManifest{
-		APIVersion:    p.Manifest.APIVersion,
-		PackID:        p.Manifest.ID,
-		Version:       p.Manifest.Version,
-		SecurityEpoch: p.Manifest.SecurityEpoch,
-		Digests:       digests,
-		Features:      features,
+		APIVersion:      p.Manifest.APIVersion,
+		PackID:          p.Manifest.ID,
+		Version:         p.Manifest.Version,
+		SecurityEpoch:   p.Manifest.SecurityEpoch,
+		Digests:         digests,
+		Features:        features,
+		FlowLangDigests: flowLangDigests,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("bizpack: marshal manifest.json: %w", err)
@@ -130,13 +138,54 @@ func BuildArchive(p *Pack, opts BuildOptions) ([]byte, error) {
 	}
 
 	sigBytes := ed25519.Sign(opts.PrivateKey, attBytes)
-	entries := []archiveEntry{
-		{name: archiveFileAttestation, data: attBytes},
-		{name: archiveFileSignature, data: sigBytes},
-		{name: archiveFileBundle, data: bundleBytes},
-		{name: archiveFileManifest, data: manifestBytes},
-	}
+	entries := make([]archiveEntry, 0, 4+len(flowLangEntries))
+	entries = append(entries,
+		archiveEntry{name: archiveFileAttestation, data: attBytes},
+		archiveEntry{name: archiveFileSignature, data: sigBytes},
+		archiveEntry{name: archiveFileBundle, data: bundleBytes},
+		archiveEntry{name: archiveFileManifest, data: manifestBytes},
+	)
+	entries = append(entries, flowLangEntries...)
 	return writeDeterministicZip(entries)
+}
+
+func collectPackFlowLangArchiveEntries(p *Pack) ([]archiveEntry, map[string]string, error) {
+	total := len(p.APIFiles) + len(p.FlowFiles)
+	if total == 0 {
+		return nil, nil, nil
+	}
+	entries := make([]archiveEntry, 0, total)
+	digests := make(map[string]string, total)
+
+	apiKeys := make([]string, 0, len(p.APIFiles))
+	for k := range p.APIFiles {
+		if err := validateFlowLangRelPath(k, "apis/", ".api"); err != nil {
+			return nil, nil, err
+		}
+		apiKeys = append(apiKeys, k)
+	}
+	sort.Strings(apiKeys)
+	for _, k := range apiKeys {
+		raw := []byte(p.APIFiles[k])
+		entries = append(entries, archiveEntry{name: k, data: raw})
+		digests[k] = sha256Digest(raw)
+	}
+
+	flowKeys := make([]string, 0, len(p.FlowFiles))
+	for k := range p.FlowFiles {
+		if err := validateFlowLangRelPath(k, "flows/", ".flow"); err != nil {
+			return nil, nil, err
+		}
+		flowKeys = append(flowKeys, k)
+	}
+	sort.Strings(flowKeys)
+	for _, k := range flowKeys {
+		raw := []byte(p.FlowFiles[k])
+		entries = append(entries, archiveEntry{name: k, data: raw})
+		digests[k] = sha256Digest(raw)
+	}
+
+	return entries, digests, nil
 }
 
 func validateBuildInputs(p *Pack, opts BuildOptions) error {

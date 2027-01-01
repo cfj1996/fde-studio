@@ -12,6 +12,8 @@ import type {
   ValidateResponse,
 } from '../bizPackStudioTypes';
 
+import { saveFlowLangFile } from '../flowLangClient';
+
 export interface StudioActionHandlers {
   ws: BizPackWorkspaceSnapshot;
   environments: ProjectEnvironmentProfile[];
@@ -25,6 +27,7 @@ export interface StudioActionHandlers {
   onSaveOperation: (op: BizOperationDraft) => Promise<void>;
   onSaveUISection?: (sec: import('../bizPackStudioTypes').BizUISectionDraft) => Promise<void>;
   onSaveUIView?: (view: import('../bizPackStudioTypes').BizUIViewDraft) => Promise<void>;
+  onSaveFlowLangFile?: (path: string, content: string) => Promise<void>;
   onOpenImportModal: () => void;
   onValidatePack: () => Promise<ValidateResponse>;
 }
@@ -149,6 +152,19 @@ export async function executeStudioAiAction(action: StudioAiActionCard, h: Studi
       const blocks = Array.isArray(p.blocks) ? (p.blocks as Array<Record<string, unknown>>) : [];
       await h.onSaveUIView({ id, forOperation, title, preferredSurface, blocks });
       return `已落盘 A2UI 只读视图「${title}」(ui/${id}.yaml)`;
+    }
+    case 'propose_flowlang_diff': {
+      const path = String(p.path || '').trim();
+      const content = typeof p.content === 'string' ? p.content : '';
+      const summary = String(p.summary || action.summary || '').trim();
+      if (!path) return '缺少目标 FlowLang 文件路径（需为 apis/*.api 或 flows/*.flow）';
+      if (!content.trim()) return `FlowLang 文件 ${path} 内容不能为空`;
+      if (h.onSaveFlowLangFile) {
+        await h.onSaveFlowLangFile(path, content);
+      } else {
+        await saveFlowLangFile(h.ws.packDir, path, content);
+      }
+      return `已写入 FlowLang 变更 ${path}${summary ? `（${summary}）` : ''}`;
     }
     case 'open_import':
       h.onOpenImportModal();

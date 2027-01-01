@@ -53,6 +53,7 @@ func (h *RuntimeHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/v2/bizruntime/packs/{packId}/drafts/{draftId}/execute", h.withEmployee(h.handleExecuteDraft))
 	mux.Handle("GET /api/v2/bizruntime/packs/{packId}/value-sets/{valueSetId}", h.withEmployee(h.handleQueryValueSet))
 	mux.Handle("POST /api/v2/bizruntime/packs/{packId}/uploads/{channelId}", h.withEmployee(h.handleUploadAsset))
+	mux.Handle("POST /api/v2/bizruntime/packs/{packId}/flows/{flowName}/run", h.withEmployee(h.handleRunPackFlow))
 }
 
 func (h *RuntimeHandler) withEmployee(next runtimeAuthedFunc) http.Handler {
@@ -232,11 +233,32 @@ func (h *RuntimeHandler) handleExecuteDraft(w http.ResponseWriter, r *http.Reque
 	writeControlJSON(w, http.StatusOK, ev)
 }
 
+func (h *RuntimeHandler) handleRunPackFlow(w http.ResponseWriter, r *http.Request, tenantID, userID string) {
+	packID := strings.TrimSpace(r.PathValue("packId"))
+	flowName := strings.TrimSpace(r.PathValue("flowName"))
+	var req struct {
+		Inputs map[string]any `json:"inputs"`
+		DryRun bool           `json:"dry_run"`
+	}
+	if err := decodeControlJSON(w, r, &req, true); err != nil {
+		writeControlError(w, http.StatusBadRequest, "invalid_input", err.Error())
+		return
+	}
+	res, err := h.runtime.RunPackFlow(r.Context(), tenantID, userID, packID, flowName, req.Inputs, req.DryRun)
+	if err != nil {
+		writeRuntimeDomainError(w, err)
+		return
+	}
+	writeControlJSON(w, http.StatusOK, res)
+}
+
 func writeRuntimeDomainError(w http.ResponseWriter, err error) {
 	msg := err.Error()
 	switch {
 	case errors.Is(err, ErrOAuthReconnectRequired):
 		writeControlError(w, http.StatusUnauthorized, "oauth_reconnect_required", msg)
+	case errors.Is(err, ErrVersionRevoked):
+		writeControlError(w, http.StatusConflict, "version_revoked", msg)
 	case errors.Is(err, ErrDraftRevisionConflict):
 		writeControlError(w, http.StatusConflict, "draft_revision_conflict", msg)
 	case errors.Is(err, ErrForbidden), errors.Is(err, ErrOperationBlocked), isEnginePermissionOrKillSwitchErr(msg):

@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Button, Card, Drawer, Form, Input, Popconfirm, Radio, Select, Space, Table, Tabs, Tag, Typography,
+  Alert, Button, Card, Drawer, Form, Input, Popconfirm, Radio, Select, Space, Tabs, Tag,
 } from 'antd';
 import type { BizRuntimeClient } from '../../api/bizRuntimeClient';
 import type {
-  BizPackSlotItem, ConformanceReport, PackEnvAuthMode, PackEnvOverview, PackVersionSummary,
+  BizPackSlotItem, ConformanceReport, PackEnvAuthMode, PackEnvOverview,
 } from '../../api/bizRuntimeTypes';
 import { PackReleaseModal } from './PackReleaseModal';
+import { PackVersionsTab } from './PackVersionsTab';
+import { formatReleaseGovernanceError } from './releaseGovernanceUtils';
 
 interface Props {
   open: boolean;
@@ -14,6 +16,7 @@ interface Props {
   client: BizRuntimeClient;
   onClose: () => void;
   onMutated: () => Promise<void>;
+  onReleasesChanged?: () => void;
 }
 
 const ENV_LABEL: Record<string, { name: string; color: string }> = {
@@ -35,13 +38,16 @@ function parseKV(text: string): Record<string, string> {
   return out;
 }
 
-export function PackDetailDrawer({ open, pack, client, onClose, onMutated }: Props) {
+export function PackDetailDrawer({
+  open, pack, client, onClose, onMutated, onReleasesChanged,
+}: Props) {
   const [envs, setEnvs] = useState<PackEnvOverview[]>([]);
   const [activeEnvId, setActiveEnvId] = useState('test');
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [releaseOpen, setReleaseOpen] = useState(false);
   const [releaseInitVer, setReleaseInitVer] = useState<string | undefined>();
+  const [rollbackTarget, setRollbackTarget] = useState<string>('');
   const [confReport, setConfReport] = useState<ConformanceReport | null>(null);
   const [form] = Form.useForm();
   const authMode: PackEnvAuthMode = Form.useWatch('auth_mode', form) ?? 'oauth2_1';
@@ -72,19 +78,45 @@ export function PackDetailDrawer({ open, pack, client, onClose, onMutated }: Pro
       setActiveEnvId(nextEnv);
       syncForm(list, nextEnv);
     } catch (err) {
-      setNotice({ type: 'error', text: err instanceof Error ? err.message : '加载环境配置失败' });
+      setNotice({ type: 'error', text: formatReleaseGovernanceError(err, '加载环境配置失败') });
     }
   }, [client, syncForm]);
 
+  const packId = pack?.pack_id ?? '';
   useEffect(() => {
-    if (open && pack) {
+    if (open && packId) {
       setNotice(null);
       setConfReport(null);
-      void loadEnvs(pack.pack_id, 'test');
+      void loadEnvs(packId, 'test');
     }
-  }, [open, pack, loadEnvs]);
+  }, [open, packId, loadEnvs]);
 
   const currentEnv = envs.find((e) => e.env_id === activeEnvId) ?? null;
+
+  const rollbackCandidates = useMemo(() => {
+    if (!pack || !currentEnv) return [];
+    const activeVer = currentEnv.release.active_version;
+    const isProd = currentEnv.env_class === 'prod' || currentEnv.env_id === 'prod';
+    return pack.versions.filter((v) => {
+      if (v.status === 'revoked') return false;
+      if (v.version === activeVer) return false;
+      if (isProd && (v.prerelease || v.version.includes('-'))) return false;
+      return true;
+    });
+  }, [pack, currentEnv]);
+
+  useEffect(() => {
+    if (!currentEnv || rollbackCandidates.length === 0) {
+      setRollbackTarget('');
+      return;
+    }
+    const prev = currentEnv.release.prev_version;
+    if (prev && rollbackCandidates.some((v) => v.version === prev)) {
+      setRollbackTarget(prev);
+    } else if (!rollbackCandidates.some((v) => v.version === rollbackTarget)) {
+      setRollbackTarget(rollbackCandidates[0].version);
+    }
+  }, [currentEnv, rollbackCandidates, rollbackTarget]);
 
   async function handleSaveEnv() {
     if (!pack || !currentEnv) return;
@@ -109,21 +141,22 @@ export function PackDetailDrawer({ open, pack, client, onClose, onMutated }: Pro
       setNotice({ type: 'success', text: `已保存 ${pack.pack_id} [${currentEnv.env_id}] 环境与认证配置` });
       await loadEnvs(pack.pack_id, currentEnv.env_id);
     } catch (err) {
-      setNotice({ type: 'error', text: err instanceof Error ? err.message : '保存失败' });
+      setNotice({ type: 'error', text: formatReleaseGovernanceError(err, '保存失败') });
     } finally {
       setSaving(false);
     }
   }
 
   async function handleRollback() {
-    if (!pack || !currentEnv) return;
+    if (!pack || !currentEnv || !rollbackTarget) return;
     try {
-      await client.rollbackPackEnv(pack.pack_id, currentEnv.env_id);
-      setNotice({ type: 'success', text: `已将 ${currentEnv.env_id} 回滚到上一版本` });
+      const rel = await client.rollbackPackEnv(pack.pack_id, currentEnv.env_id, rollbackTarget);
+      setNotice({ type: 'success', text: `已将 ${currentEnv.env_id} 回滚到版本 ${rel.active_version}` });
       await loadEnvs(pack.pack_id, currentEnv.env_id);
       await onMutated();
+      onReleasesChanged?.();
     } catch (err) {
-      setNotice({ type: 'error', text: err instanceof Error ? err.message : '回滚失败' });
+      setNotice({ type: 'error', text: formatReleaseGovernanceError(err, '回滚失败') });
     }
   }
 
@@ -140,7 +173,7 @@ export function PackDetailDrawer({ open, pack, client, onClose, onMutated }: Pro
             type="info"
             showIcon
             title="一包一平台 · 环境与认证跟着业务包走"
-            description="不同环境（test / staging / prod）独立隔离地址、密钥、运行版本与熔断。生产环境强制 HTTPS（禁私网 SSRF）且禁止部署非生产测试版。"
+            description="不同环境（test / staging / prod）独立隔离地址、密钥、运行版本与熔断。生产环境强制 HTTPS、双人复核（SoD）且禁止部署非生产版或已吊销版本。"
           />
           {notice && <Alert type={notice.type} showIcon closable title={notice.text} onClose={() => setNotice(null)} />}
 
@@ -171,14 +204,40 @@ export function PackDetailDrawer({ open, pack, client, onClose, onMutated }: Pro
                         size="small"
                         title={`当前轨道版本：${currentEnv.release.active_version || '未部署'}`}
                         extra={
-                          <Space>
-                            <Button type="primary" size="small" data-testid="drawer-deploy-btn" onClick={() => { setReleaseInitVer(undefined); setReleaseOpen(true); }}>
-                              发布版本到此环境
+                          <Space wrap size={6}>
+                            <Button
+                              type="primary"
+                              size="small"
+                              data-testid="drawer-deploy-btn"
+                              onClick={() => { setReleaseInitVer(undefined); setReleaseOpen(true); }}
+                            >
+                              {currentEnv.env_id === 'prod' ? '提交生产发布' : '发布版本到此环境'}
                             </Button>
-                            {currentEnv.release.prev_version && (
-                              <Popconfirm title={`确认回滚到 ${currentEnv.release.prev_version}？`} okText="回滚" cancelText="取消" onConfirm={() => void handleRollback()}>
-                                <Button size="small" danger>回滚至 {currentEnv.release.prev_version}</Button>
-                              </Popconfirm>
+                            {rollbackCandidates.length > 0 && (
+                              <>
+                                <Select
+                                  size="small"
+                                  style={{ width: 138 }}
+                                  value={rollbackTarget}
+                                  onChange={setRollbackTarget}
+                                  aria-label="选择回滚目标历史版本"
+                                  data-testid="rollback-version-select"
+                                  options={rollbackCandidates.map((v) => ({
+                                    value: v.version,
+                                    label: `${v.version}${v.version === currentEnv.release.prev_version ? ' (上一版)' : ''}`,
+                                  }))}
+                                />
+                                <Popconfirm
+                                  title={`确认将 ${currentEnv.env_id} 回滚至历史版本 ${rollbackTarget}？`}
+                                  okText="确认回滚"
+                                  cancelText="取消"
+                                  onConfirm={() => void handleRollback()}
+                                >
+                                  <Button size="small" danger data-testid="rollback-version-btn">
+                                    回滚至历史版本
+                                  </Button>
+                                </Popconfirm>
+                              </>
                             )}
                           </Space>
                         }
@@ -272,38 +331,19 @@ export function PackDetailDrawer({ open, pack, client, onClose, onMutated }: Pro
               {
                 key: 'versions',
                 label: `不可变版本池 (${pack?.versions.length ?? 0})`,
-                children: (
-                  <Table<PackVersionSummary>
-                    rowKey="version"
-                    size="small"
-                    pagination={false}
-                    dataSource={pack?.versions ?? []}
-                    columns={[
-                      {
-                        title: '版本号',
-                        dataIndex: 'version',
-                        render: (v: string, r) => (
-                          <Space>
-                            <Typography.Text strong>{v}</Typography.Text>
-                            <Tag color={r.prerelease || v.includes('-') ? 'orange' : 'green'}>
-                              {r.prerelease || v.includes('-') ? '非生产版' : '正式版'}
-                            </Tag>
-                          </Space>
-                        ),
-                      },
-                      { title: '发布说明', dataIndex: 'release_notes', render: (v?: string) => v || '—' },
-                      { title: '上传人', dataIndex: 'uploaded_by' },
-                      {
-                        title: '操作',
-                        render: (_, r) => (
-                          <Button size="small" type="link" onClick={() => { setReleaseInitVer(r.version); setReleaseOpen(true); }}>
-                            发布到环境
-                          </Button>
-                        ),
-                      },
-                    ]}
+                children: pack ? (
+                  <PackVersionsTab
+                    pack={pack}
+                    client={client}
+                    onOpenReleaseModal={(ver) => { setReleaseInitVer(ver); setReleaseOpen(true); }}
+                    onActionSuccess={async (msg) => {
+                      setNotice({ type: 'success', text: msg });
+                      await loadEnvs(pack.pack_id, activeEnvId);
+                      await onMutated();
+                      onReleasesChanged?.();
+                    }}
                   />
-                ),
+                ) : null,
               },
             ]}
           />
@@ -324,6 +364,7 @@ export function PackDetailDrawer({ open, pack, client, onClose, onMutated }: Pro
             setNotice({ type: 'success', text: msg });
             await loadEnvs(pack.pack_id, activeEnvId);
             await onMutated();
+            onReleasesChanged?.();
           }}
         />
       )}

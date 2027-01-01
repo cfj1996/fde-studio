@@ -33,6 +33,7 @@ type ControlHandler struct {
 	packs          *PackService
 	oauth          *OAuthService
 	releases       *ReleaseService
+	approvals      *ReleaseApprovalService
 	stores         *Stores
 	auth           control.AdminAuthenticator
 	strictProdSSRF bool
@@ -43,7 +44,10 @@ type controlAuthedFunc func(w http.ResponseWriter, r *http.Request, tenantID, ac
 
 // NewControlHandler constructs a ControlHandler wired to BizPack services, stores, and admin auth.
 func NewControlHandler(packs *PackService, oauth *OAuthService, stores *Stores, auth control.AdminAuthenticator) *ControlHandler {
-	var relSvc *ReleaseService
+	var (
+		relSvc  *ReleaseService
+		apprSvc *ReleaseApprovalService
+	)
 	if stores != nil && stores.MultiEnv != nil && packs != nil {
 		var cipher *security.EnvelopeCipher
 		if oauth != nil {
@@ -51,23 +55,32 @@ func NewControlHandler(packs *PackService, oauth *OAuthService, stores *Stores, 
 		}
 		relSvc = NewReleaseService(stores, packs, cipher, true, nil)
 	}
+	if stores != nil && stores.ReleaseApprovals != nil && packs != nil {
+		apprSvc = NewReleaseApprovalService(stores, packs, relSvc, nil)
+	}
 	return &ControlHandler{
-		packs:    packs,
-		oauth:    oauth,
-		releases: relSvc,
-		stores:   stores,
-		auth:     auth,
-		now:      func() time.Time { return time.Now().UTC() },
+		packs:     packs,
+		oauth:     oauth,
+		releases:  relSvc,
+		approvals: apprSvc,
+		stores:    stores,
+		auth:      auth,
+		now:       func() time.Time { return time.Now().UTC() },
 	}
 }
 
 // SetReleaseService overrides the ReleaseService (e.g., to disable allowPrivateNonProd in prod).
-func (h *ControlHandler) SetReleaseService(rel *ReleaseService) { h.releases = rel }
+func (h *ControlHandler) SetReleaseService(rel *ReleaseService) {
+	h.releases = rel
+	if h.approvals != nil {
+		h.approvals.SetReleaseService(rel)
+	}
+}
 
 // SetStrictProdSSRF forbids tenant-controlled allow_private_net even on legacy /env endpoints.
 func (h *ControlHandler) SetStrictProdSSRF(strict bool) { h.strictProdSSRF = strict }
 
-// RegisterRoutes mounts all 13 /control/v2/bizruntime/* endpoints onto mux.
+// RegisterRoutes mounts all /control/v2/bizruntime/* endpoints onto mux.
 func (h *ControlHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /control/v2/bizruntime/packs", h.withRoles(rolesPackRead, h.handleListPacks))
 	mux.Handle("POST /control/v2/bizruntime/packs/upload", h.withRoles(rolesPackUpload, h.handleUploadPack))
@@ -83,6 +96,7 @@ func (h *ControlHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("DELETE /control/v2/bizruntime/kill-switches", h.withRoles(rolesAdminMutate, h.handleDeleteKillSwitch))
 	mux.Handle("GET /control/v2/bizruntime/audit", h.withRoles(rolesAdminRead, h.handleQueryAudit))
 	h.registerMultiEnvRoutes(mux)
+	h.registerReleaseApprovalRoutes(mux)
 }
 
 func (h *ControlHandler) withRoles(allowed []control.AdminRole, next controlAuthedFunc) http.Handler {
@@ -155,7 +169,7 @@ func (h *ControlHandler) handleUploadPack(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	writeControlJSON(w, http.StatusCreated, summary)
+	h.handleProdUploadApproval(w, r, tenantID, actor, targetEnv, releaseNotes, summary)
 }
 
 func (h *ControlHandler) handleDiffVersions(w http.ResponseWriter, r *http.Request, tenantID, _ string) {
@@ -166,16 +180,19 @@ func (h *ControlHandler) handleDiffVersions(w http.ResponseWriter, r *http.Reque
 		writeControlError(w, http.StatusBadRequest, "invalid_input", "packId, from, and to query parameters are required")
 		return
 	}
-	changes, err := h.packs.DiffVersions(r.Context(), tenantID, packID, fromVer, toVer)
+	report, err := h.packs.DiffVersionsReport(r.Context(), tenantID, packID, fromVer, toVer)
 	if err != nil {
-		writeControlDomainError(w, err)
+		writeReleaseDomainError(w, err)
 		return
 	}
 	writeControlJSON(w, http.StatusOK, map[string]any{
-		"pack_id":      packID,
-		"from_version": fromVer,
-		"to_version":   toVer,
-		"changes":      changes,
+		"pack_id":         packID,
+		"from_version":    fromVer,
+		"to_version":      toVer,
+		"changes":         report.Changes,
+		"highest_risk":    report.HighestRisk,
+		"high_risk_count": report.HighRiskCount,
+		"breaking_count":  report.BreakingCount,
 	})
 }
 
@@ -417,32 +434,6 @@ func readPackUploadBytes(w http.ResponseWriter, r *http.Request) ([]byte, int, s
 	return data, 0, "", ""
 }
 
-func readControlBodyBytes(w http.ResponseWriter, r *http.Request) ([]byte, error) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxControlJSONBytes)
-	data, err := io.ReadAll(r.Body)
-	if err != nil {
-		return nil, fmt.Errorf("read request body: %w", err)
-	}
-	return data, nil
-}
-
-func decodeControlJSON(w http.ResponseWriter, r *http.Request, dst any, allowEmpty bool) error {
-	raw, err := readControlBodyBytes(w, r)
-	if err != nil {
-		return err
-	}
-	if len(strings.TrimSpace(string(raw))) == 0 {
-		if allowEmpty {
-			return nil
-		}
-		return errors.New("request body is required")
-	}
-	if err := json.Unmarshal(raw, dst); err != nil {
-		return fmt.Errorf("invalid JSON payload: %w", err)
-	}
-	return nil
-}
-
 func writeControlDomainError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrManualTokenForbidden):
@@ -470,18 +461,3 @@ func writeControlDomainError(w http.ResponseWriter, err error) {
 	}
 }
 
-func writeControlJSON(w http.ResponseWriter, status int, payload any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(payload)
-}
-
-func writeControlError(w http.ResponseWriter, status int, code, message string) {
-	writeControlJSON(w, status, map[string]any{
-		"error": map[string]string{
-			"code":    code,
-			"message": message,
-		},
-	})
-}

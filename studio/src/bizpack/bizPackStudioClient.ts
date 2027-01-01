@@ -25,6 +25,10 @@ import {
   createStudioTransport, isTauriRuntime, resolveTauriInvoke,
   type BizPackTauriInvoke,
 } from './client/studioTransport';
+import {
+  fetchHubReleaseRequests,
+  normalizeHubUploadResult,
+} from './client/releaseApprovalClient';
 import type {
   BizOperationDraft, BizPackProjectSummary, BizPackStudioClient,
   BizPackWorkspaceSnapshot, ConflictDecision, ConflictRecord,
@@ -291,6 +295,7 @@ function createEngineMethods(
   store: ClientStore,
   callTauri: ReturnType<typeof createStudioTransport>['callTauri'],
   callServer: ReturnType<typeof createStudioTransport>['callServer'],
+  fetchImpl?: typeof fetch,
 ) {
   return {
     importRoutes: (content: string, format: string) => callTauri('bizpack_import_routes', { content, format }, () => parseRoutesFallback(content)),
@@ -319,17 +324,27 @@ function createEngineMethods(
       const envKind = targetEnv?.kind;
       const autoDeploy = Boolean(opts?.autoDeploy && envKind && envKind !== 'prod');
       const releaseNotes = opts?.releaseNotes?.trim() || '';
-      return callTauri<HubUploadResult>(
+      const raw = await callTauri<HubUploadResult>(
         'bizpack_upload_to_hub',
         { hubUrl, authToken, archiveBase64, targetEnv: envKind ?? null, autoDeploy, releaseNotes: releaseNotes || null },
         () => ({
-          uploaded: true, packId: 'kp-mall', version: '1.0.0', hubUrl,
+          uploaded: true,
+          packId: 'kp-mall',
+          version: '1.0.0',
+          hubUrl,
+          releaseRequestId: envKind === 'prod' ? `rel_demo_${Date.now().toString(36)}` : undefined,
+          approvalStatus: envKind === 'prod' ? 'pending_review' : (autoDeploy ? 'active' : undefined),
+          riskLevel: envKind === 'prod' ? 'low' : undefined,
+          stagingVerified: envKind === 'prod' ? false : undefined,
           message: targetEnv
-            ? `已签发并上传至 ${targetEnv.name} Hub${autoDeploy ? '（并自动部署到测试环境）' : '（演练模式）'}`
+            ? `已签发并上传至 ${targetEnv.name} Hub${autoDeploy ? '（并自动部署到测试环境）' : envKind === 'prod' ? '（已提交生产审批单）' : '（演练模式）'}`
             : '已签发并上传至 Hub（演练模式）',
         }),
       );
+      return normalizeHubUploadResult(raw);
     },
+    listReleaseRequests: (hubUrl: string, authToken: string, packId: string, envId?: string) =>
+      fetchHubReleaseRequests(hubUrl, authToken, packId, envId, fetchImpl),
     simulateTurn: async (req: Parameters<BizPackStudioClient['simulateTurn']>[0]) => {
       const payload = req.base_url ? req : { ...req, base_url: store.getBaseUrl(req.pack_dir) };
       const raw = await callServer<RawSimResponse>('/studio/v2/simulate/turn', payload, req.pack_dir, () => buildDemoSimulateTurn(payload));
@@ -342,5 +357,5 @@ function createEngineMethods(
 export function createBizPackStudioClient(options: BizPackClientOptions = {}): BizPackStudioClient {
   const store = createClientStore(options);
   const { callTauri, callServer } = createStudioTransport(options, store.memoryTokens);
-  return { ...createWorkspaceMethods(store, callTauri), ...createEngineMethods(store, callTauri, callServer) };
+  return { ...createWorkspaceMethods(store, callTauri), ...createEngineMethods(store, callTauri, callServer, options.fetchImpl) };
 }

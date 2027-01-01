@@ -28,26 +28,28 @@ func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore {
 func NewPostgresStores(pool *pgxpool.Pool) *Stores {
 	pg := NewPostgresStore(pool)
 	return &Stores{
-		Packs:        pg,
-		EnvConfigs:   pg,
-		MultiEnv:     pg,
-		OAuth:        pg,
-		KillSwitches: pg,
-		Confirm:      pg,
-		Drafts:       pg,
-		Audits:       pg,
+		Packs:            pg,
+		EnvConfigs:       pg,
+		MultiEnv:         pg,
+		ReleaseApprovals: pg,
+		OAuth:            pg,
+		KillSwitches:     pg,
+		Confirm:          pg,
+		Drafts:           pg,
+		Audits:           pg,
 	}
 }
 
 var (
-	_ PackStore         = (*PostgresStore)(nil)
-	_ EnvConfigStore    = (*PostgresStore)(nil)
-	_ MultiEnvStore     = (*PostgresStore)(nil)
-	_ OAuthStore        = (*PostgresStore)(nil)
-	_ KillSwitchStore   = (*PostgresStore)(nil)
-	_ ConfirmTokenStore = (*PostgresStore)(nil)
-	_ DraftStore        = (*PostgresStore)(nil)
-	_ AuditStore        = (*PostgresStore)(nil)
+	_ PackStore            = (*PostgresStore)(nil)
+	_ EnvConfigStore       = (*PostgresStore)(nil)
+	_ MultiEnvStore        = (*PostgresStore)(nil)
+	_ ReleaseApprovalStore = (*PostgresStore)(nil)
+	_ OAuthStore           = (*PostgresStore)(nil)
+	_ KillSwitchStore      = (*PostgresStore)(nil)
+	_ ConfirmTokenStore    = (*PostgresStore)(nil)
+	_ DraftStore           = (*PostgresStore)(nil)
+	_ AuditStore           = (*PostgresStore)(nil)
 )
 
 type pgRowScanner interface {
@@ -74,11 +76,12 @@ func (s *PostgresStore) PutVersion(ctx context.Context, rec PackVersionRecord) e
 	tag, err := s.pool.Exec(ctx, `
 		INSERT INTO biz_pack_versions (
 			tenant_id, pack_id, version, archive_bytes, bundle_sha256,
-			security_epoch, manifest_json, attestation_json, release_notes, prerelease, uploaded_by, uploaded_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11, $12)
+			security_epoch, manifest_json, attestation_json, release_notes, prerelease, status, uploaded_by, uploaded_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11, $12, $13)
 		ON CONFLICT (tenant_id, pack_id, version) DO NOTHING
 	`, rec.TenantID, rec.PackID, rec.Version, rec.ArchiveBytes, rec.BundleSHA256,
-		rec.SecurityEpoch, string(manifestJSON), string(attJSON), rec.ReleaseNotes, rec.Prerelease || IsPrerelease(rec.Version), rec.UploadedBy, rec.UploadedAt.UTC())
+		rec.SecurityEpoch, string(manifestJSON), string(attJSON), rec.ReleaseNotes,
+		rec.Prerelease || IsPrerelease(rec.Version), normalizeVersionStatus(rec.Status), rec.UploadedBy, rec.UploadedAt.UTC())
 	if err != nil {
 		return fmt.Errorf("bizruntime: insert biz_pack_versions: %w", err)
 	}
@@ -91,7 +94,10 @@ func (s *PostgresStore) PutVersion(ctx context.Context, rec PackVersionRecord) e
 func (s *PostgresStore) GetVersion(ctx context.Context, tenantID, packID, version string) (*PackVersionRecord, error) {
 	row := s.pool.QueryRow(ctx, `
 		SELECT tenant_id, pack_id, version, archive_bytes, bundle_sha256,
-		       security_epoch, manifest_json, attestation_json, uploaded_by, uploaded_at
+		       security_epoch, manifest_json, attestation_json,
+		       COALESCE(release_notes, ''), COALESCE(prerelease, FALSE),
+		       COALESCE(status, 'uploaded'), revoked_at, COALESCE(revoked_by, ''), COALESCE(revoked_reason, ''),
+		       uploaded_by, uploaded_at
 		  FROM biz_pack_versions
 		 WHERE tenant_id = $1 AND pack_id = $2 AND version = $3
 	`, tenantID, packID, version)
@@ -106,27 +112,16 @@ func (s *PostgresStore) GetVersion(ctx context.Context, tenantID, packID, versio
 }
 
 func (s *PostgresStore) ListVersions(ctx context.Context, tenantID, packID string) ([]PackVersionRecord, error) {
-	var (
-		rows pgx.Rows
-		err  error
-	)
-	if packID == "" {
-		rows, err = s.pool.Query(ctx, `
-			SELECT tenant_id, pack_id, version, archive_bytes, bundle_sha256,
-			       security_epoch, manifest_json, attestation_json, uploaded_by, uploaded_at
-			  FROM biz_pack_versions
-			 WHERE tenant_id = $1
-			 ORDER BY uploaded_at DESC, version DESC
-		`, tenantID)
-	} else {
-		rows, err = s.pool.Query(ctx, `
-			SELECT tenant_id, pack_id, version, archive_bytes, bundle_sha256,
-			       security_epoch, manifest_json, attestation_json, uploaded_by, uploaded_at
-			  FROM biz_pack_versions
-			 WHERE tenant_id = $1 AND pack_id = $2
-			 ORDER BY uploaded_at DESC, version DESC
-		`, tenantID, packID)
-	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT tenant_id, pack_id, version, archive_bytes, bundle_sha256,
+		       security_epoch, manifest_json, attestation_json,
+		       COALESCE(release_notes, ''), COALESCE(prerelease, FALSE),
+		       COALESCE(status, 'uploaded'), revoked_at, COALESCE(revoked_by, ''), COALESCE(revoked_reason, ''),
+		       uploaded_by, uploaded_at
+		  FROM biz_pack_versions
+		 WHERE tenant_id = $1 AND ($2 = '' OR pack_id = $2)
+		 ORDER BY uploaded_at DESC, version DESC
+	`, tenantID, packID)
 	if err != nil {
 		return nil, fmt.Errorf("bizruntime: list biz_pack_versions: %w", err)
 	}
@@ -151,11 +146,15 @@ func scanPackVersion(sc pgRowScanner) (PackVersionRecord, error) {
 	)
 	err := sc.Scan(
 		&rec.TenantID, &rec.PackID, &rec.Version, &rec.ArchiveBytes, &rec.BundleSHA256,
-		&rec.SecurityEpoch, &manifestRaw, &attRaw, &rec.UploadedBy, &rec.UploadedAt,
+		&rec.SecurityEpoch, &manifestRaw, &attRaw,
+		&rec.ReleaseNotes, &rec.Prerelease,
+		&rec.Status, &rec.RevokedAt, &rec.RevokedBy, &rec.RevokedReason,
+		&rec.UploadedBy, &rec.UploadedAt,
 	)
 	if err != nil {
 		return PackVersionRecord{}, err
 	}
+	rec.Status = normalizeVersionStatus(rec.Status)
 	if len(manifestRaw) > 0 {
 		if err := json.Unmarshal(manifestRaw, &rec.Manifest); err != nil {
 			return PackVersionRecord{}, err
@@ -461,25 +460,12 @@ func (s *PostgresStore) DeleteRule(ctx context.Context, tenantID, packID, opID s
 }
 
 func (s *PostgresStore) ListRules(ctx context.Context, tenantID, packID string) ([]KillSwitchRule, error) {
-	var (
-		rows pgx.Rows
-		err  error
-	)
-	if packID == "" {
-		rows, err = s.pool.Query(ctx, `
-			SELECT tenant_id, pack_id, op_id, mode, source, reason, updated_by, updated_at
-			  FROM biz_kill_switches
-			 WHERE tenant_id = $1
-			 ORDER BY pack_id ASC, op_id ASC
-		`, tenantID)
-	} else {
-		rows, err = s.pool.Query(ctx, `
-			SELECT tenant_id, pack_id, op_id, mode, source, reason, updated_by, updated_at
-			  FROM biz_kill_switches
-			 WHERE tenant_id = $1 AND pack_id = $2
-			 ORDER BY pack_id ASC, op_id ASC
-		`, tenantID, packID)
-	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT tenant_id, pack_id, op_id, mode, source, reason, updated_by, updated_at
+		  FROM biz_kill_switches
+		 WHERE tenant_id = $1 AND ($2 = '' OR pack_id = $2)
+		 ORDER BY pack_id ASC, op_id ASC
+	`, tenantID, packID)
 	if err != nil {
 		return nil, fmt.Errorf("bizruntime: list biz_kill_switches: %w", err)
 	}

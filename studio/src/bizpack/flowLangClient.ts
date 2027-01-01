@@ -1,197 +1,96 @@
-import { resolveStudioServerUrl } from './client/studioTransport';
+import {
+  detectFlowLangBaseUrl,
+  listFlowLangFiles,
+  resolveFlowLangFetch,
+  saveFlowLangFile,
+  type FlowLangFilesClientOptions,
+} from './flowLangFilesClient';
+import {
+  offlineCompileFallback,
+  offlineCompleteFallback,
+  offlineDryRunFallback,
+  resetDemoFlowLangStore,
+} from './flowLangOffline';
+import {
+  normalizeExecutionPlan,
+  type FlowLangCompileResponse,
+  type FlowLangCompleteResponse,
+  type FlowLangCompletionItem,
+  type FlowLangDiagnostic,
+  type FlowLangDryRunMock,
+  type FlowLangDryRunResponse,
+  type FlowLangDryRunStep,
+  type FlowLangEvalResponse,
+  type FlowLangFormatResponse,
+  type FlowLangHoverResponse,
+  type FlowLangImportAPIResponse,
+} from './flowLangTypes';
 
-export interface FlowLangSpan {
-  file: string;
-  line: number;
-  col: number;
-}
+export * from './flowLangTypes';
+export { listFlowLangFiles, resetDemoFlowLangStore, saveFlowLangFile };
 
-export interface FlowLangDiagnostic {
-  code: string;
-  severity: 'error' | 'warning';
-  message: string;
-  help?: string;
-  span?: FlowLangSpan;
-}
+export type FlowLangClientOptions = FlowLangFilesClientOptions;
 
-export interface FlowLangStagePlan {
-  stage: number;
-  fetches: string[];
-}
-
-export interface FlowLangExecutionPlan {
-  flow_name: string;
-  stages: FlowLangStagePlan[];
-  worst_case_read_calls: number;
-  worst_case_write_calls: number;
-  has_commit: boolean;
-  taint_warnings?: string[];
-  ir_digest?: string;
-}
-
-export interface FlowLangCompileResponse {
-  ok: boolean;
-  mode: 'live' | 'offline-preview';
-  digest?: string;
-  plan?: FlowLangExecutionPlan;
-  diagnostics: FlowLangDiagnostic[];
+interface RawProtocolEnvelope {
+  ok?: boolean;
+  result?: Record<string, unknown>;
+  diagnostics?: FlowLangDiagnostic[];
   error?: string;
 }
 
-export interface FlowLangEvalResponse {
-  ok: boolean;
-  mode: 'live' | 'offline-preview';
-  value?: unknown;
-  outputType?: string;
-  diagnostics: FlowLangDiagnostic[];
-  error?: string;
-}
+type ProtocolCallOutcome =
+  | { kind: 'unreachable' }
+  | { kind: 'http_error'; status: number; message: string }
+  | { kind: 'ok'; data: RawProtocolEnvelope };
 
-export const DEFAULT_FLOWLANG_API_SRC = `connector mall_erp {
-  protocol: http
-}
+async function callProtocol(
+  method: string,
+  params: Record<string, unknown>,
+  opts?: FlowLangClientOptions,
+): Promise<ProtocolCallOutcome> {
+  const baseUrl = detectFlowLangBaseUrl(opts?.baseUrl);
+  const fetchFn = resolveFlowLangFetch(opts);
+  if (!baseUrl || !fetchFn) return { kind: 'unreachable' };
 
-type Order {
-  id: string
-  order_no: string
-  status: string
-  store_id?: string
-  amount_fen: int
-  cost_fen: int @confidential
-}
-
-type Store {
-  id: string
-  name: string
-  @pii
-  contact_phone: string
-}
-
-endpoint mall.orders.list {
-  connector: mall_erp
-  effect: read
-  method: POST
-  path: "/admin/orders/page"
-  input {
-    status?: string
-    page_size: int = 50
-  }
-  output: list<Order>
-}
-
-endpoint mall.stores.batch_get {
-  connector: mall_erp
-  effect: read
-  method: POST
-  path: "/admin/stores/batch"
-  input {
-    store_ids: list<string>
-  }
-  output: list<Store>
-}
-`;
-
-export const DEFAULT_FLOWLANG_FLOW_SRC = `import mall from "./mall.api"
-
-fn fen_to_yuan(fen: int) -> decimal = fen / 100
-
-/// 分页查询订单并批量关联门店信息
-@title("订单与门店聚合查询")
-flow orders_with_store {
-  inputs {
-    status?: string
-    page_size: int = 50
-  }
-
-  fetch orders = mall.orders.list {
-    with { status: input.status, page_size: input.page_size }
-  }
-
-  fetch stores = mall.stores.batch_get {
-    for_each_batch {
-      from: orders
-      pick: store_id
-      distinct: true
-      batch_size: 50
-      max_batches: 5
-    }
-    with { store_ids: batch }
-  }
-
-  output orders {
-    attach stores on store_id == id as store
-    derive { amount_yuan: fen_to_yuan(amount_fen) }
-    omit cost_fen, store.contact_phone
-  }
-}
-`;
-
-function detectStudioBaseUrl(): string {
-  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-  const legacyUrl = (env?.VITE_STUDIO_ENGINE_URL || '').trim().replace(/\/$/, '');
-  return resolveStudioServerUrl() || legacyUrl;
-}
-
-function offlineCompilePreview(apiSrc: string, flowSrc: string): FlowLangCompileResponse {
-  const diagnostics: FlowLangDiagnostic[] = [];
-  const flowMatch = flowSrc.match(/flow\s+([a-zA-Z_][a-zA-Z0-9_]*)/);
-  if (!flowMatch) {
-    diagnostics.push({
-      code: 'E_SYNTAX_UNEXPECTED',
-      severity: 'error',
-      message: '未找到有效的 flow <name> { ... } 声明',
-      help: '示例: flow orders_with_store { ... }',
-      span: { file: 'main.flow', line: 1, col: 1 },
+  let resp: Response;
+  try {
+    resp = await fetchFn(`${baseUrl}/studio/v2/flowlang/protocol`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ version: 'v1', method, params }),
     });
-    return { ok: false, mode: 'offline-preview', diagnostics };
+  } catch (err) {
+    if (err instanceof TypeError) return { kind: 'unreachable' };
+    return { kind: 'http_error', status: 0, message: err instanceof Error ? err.message : String(err) };
   }
 
-  const fetches = [...flowSrc.matchAll(/fetch\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*=/g)].map((m) => m[1]);
-  const hasBatch = /for_each_batch\s*\{/.test(flowSrc);
-  const maxBatches = Number(flowSrc.match(/max_batches\s*:\s*(\d+)/)?.[1] ?? '1');
-  const hasCommit = /\bcommit\s+[a-zA-Z0-9_.]+\s*\{/.test(flowSrc);
-  const hasPii = /@(pii|confidential|secret)/.test(apiSrc);
-  const hasOmit = /\bomit\s+/.test(flowSrc);
-
-  if (hasPii && !hasOmit) {
-    diagnostics.push({
-      code: 'E_SEC_TAINT_EXPOSED',
-      severity: 'error',
-      message: '输出中可能暴露 @pii / @confidential 字段，请使用 omit 或脱敏函数处理',
-      help: '在 output 管道中添加 omit cost_fen, store.contact_phone',
-      span: { file: 'main.flow', line: 1, col: 1 },
-    });
+  if (!resp.ok) {
+    const body = (await resp.json().catch(() => null)) as { error?: { message?: string } | string } | null;
+    const msg =
+      typeof body?.error === 'string'
+        ? body.error
+        : body?.error?.message || `FlowLang 引擎请求失败 (HTTP ${resp.status})`;
+    return { kind: 'http_error', status: resp.status, message: msg };
   }
 
-  const stages: FlowLangStagePlan[] = [];
-  if (fetches.length > 0) {
-    stages.push({ stage: 0, fetches: [fetches[0]] });
-    if (fetches.length > 1) {
-      stages.push({ stage: 1, fetches: fetches.slice(1) });
-    }
-  }
+  const data = (await resp.json()) as RawProtocolEnvelope;
+  return { kind: 'ok', data };
+}
 
-  const worstReads = Math.max(1, fetches.length) + (hasBatch ? Math.max(0, maxBatches - 1) : 0);
-  const digestSeed = `${apiSrc.length}:${flowSrc.length}:${flowMatch[1]}`;
-  const hex = Array.from(digestSeed)
-    .reduce((acc, ch) => ((acc * 31 + ch.charCodeAt(0)) >>> 0), 0x811c9dc5)
-    .toString(16)
-    .padStart(8, '0');
-
-  return {
-    ok: diagnostics.every((d) => d.severity !== 'error'),
-    mode: 'offline-preview',
-    digest: `sha256:offline_${hex}`,
-    plan: {
-      flow_name: flowMatch[1],
-      stages,
-      worst_case_read_calls: worstReads,
-      worst_case_write_calls: hasCommit ? 1 : 0,
-      has_commit: hasCommit,
-      ir_digest: `sha256:offline_${hex}`,
-    },
-    diagnostics,
+function buildFilesMap(apiFilename: string, apiSrc: string, extraFiles?: Record<string, string>): Record<string, string> {
+  const files: Record<string, string> = {};
+  const addEntry = (path: string, content: string) => {
+    const clean = path.replace(/^\.\//, '');
+    files[clean] = content;
+    const base = clean.split('/').pop() || clean;
+    files[base] = content;
+    files[`./${base}`] = content;
   };
+  if (extraFiles) {
+    for (const [k, v] of Object.entries(extraFiles)) addEntry(k, v);
+  }
+  addEntry(apiFilename, apiSrc);
+  return files;
 }
 
 export async function compileFlowLangSpec(
@@ -199,48 +98,37 @@ export async function compileFlowLangSpec(
   apiSrc: string,
   flowFilename: string,
   flowSrc: string,
+  extraFiles?: Record<string, string>,
+  opts?: FlowLangClientOptions,
 ): Promise<FlowLangCompileResponse> {
-  const baseUrl = detectStudioBaseUrl();
-  if (!baseUrl || typeof fetch !== 'function') {
-    return offlineCompilePreview(apiSrc, flowSrc);
+  const outcome = await callProtocol(
+    'compile_flow',
+    { filename: flowFilename, src: flowSrc, files: buildFilesMap(apiFilename, apiSrc, extraFiles) },
+    opts,
+  );
+  if (outcome.kind === 'unreachable') {
+    return offlineCompileFallback(apiSrc, flowSrc);
   }
-  try {
-    const resp = await fetch(`${baseUrl}/studio/v2/flowlang/protocol`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        version: 'v1',
-        method: 'compile_flow',
-        params: {
-          filename: flowFilename,
-          src: flowSrc,
-          files: { [apiFilename]: apiSrc },
-        },
-      }),
-    });
-    if (!resp.ok) return offlineCompilePreview(apiSrc, flowSrc);
-    const data = (await resp.json()) as {
-      ok: boolean;
-      result?: { digest?: string; plan?: FlowLangExecutionPlan };
-      diagnostics?: FlowLangDiagnostic[];
-      error?: string;
-    };
-    return {
-      ok: Boolean(data.ok),
-      mode: 'live',
-      digest: data.result?.digest ?? data.result?.plan?.ir_digest,
-      plan: data.result?.plan,
-      diagnostics: data.diagnostics ?? [],
-      error: data.error,
-    };
-  } catch {
-    return offlineCompilePreview(apiSrc, flowSrc);
+  if (outcome.kind === 'http_error') {
+    return { ok: false, mode: 'live', diagnostics: [], error: outcome.message };
   }
+  const { data } = outcome;
+  const plan = normalizeExecutionPlan(data.result?.plan);
+  const digest = typeof data.result?.digest === 'string' ? data.result.digest : plan?.ir_digest;
+  return {
+    ok: Boolean(data.ok),
+    mode: 'live',
+    digest,
+    plan,
+    diagnostics: Array.isArray(data.diagnostics) ? data.diagnostics : [],
+    error: data.error,
+  };
 }
 
 export async function evalFlowLangExpression(
   exprSrc: string,
   varsJson: string,
+  opts?: FlowLangClientOptions,
 ): Promise<FlowLangEvalResponse> {
   let vars: Record<string, unknown> = {};
   try {
@@ -248,50 +136,204 @@ export async function evalFlowLangExpression(
   } catch (err) {
     return {
       ok: false,
-      mode: 'offline-preview',
+      mode: 'offline_fallback',
       diagnostics: [],
       error: `变量 JSON 格式错误: ${(err as Error).message}`,
     };
   }
+  const env: Record<string, string> = {};
+  for (const k of Object.keys(vars)) env[k] = 'any';
 
-  const baseUrl = detectStudioBaseUrl();
-  if (baseUrl && typeof fetch === 'function') {
-    try {
-      const env: Record<string, string> = {};
-      for (const k of Object.keys(vars)) env[k] = 'any';
-      const resp = await fetch(`${baseUrl}/studio/v2/flowlang/protocol`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          version: 'v1',
-          method: 'eval_expr',
-          params: { filename: '<sandbox>', src: exprSrc, env, vars },
-        }),
-      });
-      if (resp.ok) {
-        const data = (await resp.json()) as {
-          ok: boolean;
-          result?: { value?: unknown; output_type?: string };
-          diagnostics?: FlowLangDiagnostic[];
-          error?: string;
-        };
-        return {
-          ok: Boolean(data.ok),
-          mode: 'live',
-          value: data.result?.value,
-          outputType: data.result?.output_type,
-          diagnostics: data.diagnostics ?? [],
-          error: data.error,
-        };
-      }
-    } catch {
-      // Fall through to offline preview
-    }
+  const outcome = await callProtocol('eval_expr', { filename: '<sandbox>', src: exprSrc, env, vars }, opts);
+  if (outcome.kind === 'unreachable') {
+    return {
+      ok: exprSrc.trim().length > 0,
+      mode: 'offline_fallback',
+      value: `已静态校验表达式 (${exprSrc.trim()})；连接本地 Go Studio Engine 后将返回实时定点数求值结果`,
+      diagnostics: [],
+    };
   }
+  if (outcome.kind === 'http_error') {
+    return { ok: false, mode: 'live', diagnostics: [], error: outcome.message };
+  }
+  const res = outcome.data.result ?? {};
   return {
-    ok: exprSrc.trim().length > 0,
-    mode: 'offline-preview',
-    value: `已静态校验表达式 (${exprSrc.trim()})；连接本地 Go Studio Engine 后将返回实时定点数求值结果`,
-    diagnostics: [],
+    ok: Boolean(outcome.data.ok),
+    mode: 'live',
+    value: res.value,
+    outputType: typeof res.type === 'string' ? res.type : (typeof res.output_type === 'string' ? res.output_type : undefined),
+    diagnostics: Array.isArray(outcome.data.diagnostics) ? outcome.data.diagnostics : [],
+    error: outcome.data.error,
+  };
+}
+
+export async function formatFlowLangSource(
+  source: string,
+  opts?: FlowLangClientOptions,
+): Promise<FlowLangFormatResponse> {
+  const outcome = await callProtocol('format', { source }, opts);
+  if (outcome.kind === 'unreachable') {
+    const cleaned = `${source.replace(/\r\n/g, '\n').split('\n').map((l) => l.replace(/[ \t]+$/g, '')).join('\n').trimEnd()}\n`;
+    return { ok: true, mode: 'offline_fallback', formatted: cleaned };
+  }
+  if (outcome.kind === 'http_error') {
+    return { ok: false, mode: 'live', formatted: source, error: outcome.message };
+  }
+  const formatted = typeof outcome.data.result?.formatted === 'string' ? outcome.data.result.formatted : source;
+  return { ok: Boolean(outcome.data.ok), mode: 'live', formatted, error: outcome.data.error };
+}
+
+export async function importFlowLangAPI(
+  format: 'openapi' | 'har' | 'curl' | 'auto',
+  content: string,
+  moduleName = 'imported',
+  opts?: FlowLangClientOptions,
+): Promise<FlowLangImportAPIResponse> {
+  const outcome = await callProtocol('import_api', { format, content, module: moduleName }, opts);
+  if (outcome.kind === 'unreachable') {
+    const trimmed = content.trim();
+    if (!trimmed) {
+      return { ok: false, mode: 'offline_fallback', api_source: '', endpoint_count: 0, error: '导入内容不能为空' };
+    }
+    const urlMatch = trimmed.match(/https?:\/\/[^\s'"]+/);
+    const pathPart = urlMatch ? new URL(urlMatch[0]).pathname : '/api/imported';
+    const methodMatch = trimmed.match(/-X\s+(GET|POST|PUT|PATCH|DELETE)/i);
+    const method = (methodMatch?.[1] || 'GET').toUpperCase();
+    const epId = `${moduleName}.${pathPart.replace(/^\/+|\/+$/g, '').replace(/[^a-zA-Z0-9]+/g, '_') || 'endpoint'}`;
+    const apiSrc = `connector ${moduleName}_api {\n  protocol: http\n}\n\nendpoint ${epId} {\n  connector: ${moduleName}_api\n  effect: ${method === 'GET' ? 'read' : 'write'}\n  method: ${method}\n  path: "${pathPart}"\n  output: any\n}\n`;
+    return { ok: true, mode: 'offline_fallback', api_source: apiSrc, endpoint_count: 1 };
+  }
+  if (outcome.kind === 'http_error') {
+    return { ok: false, mode: 'live', api_source: '', endpoint_count: 0, error: outcome.message };
+  }
+  const res = outcome.data.result ?? {};
+  return {
+    ok: Boolean(outcome.data.ok),
+    mode: 'live',
+    api_source: typeof res.api_source === 'string' ? res.api_source : '',
+    endpoint_count: Number(res.endpoint_count ?? 0),
+    error: outcome.data.error,
+  };
+}
+
+export async function completeFlowLang(
+  req: {
+    fileKind: 'api' | 'flow';
+    apiSources: Record<string, string>;
+    flowSource?: string;
+    envKeys?: string[];
+    prefix?: string;
+    line?: number;
+    col?: number;
+  },
+  opts?: FlowLangClientOptions,
+): Promise<FlowLangCompleteResponse> {
+  const outcome = await callProtocol(
+    'complete',
+    {
+      file_kind: req.fileKind,
+      api_sources: req.apiSources,
+      flow_source: req.flowSource ?? '',
+      env_keys: req.envKeys ?? [],
+      prefix: req.prefix ?? '',
+      line: req.line ?? 0,
+      col: req.col ?? 0,
+    },
+    opts,
+  );
+  if (outcome.kind === 'unreachable') {
+    return {
+      ok: true,
+      mode: 'offline_fallback',
+      items: offlineCompleteFallback(req.fileKind, req.apiSources, req.envKeys ?? [], req.prefix ?? ''),
+    };
+  }
+  if (outcome.kind === 'http_error') {
+    return { ok: false, mode: 'live', items: [], error: outcome.message };
+  }
+  const rawItems = outcome.data.result?.items;
+  return {
+    ok: Boolean(outcome.data.ok),
+    mode: 'live',
+    items: Array.isArray(rawItems) ? (rawItems as FlowLangCompletionItem[]) : [],
+    error: outcome.data.error,
+  };
+}
+
+export async function hoverFlowLang(
+  req: { symbol: string; apiSources: Record<string, string>; envKeys?: string[] },
+  opts?: FlowLangClientOptions,
+): Promise<FlowLangHoverResponse> {
+  const outcome = await callProtocol(
+    'hover',
+    { symbol: req.symbol, api_sources: req.apiSources, env_keys: req.envKeys ?? [] },
+    opts,
+  );
+  if (outcome.kind === 'unreachable') {
+    return { ok: false, mode: 'offline_fallback', symbol: req.symbol };
+  }
+  if (outcome.kind === 'http_error') {
+    return { ok: false, mode: 'live', error: outcome.message };
+  }
+  const res = outcome.data.result ?? {};
+  return {
+    ok: Boolean(outcome.data.ok),
+    mode: 'live',
+    symbol: typeof res.symbol === 'string' ? res.symbol : req.symbol,
+    kind: typeof res.kind === 'string' ? res.kind : undefined,
+    markdown: typeof res.markdown === 'string' ? res.markdown : undefined,
+    error: outcome.data.error,
+  };
+}
+
+export async function dryRunFlowLang(
+  req: {
+    apiSources: Record<string, string>;
+    flowName: string;
+    flowSource: string;
+    inputs: Record<string, unknown>;
+    env?: Record<string, unknown>;
+    mocks: Record<string, FlowLangDryRunMock>;
+  },
+  opts?: FlowLangClientOptions,
+): Promise<FlowLangDryRunResponse> {
+  const normalizedApis: Record<string, string> = {};
+  for (const [k, v] of Object.entries(req.apiSources)) {
+    const clean = k.replace(/^\.\//, '');
+    normalizedApis[clean] = v;
+    const base = clean.split('/').pop() || clean;
+    normalizedApis[base] = v;
+    normalizedApis[`./${base}`] = v;
+  }
+  const outcome = await callProtocol(
+    'dry_run_flow',
+    {
+      api_sources: normalizedApis,
+      flow_name: req.flowName,
+      flow_source: req.flowSource,
+      inputs: req.inputs,
+      env: req.env ?? {},
+      mocks: req.mocks,
+    },
+    opts,
+  );
+  if (outcome.kind === 'unreachable') {
+    return offlineDryRunFallback(Object.values(req.apiSources).join('\n'), req.flowSource, req.mocks);
+  }
+  if (outcome.kind === 'http_error') {
+    return { ok: false, mode: 'live', steps: [], diagnostics: [], error: outcome.message };
+  }
+  const res = outcome.data.result ?? {};
+  return {
+    ok: Boolean(outcome.data.ok),
+    mode: 'live',
+    output: res.output,
+    plan: normalizeExecutionPlan(res.plan),
+    steps: Array.isArray(res.steps) ? (res.steps as FlowLangDryRunStep[]) : [],
+    rule_violations: Array.isArray(res.rule_violations)
+      ? (res.rule_violations as Array<{ id?: string; message?: string }>)
+      : undefined,
+    diagnostics: Array.isArray(outcome.data.diagnostics) ? outcome.data.diagnostics : [],
+    error: outcome.data.error,
   };
 }

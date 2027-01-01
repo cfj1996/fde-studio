@@ -270,6 +270,84 @@ func detectRemovedRules(oldRules, newRules []RuleDef) []string {
 	return removed
 }
 
+func detectModifiedRuleExprs(oldRules, newRules []RuleDef) []string {
+	oldByID := make(map[string]RuleDef, len(oldRules))
+	for _, r := range oldRules {
+		oldByID[r.ID] = r
+	}
+	var reasons []string
+	for _, nr := range newRules {
+		or, ok := oldByID[nr.ID]
+		if !ok {
+			continue
+		}
+		if strings.TrimSpace(or.Expr) != strings.TrimSpace(nr.Expr) {
+			reasons = append(reasons, fmt.Sprintf("modified guardrail rule %q expr", nr.ID))
+		}
+	}
+	return reasons
+}
+
+func detectModifiedSharedExprs(oldExprs, newExprs map[string]ExprMacroDef) []string {
+	var reasons []string
+	for _, k := range sortedMapKeys(oldExprs) {
+		newE, ok := newExprs[k]
+		if !ok {
+			continue
+		}
+		if strings.TrimSpace(oldExprs[k].Expr) != strings.TrimSpace(newE.Expr) {
+			reasons = append(reasons, fmt.Sprintf("modified shared expr %q", k))
+		}
+	}
+	return reasons
+}
+
+func detectPermissionKeyRelaxation(oldPK, newPK PermissionKeySet) []string {
+	var reasons []string
+	newAll := toStringSet(newPK.AllOf)
+	oldAny := toStringSet(oldPK.AnyOf)
+
+	if len(oldPK.AllOf) > 0 && len(newPK.AllOf) == 0 && len(newPK.AnyOf) > 0 {
+		reasons = append(reasons, "permission_keys relaxed: switched from all_of to any_of")
+	} else {
+		for _, k := range oldPK.AllOf {
+			if _, ok := newAll[k]; !ok {
+				reasons = append(reasons, fmt.Sprintf("permission_keys relaxed: removed required key %q", k))
+			}
+		}
+	}
+	if len(oldPK.AnyOf) > 0 && len(newPK.AnyOf) == 0 && len(newPK.AllOf) == 0 {
+		reasons = append(reasons, "permission_keys relaxed: removed all any_of keys")
+	} else if len(oldPK.AnyOf) > 0 {
+		for _, k := range newPK.AnyOf {
+			if _, ok := oldAny[k]; !ok {
+				reasons = append(reasons, fmt.Sprintf("permission_keys relaxed: expanded any_of with %q", k))
+			}
+		}
+	}
+	return reasons
+}
+
+func isReadOnlyRole(role string) bool {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "get", "list", "search", "query", "read":
+		return true
+	default:
+		return false
+	}
+}
+
+func isHighRiskAddedOperation(op Operation) bool {
+	if op.Commit != nil && strings.TrimSpace(op.Commit.Call) != "" {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(op.Confirm), "required") {
+		return true
+	}
+	role := strings.TrimSpace(op.Role)
+	return role != "" && !isReadOnlyRole(role)
+}
+
 func removedMapKeys[V any](label string, oldM, newM map[string]V) []string {
 	var reasons []string
 	for _, k := range sortedMapKeys(oldM) {

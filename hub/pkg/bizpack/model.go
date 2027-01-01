@@ -49,6 +49,8 @@ type Pack struct {
 	UIViews        []UIView          `yaml:"ui_views,omitempty" json:"ui_views,omitempty"`
 	Evidence       []Evidence        `yaml:"evidence,omitempty" json:"evidence"`
 	Conflicts      []Conflict        `yaml:"conflicts,omitempty" json:"conflicts"`
+	APIFiles       map[string]string `yaml:"-" json:"api_files,omitempty"`
+	FlowFiles      map[string]string `yaml:"-" json:"flow_files,omitempty"`
 	Sources        map[string]string `yaml:"-" json:"-"`
 }
 

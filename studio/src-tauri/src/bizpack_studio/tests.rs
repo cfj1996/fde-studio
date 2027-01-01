@@ -774,3 +774,87 @@ fn ui_section_and_ui_view_roundtrip_and_secret_guard() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn s_flowlang_files_list_save_and_guards() {
+    let root = make_temp_dir("flowlang-files");
+    let pack_dir = root.join("mall-pack");
+    create_bizpack_project("Mall FlowLang", &pack_dir).expect("create pack");
+
+    // Listing empty pack_dir returns empty arrays and creates NO apis/ or flows/ dirs
+    let empty = bizpack_list_flowlang_files(pack_dir.to_string_lossy().into_owned())
+        .expect("list empty");
+    assert!(empty.apis.is_empty());
+    assert!(empty.flows.is_empty());
+    assert!(!pack_dir.join("apis").exists());
+    assert!(!pack_dir.join("flows").exists());
+
+    // Saving valid .api and .flow files succeeds atomically
+    let api_src = "connector mall_erp { protocol: http }\ntype Order { id: string }\n";
+    let flow_src = "import mall from \"./mall.api\"\nflow orders { output { ok: true } }\n";
+    let saved_api = bizpack_save_flowlang_file(
+        pack_dir.to_string_lossy().into_owned(),
+        "apis/mall.api".into(),
+        api_src.into(),
+    )
+    .expect("save apis/mall.api");
+    assert_eq!(saved_api.path, "apis/mall.api");
+    let saved_flow = bizpack_save_flowlang_file(
+        pack_dir.to_string_lossy().into_owned(),
+        "flows/orders.flow".into(),
+        flow_src.into(),
+    )
+    .expect("save flows/orders.flow");
+    assert_eq!(saved_flow.path, "flows/orders.flow");
+
+    let snap = bizpack_list_flowlang_files(pack_dir.to_string_lossy().into_owned())
+        .expect("list saved");
+    assert_eq!(snap.apis.len(), 1);
+    assert_eq!(snap.apis[0].path, "apis/mall.api");
+    assert_eq!(snap.apis[0].content, api_src);
+    assert_eq!(snap.flows.len(), 1);
+    assert_eq!(snap.flows[0].path, "flows/orders.flow");
+    assert_eq!(snap.flows[0].content, flow_src);
+
+    // Path traversal, wrong prefix/ext, hidden files rejected
+    for bad_path in [
+        "../evil.api",
+        "apis/../evil.api",
+        "apis/bad.txt",
+        "flows/bad.api",
+        "objects/prod.yaml",
+        "apis/.api",
+        "apis/.hidden.api",
+        "/etc/passwd.api",
+    ] {
+        assert!(
+            bizpack_save_flowlang_file(
+                pack_dir.to_string_lossy().into_owned(),
+                bad_path.into(),
+                "connector x { protocol: http }\n".into(),
+            )
+            .is_err(),
+            "expected bad path '{bad_path}' to be rejected"
+        );
+    }
+
+    // Secret / base_url literals rejected and not written to disk
+    for bad_content in [
+        "base_url: https://prod.corp.com\n",
+        "// Bearer eyJhbGciOiJIUzI1NiJ9.abcdef\n",
+        "api_key = \"sk-1234567890abcdef\"\n",
+    ] {
+        assert!(
+            bizpack_save_flowlang_file(
+                pack_dir.to_string_lossy().into_owned(),
+                "apis/secret.api".into(),
+                bad_content.into(),
+            )
+            .is_err(),
+            "expected secret content to be rejected"
+        );
+    }
+    assert!(!pack_dir.join("apis/secret.api").exists());
+
+    let _ = fs::remove_dir_all(&root);
+}

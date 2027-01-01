@@ -968,3 +968,149 @@ BEGIN
             EXECUTE FUNCTION prevent_biz_audit_events_mutation();
     END IF;
 END $$;
+
+-- =============================================================================
+-- Module A: Hub FDE Asset Release Approval Workflow (SoD), Version Lifecycle,
+-- Multi-Env Config/Release Slots & Append-Only Release Audit Trail
+-- =============================================================================
+
+-- 1. Extend biz_pack_versions with release notes, prerelease flag, and revocation lifecycle.
+ALTER TABLE biz_pack_versions ADD COLUMN IF NOT EXISTS release_notes TEXT NOT NULL DEFAULT '';
+ALTER TABLE biz_pack_versions ADD COLUMN IF NOT EXISTS prerelease BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE biz_pack_versions ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'uploaded';
+ALTER TABLE biz_pack_versions ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ;
+ALTER TABLE biz_pack_versions ADD COLUMN IF NOT EXISTS revoked_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE biz_pack_versions ADD COLUMN IF NOT EXISTS revoked_reason TEXT NOT NULL DEFAULT '';
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+         WHERE conrelid = 'biz_pack_versions'::regclass
+           AND conname = 'chk_biz_pack_versions_status_enum'
+    ) THEN
+        ALTER TABLE biz_pack_versions
+            ADD CONSTRAINT chk_biz_pack_versions_status_enum
+            CHECK (status IN ('uploaded', 'revoked'));
+    END IF;
+END $$;
+
+-- 2. Multi-environment per-(tenant_id, pack_id, env_id) upstream & auth configurations.
+CREATE TABLE IF NOT EXISTS biz_pack_env_configs (
+    tenant_id               TEXT        NOT NULL,
+    pack_id                 TEXT        NOT NULL,
+    env_id                  TEXT        NOT NULL,
+    env_class               TEXT        NOT NULL DEFAULT 'test',
+    base_url                TEXT        NOT NULL DEFAULT '',
+    allowed_hosts           JSONB       NOT NULL DEFAULT '[]'::jsonb,
+    auth_mode               TEXT        NOT NULL DEFAULT 'oauth2_1',
+    oauth_discovery_url     TEXT        NOT NULL DEFAULT '',
+    oauth_client_id         TEXT        NOT NULL DEFAULT '',
+    oauth_client_secret_env JSONB,
+    auth_header_name        TEXT        NOT NULL DEFAULT '',
+    auth_prefix             TEXT        NOT NULL DEFAULT '',
+    tenant_secret_env       JSONB,
+    permission_keys_path    TEXT        NOT NULL DEFAULT '',
+    context_defaults        JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    updated_by              TEXT        NOT NULL DEFAULT '',
+    updated_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (tenant_id, pack_id, env_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_biz_pack_env_configs_tenant_pack
+    ON biz_pack_env_configs (tenant_id, pack_id);
+
+-- 3. Multi-environment per-(tenant_id, pack_id, env_id) active/previous/candidate release slots.
+CREATE TABLE IF NOT EXISTS biz_pack_env_releases (
+    tenant_id             TEXT        NOT NULL,
+    pack_id               TEXT        NOT NULL,
+    env_id                TEXT        NOT NULL,
+    env_class             TEXT        NOT NULL DEFAULT 'test',
+    active_version        TEXT        NOT NULL DEFAULT '',
+    prev_version          TEXT        NOT NULL DEFAULT '',
+    candidate_version     TEXT        NOT NULL DEFAULT '',
+    candidate_testers     JSONB       NOT NULL DEFAULT '[]'::jsonb,
+    release_notes         TEXT        NOT NULL DEFAULT '',
+    breaking_acknowledged BOOLEAN     NOT NULL DEFAULT FALSE,
+    updated_by            TEXT        NOT NULL DEFAULT '',
+    updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (tenant_id, pack_id, env_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_biz_pack_env_releases_tenant_pack
+    ON biz_pack_env_releases (tenant_id, pack_id);
+
+-- 4. Release approval workflow requests (SoD, staging promotion gate, high-risk semantic diff).
+CREATE TABLE IF NOT EXISTS biz_release_requests (
+    id                     TEXT        PRIMARY KEY,
+    tenant_id              TEXT        NOT NULL,
+    pack_id                TEXT        NOT NULL,
+    version                TEXT        NOT NULL,
+    env_id                 TEXT        NOT NULL,
+    bundle_sha256          TEXT        NOT NULL DEFAULT '',
+    status                 TEXT        NOT NULL DEFAULT 'pending_review'
+                           CHECK (status IN ('pending_review', 'approved', 'rejected', 'active', 'superseded', 'cancelled')),
+    candidate_only         BOOLEAN     NOT NULL DEFAULT FALSE,
+    candidate_testers_json JSONB       NOT NULL DEFAULT '[]'::jsonb,
+    release_notes          TEXT        NOT NULL DEFAULT '',
+    risk_level             TEXT        NOT NULL DEFAULT 'low',
+    diff_summary_json      JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    staging_verified       BOOLEAN     NOT NULL DEFAULT FALSE,
+    emergency_override     BOOLEAN     NOT NULL DEFAULT FALSE,
+    override_reason        TEXT        NOT NULL DEFAULT '',
+    requested_by           TEXT        NOT NULL DEFAULT '',
+    requested_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    reviewed_by            TEXT        NOT NULL DEFAULT '',
+    reviewed_at            TIMESTAMPTZ,
+    decision_note          TEXT        NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_biz_release_requests_tenant_status
+    ON biz_release_requests (tenant_id, status, requested_at DESC);
+CREATE INDEX IF NOT EXISTS idx_biz_release_requests_pack_env
+    ON biz_release_requests (tenant_id, pack_id, env_id, requested_at DESC);
+
+-- 5. Strict append-only release governance audit trail.
+CREATE TABLE IF NOT EXISTS biz_release_audit_events (
+    event_id      TEXT        PRIMARY KEY,
+    tenant_id     TEXT        NOT NULL,
+    pack_id       TEXT        NOT NULL,
+    version       TEXT        NOT NULL DEFAULT '',
+    env_id        TEXT        NOT NULL DEFAULT '',
+    request_id    TEXT        NOT NULL DEFAULT '',
+    action        TEXT        NOT NULL
+                  CHECK (action IN ('upload', 'submit_review', 'approve', 'reject', 'deploy', 'rollback', 'revoke')),
+    actor         TEXT        NOT NULL DEFAULT '',
+    bundle_sha256 TEXT        NOT NULL DEFAULT '',
+    risk_level    TEXT        NOT NULL DEFAULT '',
+    detail_json   JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_biz_release_audit_tenant_time
+    ON biz_release_audit_events (tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_biz_release_audit_tenant_pack
+    ON biz_release_audit_events (tenant_id, pack_id, created_at DESC);
+
+CREATE OR REPLACE FUNCTION prevent_biz_release_audit_events_mutation()
+RETURNS TRIGGER AS $$
+BEGIN
+    RAISE EXCEPTION 'biz_release_audit_events is append-only: % is forbidden', TG_OP;
+END;
+$$ LANGUAGE plpgsql;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+          FROM pg_trigger
+         WHERE tgname = 'trg_biz_release_audit_events_immutable'
+           AND tgrelid = 'biz_release_audit_events'::regclass
+    ) THEN
+        CREATE TRIGGER trg_biz_release_audit_events_immutable
+            BEFORE UPDATE OR DELETE ON biz_release_audit_events
+            FOR EACH ROW
+            EXECUTE FUNCTION prevent_biz_release_audit_events_mutation();
+    END IF;
+END $$;
+

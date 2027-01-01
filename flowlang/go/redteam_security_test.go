@@ -473,4 +473,51 @@ flow fanout {
 			t.Fatalf("expected %s on malformed Unicode tokens, got %v", CodeSyntaxUnexpected, diags)
 		}
 	})
+
+	t.Run("2000-deep nested list type returns CodeBudgetExceeded without stack overflow", func(t *testing.T) {
+		deepType := strings.Repeat("list<", 2000) + "int" + strings.Repeat(">", 2000)
+		apiSrc := "type Bomb {\n  x: " + deepType + "\n}\n"
+		_, diags := ParseAPI("deep_list.api", apiSrc)
+		if !hasDiagCode(diags, CodeBudgetExceeded) {
+			t.Fatalf("expected %s for 2000-deep list<...>, got %d diags: %v", CodeBudgetExceeded, len(diags), diags)
+		}
+
+		unclosed := "type Unclosed {\n  x: " + strings.Repeat("list<", 2000) + "int\n}\n"
+		_, diags2 := ParseAPI("unclosed_list.api", unclosed)
+		if !hasDiagCode(diags2, CodeBudgetExceeded) {
+			t.Fatalf("expected %s for unclosed 2000-deep list<..., got %d diags", CodeBudgetExceeded, len(diags2))
+		}
+	})
+
+	t.Run("2000-deep nested inline object type returns CodeBudgetExceeded", func(t *testing.T) {
+		deepObj := strings.Repeat("{ a: ", 2000) + "int" + strings.Repeat(" }", 2000)
+		apiSrc := "type ObjBomb {\n  x: " + deepObj + "\n}\n"
+		_, diags := ParseAPI("deep_obj.api", apiSrc)
+		if !hasDiagCode(diags, CodeBudgetExceeded) {
+			t.Fatalf("expected %s for 2000-deep inline object type, got %d diags", CodeBudgetExceeded, len(diags))
+		}
+	})
+
+	t.Run("2000-deep unary prefix chains return CodeBudgetExceeded", func(t *testing.T) {
+		bangs := strings.Repeat("!", 2000) + "x"
+		_, diags := ParseExpr("bangs.expr", bangs)
+		if !hasDiagCode(diags, CodeBudgetExceeded) {
+			t.Fatalf("expected %s for 2000-deep !!!!x, got %v", CodeBudgetExceeded, diags)
+		}
+
+		minuses := strings.Repeat("-", 2000) + "1"
+		_, diags2 := ParseExpr("minuses.expr", minuses)
+		if !hasDiagCode(diags2, CodeBudgetExceeded) {
+			t.Fatalf("expected %s for 2000-deep ----1, got %v", CodeBudgetExceeded, diags2)
+		}
+	})
+
+	t.Run("lexer rejects token flood exceeding maxTokens", func(t *testing.T) {
+		flood := strings.Repeat("1 + ", 100005) + "1"
+		_, diags := ParseExpr("flood.expr", flood)
+		if !hasDiagCode(diags, CodeBudgetExceeded) {
+			t.Fatalf("expected %s for >200000 token flood, got %d diags", CodeBudgetExceeded, len(diags))
+		}
+	})
 }
+

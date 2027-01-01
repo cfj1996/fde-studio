@@ -1,3 +1,5 @@
+export type RiskLevel = 'high' | 'medium' | 'low';
+
 export interface BizRuntimeErrorEnvelope {
   error?: {
     code?: string;
@@ -5,20 +7,37 @@ export interface BizRuntimeErrorEnvelope {
     from_version?: string;
     to_version?: string;
     breaking_changes?: DiffChange[];
+    highest_risk?: RiskLevel | string;
+    high_risk_count?: number;
+    diff_summary?: DiffReport;
   };
   code?: string;
   message?: string;
 }
 
+export type PackVersionStatus = 'uploaded' | 'revoked';
+
 export interface PackVersionSummary {
+  tenant_id?: string;
   pack_id: string;
   version: string;
   bundle_sha256: string;
   security_epoch: number;
   release_notes?: string;
   prerelease?: boolean;
+  status?: PackVersionStatus | string;
+  revoked_at?: string;
+  revoked_by?: string;
+  revoked_reason?: string;
   uploaded_by: string;
   uploaded_at: string;
+}
+
+export interface UploadPackResponse extends PackVersionSummary {
+  release_request_id?: string;
+  approval_status?: ReleaseRequestStatus | string;
+  risk_level?: RiskLevel | string;
+  staging_verified?: boolean;
 }
 
 export interface TenantPackSlot {
@@ -40,7 +59,15 @@ export interface DiffChange {
   id: string;
   action: 'added' | 'modified' | 'removed';
   breaking: boolean;
+  risk_level?: RiskLevel;
   reason: string;
+}
+
+export interface DiffReport {
+  changes: DiffChange[];
+  breaking_count: number;
+  high_risk_count: number;
+  highest_risk?: RiskLevel | string;
 }
 
 export interface PackDiffResponse {
@@ -48,6 +75,9 @@ export interface PackDiffResponse {
   from_version: string;
   to_version: string;
   changes: DiffChange[];
+  highest_risk?: RiskLevel | string;
+  high_risk_count?: number;
+  breaking_count?: number;
 }
 
 export interface AssignCandidateInput {
@@ -229,6 +259,99 @@ export interface DeployEnvInput {
   candidate_testers?: string[];
   release_notes?: string;
   confirm_breaking?: boolean;
+}
+
+export type ReleaseRequestStatus =
+  | 'pending_review'
+  | 'approved'
+  | 'rejected'
+  | 'active'
+  | 'superseded'
+  | 'cancelled';
+
+export interface ReleaseRequestItem {
+  id: string;
+  tenant_id: string;
+  pack_id: string;
+  version: string;
+  env_id: string;
+  bundle_sha256: string;
+  status: ReleaseRequestStatus;
+  candidate_only: boolean;
+  candidate_testers: string[];
+  release_notes: string;
+  risk_level: RiskLevel | string;
+  diff_summary: DiffReport;
+  staging_verified: boolean;
+  emergency_override: boolean;
+  override_reason?: string;
+  requested_by: string;
+  requested_at: string;
+  reviewed_by?: string;
+  reviewed_at?: string;
+  decision_note?: string;
+}
+
+export type ReleaseAuditAction =
+  | 'upload'
+  | 'submit_review'
+  | 'approve'
+  | 'reject'
+  | 'deploy'
+  | 'rollback'
+  | 'revoke';
+
+export interface ReleaseAuditEvent {
+  event_id: string;
+  tenant_id: string;
+  pack_id: string;
+  version?: string;
+  env_id?: string;
+  request_id?: string;
+  action: ReleaseAuditAction | string;
+  actor: string;
+  bundle_sha256?: string;
+  risk_level?: RiskLevel | string;
+  detail?: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ListReleaseRequestsParams {
+  status?: string;
+  pack_id?: string;
+  env_id?: string;
+}
+
+export interface SubmitReleaseRequestInput {
+  pack_id: string;
+  version: string;
+  env_id?: string;
+  candidate_only?: boolean;
+  candidate_testers?: string[];
+  release_notes?: string;
+}
+
+export interface ApproveReleaseInput {
+  decision_note?: string;
+  release_notes?: string;
+  confirm_high_risk?: boolean;
+  confirm_breaking?: boolean;
+  emergency_override?: boolean;
+  override_reason?: string;
+  candidate_only?: boolean;
+  candidate_testers?: string[];
+}
+
+export interface RejectReleaseInput {
+  decision_note: string;
+}
+
+export interface RevokeVersionInput {
+  reason: string;
+}
+
+export interface RollbackEnvInput {
+  target_version?: string;
 }
 
 export interface BizRuntimeClientOptions {

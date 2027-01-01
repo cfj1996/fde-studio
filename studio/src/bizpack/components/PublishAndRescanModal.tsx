@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { StudioAuthSession } from '../../auth/studioAuth';
 import { getPublishableEnvironments } from '../client/envStore';
 import type {
+  HubReleaseRequest,
   HubUploadResult,
   OAuthConformanceReport,
   PackBuildResponse,
@@ -10,6 +11,7 @@ import type {
   TestRunResponse,
   ValidateResponse,
 } from '../bizPackStudioTypes';
+import { PublishApprovalBanner } from './PublishApprovalBanner';
 
 export interface PublishAndRescanModalProps {
   open: boolean;
@@ -32,6 +34,12 @@ export interface PublishAndRescanModalProps {
     targetEnv?: ProjectEnvironmentProfile,
     opts?: { autoDeploy?: boolean; releaseNotes?: string },
   ) => Promise<HubUploadResult>;
+  onListReleaseRequests?: (
+    hubUrl: string,
+    authToken: string,
+    packId: string,
+    envId?: string,
+  ) => Promise<HubReleaseRequest[]>;
 }
 
 interface GateChecksResultProps {
@@ -96,12 +104,13 @@ interface PackOutputPanelProps {
   onAutoDeployChange: (v: boolean) => void;
   onReleaseNotesChange: (v: string) => void;
   onUpload: () => void;
+  onListReleaseRequests?: PublishAndRescanModalProps['onListReleaseRequests'];
 }
 
 function PackOutputPanel({
   packRes, environments, selectedEnvId, hubSession, hubUrl, hubToken, autoDeploy, releaseNotes,
   uploadRes, busy, onSelectEnv, onOpenEnvManager, onHubUrlChange, onHubTokenChange,
-  onAutoDeployChange, onReleaseNotesChange, onUpload,
+  onAutoDeployChange, onReleaseNotesChange, onUpload, onListReleaseRequests,
 }: PackOutputPanelProps) {
   const publishable = getPublishableEnvironments(environments);
   const selectedEnv = publishable.find((e) => e.id === selectedEnvId) ?? null;
@@ -180,7 +189,20 @@ function PackOutputPanel({
         <button type="button" disabled={busy || !selectedEnv} onClick={onUpload}>一键上传至 Hub</button>
         <a className="btn-secondary btn-sm" download={packRes.filename} href={`data:application/octet-stream;base64,${packRes.archive_base64}`}>导出 .fdepack 文件</a>
       </div>
-      {uploadRes && <div className="notice-ok small" data-testid="publish-upload-result">{uploadRes.message}（{uploadRes.packId} v{uploadRes.version}）</div>}
+      {uploadRes && (
+        <>
+          <div className="notice-ok small" data-testid="publish-upload-result">
+            {uploadRes.message}（{uploadRes.packId} v{uploadRes.version}）
+          </div>
+          <PublishApprovalBanner
+            uploadRes={uploadRes}
+            hubUrl={hubSession?.hubUrl || hubUrl}
+            authToken={hubSession?.accessToken || hubToken}
+            envId={selectedEnv?.kind}
+            onListReleaseRequests={onListReleaseRequests}
+          />
+        </>
+      )}
     </div>
   );
 }
@@ -198,7 +220,7 @@ function ConflictBlockerBanner({ count, onJump }: { count: number; onJump: () =>
 
 export function PublishAndRescanModal({
   open, packDir, unresolvedConflicts, environments, hubSession, onClose, onJumpToConflicts, onOpenEnvManager,
-  onValidate, onRescan, onRunTests, onRunOAuth, onBuildPack, onUploadToHub,
+  onValidate, onRescan, onRunTests, onRunOAuth, onBuildPack, onUploadToHub, onListReleaseRequests,
 }: PublishAndRescanModalProps) {
   const publishable = getPublishableEnvironments(environments);
   const [selectedEnvId, setSelectedEnvId] = useState(publishable[0]?.id ?? '');
@@ -300,6 +322,7 @@ export function PublishAndRescanModal({
               targetEnv,
               { autoDeploy: targetEnv?.kind !== 'prod' && autoDeploy, releaseNotes },
             )))}
+            onListReleaseRequests={onListReleaseRequests}
           />
         )}
       </div>

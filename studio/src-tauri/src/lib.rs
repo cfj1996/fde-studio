@@ -175,6 +175,8 @@ pub fn run() {
             bizpack_studio::commands::bizpack_import_har_or_curl,
             bizpack_studio::commands::bizpack_rescan_evidence,
             bizpack_studio::commands::bizpack_upload_to_hub,
+            bizpack_studio::commands::bizpack_list_flowlang_files,
+            bizpack_studio::commands::bizpack_save_flowlang_file,
             app_state_store::studio_load_app_state,
             app_state_store::studio_save_app_state
         ])

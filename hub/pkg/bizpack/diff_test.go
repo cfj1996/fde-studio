@@ -454,3 +454,99 @@ func TestDiffOperationSafetyRegressions(t *testing.T) {
 	})
 }
 
+func TestDiffHighRiskSemanticClassification(t *testing.T) {
+	findOp := func(t *testing.T, p *Pack, id string) *Operation {
+		t.Helper()
+		for i := range p.Operations {
+			if p.Operations[i].ID == id {
+				return &p.Operations[i]
+			}
+		}
+		t.Fatalf("operation %q not found", id)
+		return nil
+	}
+
+	t.Run("new write or commit operation is high risk while new read op is low risk", func(t *testing.T) {
+		oldP, newP := mustLoadKpMall(t), mustLoadKpMall(t)
+		newP.Operations = append(newP.Operations,
+			Operation{
+				APIVersion: APIVersionV02,
+				Kind:       KindOperation,
+				ID:         "mall.product.bulk_delete",
+				Role:       "delete",
+				Title:      "Bulk Delete",
+				Confirm:    "required",
+				Commit:     &CommitSpec{Mode: "direct", Call: "mall.product.save"},
+			},
+			Operation{
+				APIVersion: APIVersionV02,
+				Kind:       KindOperation,
+				ID:         "mall.product.quick_read",
+				Role:       "get",
+				Title:      "Quick Read",
+			},
+		)
+		rep := DiffWithReport(oldP, newP)
+		chWrite := requireDiffChange(t, rep.Changes, KindOperation, "mall.product.bulk_delete", diffActionAdded)
+		if chWrite.RiskLevel != RiskLevelHigh || chWrite.Breaking {
+			t.Fatalf("expected new write op high-risk non-breaking, got %+v", chWrite)
+		}
+		chRead := requireDiffChange(t, rep.Changes, KindOperation, "mall.product.quick_read", diffActionAdded)
+		if chRead.RiskLevel != RiskLevelLow || chRead.Breaking {
+			t.Fatalf("expected new read op low-risk non-breaking, got %+v", chRead)
+		}
+		if rep.HighestRisk != RiskLevelHigh || rep.HighRiskCount != 1 {
+			t.Fatalf("unexpected DiffReport: %+v", rep)
+		}
+	})
+
+	t.Run("permission_keys relaxation (removing key or switching ALL to ANY) is high risk", func(t *testing.T) {
+		oldP, newP := mustLoadKpMall(t), mustLoadKpMall(t)
+		op := findOp(t, newP, "mall.product.set_level_price")
+		origKeys := append([]string(nil), op.PermissionKeys.AllOf...)
+		if len(origKeys) == 0 {
+			origKeys = []string{"price:set"}
+			findOp(t, oldP, "mall.product.set_level_price").PermissionKeys.AllOf = origKeys
+		}
+		op.PermissionKeys.AllOf = nil
+		op.PermissionKeys.AnyOf = origKeys
+
+		rep := DiffWithReport(oldP, newP)
+		ch := requireDiffChange(t, rep.Changes, KindOperation, "mall.product.set_level_price", diffActionModified)
+		if ch.RiskLevel != RiskLevelHigh || !ch.Breaking {
+			t.Fatalf("expected all_of -> any_of relaxation to be breaking+high-risk, got %+v", ch)
+		}
+		if rep.HighestRisk != RiskLevelHigh || rep.HighRiskCount == 0 {
+			t.Fatalf("expected high-risk report, got %+v", rep)
+		}
+	})
+
+	t.Run("guardrail rule expr modification is high risk", func(t *testing.T) {
+		oldP, newP := mustLoadKpMall(t), mustLoadKpMall(t)
+		op := findOp(t, newP, "mall.product.set_level_price")
+		if len(op.Rules) == 0 {
+			t.Fatal("expected kp-mall set_level_price to have rules")
+		}
+		op.Rules[0].Expr = "true"
+
+		rep := DiffWithReport(oldP, newP)
+		ch := requireDiffChange(t, rep.Changes, KindOperation, "mall.product.set_level_price", diffActionModified)
+		if ch.RiskLevel != RiskLevelHigh {
+			t.Fatalf("expected rule expr change to be high-risk, got %+v", ch)
+		}
+		if rep.HighestRisk != RiskLevelHigh || rep.HighRiskCount != 1 {
+			t.Fatalf("unexpected DiffReport for rule expr change: %+v", rep)
+		}
+	})
+
+	t.Run("UI-only change stays low risk", func(t *testing.T) {
+		oldP, newP := mustLoadKpMall(t), mustLoadKpMall(t)
+		newP.UISections[0].Title = "Updated Title"
+		rep := DiffWithReport(oldP, newP)
+		if rep.HighestRisk != RiskLevelLow || rep.HighRiskCount != 0 || rep.BreakingCount != 0 {
+			t.Fatalf("expected UI-only change to be low risk, got %+v", rep)
+		}
+	})
+}
+
+

@@ -217,8 +217,12 @@ func (s *ReleaseService) DeployToEnv(ctx context.Context, tenantID, packID, rawE
 	if envClass == EnvClassProd && IsPrerelease(ver) {
 		return nil, ErrPrereleaseForbiddenInProd
 	}
-	if _, err := s.stores.Packs.GetVersion(ctx, tenantID, packID, ver); err != nil {
+	meta, err := s.stores.Packs.GetVersionMeta(ctx, tenantID, packID, ver)
+	if err != nil {
 		return nil, err
+	}
+	if meta.Status == VersionStatusRevoked {
+		return nil, fmt.Errorf("%w: %s@%s", ErrVersionRevoked, packID, ver)
 	}
 
 	cur, err := s.stores.MultiEnv.GetPackEnvRelease(ctx, tenantID, packID, envID)
@@ -229,25 +233,26 @@ func (s *ReleaseService) DeployToEnv(ctx context.Context, tenantID, packID, rawE
 		cur = &PackEnvRelease{TenantID: tenantID, PackID: packID, EnvID: envID, EnvClass: envClass, CandidateTesters: []string{}}
 	}
 
-	// Automatic Breaking Change gate against currently active version in this environment
+	// Automatic Fail-Closed Breaking Change gate against currently active version in this environment
 	breakingAck := false
 	if cur.ActiveVersion != "" && cur.ActiveVersion != ver && !req.CandidateOnly {
 		changes, diffErr := s.packs.DiffVersions(ctx, tenantID, packID, cur.ActiveVersion, ver)
-		if diffErr == nil {
-			var breaking []bizpack.DiffChange
-			for _, ch := range changes {
-				if ch.Breaking {
-					breaking = append(breaking, ch)
+		if diffErr != nil {
+			return nil, fmt.Errorf("bizruntime: pre-deploy diff failed: %w", diffErr)
+		}
+		var breaking []bizpack.DiffChange
+		for _, ch := range changes {
+			if ch.Breaking {
+				breaking = append(breaking, ch)
+			}
+		}
+		if len(breaking) > 0 {
+			if !req.ConfirmBreaking {
+				return nil, &BreakingChangeGateError{
+					FromVersion: cur.ActiveVersion, ToVersion: ver, Changes: breaking,
 				}
 			}
-			if len(breaking) > 0 {
-				if !req.ConfirmBreaking {
-					return nil, &BreakingChangeGateError{
-						FromVersion: cur.ActiveVersion, ToVersion: ver, Changes: breaking,
-					}
-				}
-				breakingAck = true
-			}
+			breakingAck = true
 		}
 	}
 
@@ -279,12 +284,30 @@ func (s *ReleaseService) DeployToEnv(ctx context.Context, tenantID, packID, rawE
 			CandidateTesters: cur.CandidateTesters, UpdatedBy: actor, UpdatedAt: now,
 		})
 	}
+	s.packs.NotifyCacheInvalidation(ctx, PackCacheInvalidationEvent{
+		TenantID: tenantID, PackID: packID, Version: ver, BundleSHA256: meta.BundleSHA256,
+		Action: InvalidationActionActivate, EmittedAt: now,
+	})
+	if s.stores.ReleaseApprovals != nil {
+		_ = s.stores.ReleaseApprovals.AppendReleaseAudit(ctx, ReleaseAuditEvent{
+			TenantID: tenantID, PackID: packID, Version: ver, EnvID: envID,
+			Action: ReleaseAuditDeploy, Actor: actor, BundleSHA256: meta.BundleSHA256,
+			Detail: map[string]any{"env_class": envClass, "candidate_only": req.CandidateOnly},
+			CreatedAt: now,
+		})
+	}
 	return cur, nil
 }
 
 // RollbackEnv reverts envID back to its previous active version.
 func (s *ReleaseService) RollbackEnv(ctx context.Context, tenantID, packID, rawEnvID, actor string) (*PackEnvRelease, error) {
-	envID, _, err := NormalizeEnvIDAndClass(rawEnvID, "")
+	return s.RollbackEnvToVersion(ctx, tenantID, packID, rawEnvID, "", actor)
+}
+
+// RollbackEnvToVersion atomically rolls back envID to targetVersion (or prev_version when omitted),
+// blocking revoked or invalid targets and emitting cache invalidation + audit trail.
+func (s *ReleaseService) RollbackEnvToVersion(ctx context.Context, tenantID, packID, rawEnvID, targetVersion, actor string) (*PackEnvRelease, error) {
+	envID, envClass, err := NormalizeEnvIDAndClass(rawEnvID, "")
 	if err != nil {
 		return nil, err
 	}
@@ -292,11 +315,37 @@ func (s *ReleaseService) RollbackEnv(ctx context.Context, tenantID, packID, rawE
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(cur.PrevVersion) == "" {
-		return nil, ErrNoPreviousVersion
+	if cur.EnvClass != "" {
+		envClass = cur.EnvClass
 	}
+	target := strings.TrimSpace(targetVersion)
+	if target == "" {
+		target = strings.TrimSpace(cur.PrevVersion)
+		if target == "" {
+			return nil, ErrNoPreviousVersion
+		}
+	} else {
+		if _, err := ParseSemVer(target); err != nil {
+			return nil, err
+		}
+		if envClass == EnvClassProd && IsPrerelease(target) {
+			return nil, ErrPrereleaseForbiddenInProd
+		}
+	}
+	meta, err := s.stores.Packs.GetVersionMeta(ctx, tenantID, packID, target)
+	if err != nil {
+		return nil, err
+	}
+	if meta.Status == VersionStatusRevoked {
+		return nil, fmt.Errorf("%w: cannot rollback to revoked version %s@%s", ErrVersionRevoked, packID, target)
+	}
+
 	now := s.now().UTC()
-	cur.ActiveVersion, cur.PrevVersion = cur.PrevVersion, cur.ActiveVersion
+	oldActive := cur.ActiveVersion
+	if oldActive != "" && oldActive != target {
+		cur.PrevVersion = oldActive
+	}
+	cur.ActiveVersion = target
 	cur.UpdatedBy = actor
 	cur.UpdatedAt = now
 	if err := s.stores.MultiEnv.SavePackEnvRelease(ctx, *cur); err != nil {
@@ -309,5 +358,18 @@ func (s *ReleaseService) RollbackEnv(ctx context.Context, tenantID, packID, rawE
 			CandidateTesters: cur.CandidateTesters, UpdatedBy: actor, UpdatedAt: now,
 		})
 	}
+	s.packs.NotifyCacheInvalidation(ctx, PackCacheInvalidationEvent{
+		TenantID: tenantID, PackID: packID, Version: target, BundleSHA256: meta.BundleSHA256,
+		Action: InvalidationActionRollback, EmittedAt: now,
+	})
+	if s.stores.ReleaseApprovals != nil {
+		_ = s.stores.ReleaseApprovals.AppendReleaseAudit(ctx, ReleaseAuditEvent{
+			TenantID: tenantID, PackID: packID, Version: target, EnvID: envID,
+			Action: ReleaseAuditRollback, Actor: actor, BundleSHA256: meta.BundleSHA256,
+			Detail: map[string]any{"from_version": oldActive, "to_version": target},
+			CreatedAt: now,
+		})
+	}
 	return cur, nil
 }
+

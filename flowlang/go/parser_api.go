@@ -2,6 +2,11 @@ package flowlang
 
 import "fmt"
 
+// ParseAPIFile parses a .api declarative interface contract file into an APIFile AST.
+func ParseAPIFile(filename, src string) (*APIFile, []Diagnostic) {
+	return ParseAPI(filename, src)
+}
+
 // ParseAPI parses a .api declarative interface contract file into an APIFile AST.
 func ParseAPI(filename, src string) (*APIFile, []Diagnostic) {
 	p := newParser(filename, src)
@@ -21,6 +26,7 @@ func ParseAPI(filename, src string) (*APIFile, []Diagnostic) {
 		default:
 			t := p.advance()
 			p.addErr(CodeSyntaxUnexpected, t.Span, fmt.Sprintf("unexpected top-level token %q in .api file", t.Text), "expected connector, type, or endpoint")
+			p.syncToTopAPI()
 		}
 	}
 	return af, p.diags
@@ -29,25 +35,36 @@ func ParseAPI(filename, src string) (*APIFile, []Diagnostic) {
 func (p *parser) parseConnectorDecl(doc string, anns []AnnotationSpec) ConnectorDecl {
 	start := p.advance() // connector
 	nameTok, _ := p.expectIdentLike()
-	p.expect(TokLBrace)
 	cd := ConnectorDecl{
 		Name:        nameTok.Text,
 		Envelope:    make(map[string]Expr),
 		Doc:         doc,
 		Annotations: anns,
+		Span:        MergeSpan(start.Span, nameTok.Span),
+	}
+	if _, ok := p.expect(TokLBrace); !ok {
+		p.syncToTopAPI()
+		return cd
 	}
 	p.skipSep()
 	for p.cur().Kind != TokRBrace && p.cur().Kind != TokEOF {
+		if p.cur().Kind == TokEndpoint || (p.cur().Kind == TokType && p.peekNonNL(1).Kind != TokColon) {
+			break
+		}
 		kTok, ok := p.expectIdentLike()
 		if !ok {
-			p.advance()
+			p.syncToLineOrBlockEnd()
 			continue
 		}
 		switch kTok.Text {
 		case "protocol":
-			p.expect(TokColon)
-			vTok, _ := p.expectIdentLike()
-			cd.Protocol = vTok.Text
+			if _, okC := p.expect(TokColon); !okC {
+				p.syncToLineOrBlockEnd()
+			} else if vTok, okV := p.expectIdentLike(); okV {
+				cd.Protocol = vTok.Text
+			} else {
+				p.syncToLineOrBlockEnd()
+			}
 		case "envelope":
 			cd.Envelope = p.parseKeyExprBlock()
 		case "pagination":
@@ -71,6 +88,8 @@ func (p *parser) parseConnectorDecl(doc string, anns []AnnotationSpec) Connector
 				p.parseExpr(1)
 			} else if p.cur().Kind == TokLBrace {
 				p.parseKeyExprBlock()
+			} else {
+				p.syncToLineOrBlockEnd()
 			}
 		}
 		p.skipSep()
@@ -87,6 +106,7 @@ func (p *parser) parseTypeDecl(doc string, anns []AnnotationSpec) TypeDecl {
 		Name:        nameTok.Text,
 		Doc:         doc,
 		Annotations: anns,
+		Span:        MergeSpan(start.Span, nameTok.Span),
 	}
 	p.skipSep()
 	if p.cur().Kind == TokAssign {
@@ -97,14 +117,22 @@ func (p *parser) parseTypeDecl(doc string, anns []AnnotationSpec) TypeDecl {
 		td.Span = MergeSpan(start.Span, tr.Span)
 		return td
 	}
-	p.expect(TokLBrace)
+	if _, ok := p.expect(TokLBrace); !ok {
+		p.syncToTopAPI()
+		return td
+	}
 	p.skipSep()
 	for p.cur().Kind != TokRBrace && p.cur().Kind != TokEOF {
+		if p.cur().Kind == TokEndpoint || (p.cur().Kind == TokType && p.peekNonNL(1).Kind != TokColon) {
+			break
+		}
+		before := p.pos
 		td.Fields = append(td.Fields, p.parseFieldDecl())
 		if p.cur().Kind == TokComma {
 			p.advance()
 		}
 		p.skipSep()
+		p.ensureProgress(before)
 	}
 	end, _ := p.expect(TokRBrace)
 	td.Span = MergeSpan(start.Span, end.Span)
@@ -113,50 +141,56 @@ func (p *parser) parseTypeDecl(doc string, anns []AnnotationSpec) TypeDecl {
 
 func (p *parser) parseEndpointDecl(doc string, anns []AnnotationSpec) EndpointDecl {
 	start := p.advance() // endpoint
-	id, _ := p.parseQualifiedIdent()
-	p.expect(TokLBrace)
+	id, idSpan := p.parseQualifiedIdent()
 	ep := EndpointDecl{
 		ID:          id,
 		BodyAttrs:   make(map[string]Expr),
 		BodyFields:  make(map[string]Expr),
 		Doc:         doc,
 		Annotations: anns,
+		Span:        MergeSpan(start.Span, idSpan),
+	}
+	if _, ok := p.expect(TokLBrace); !ok {
+		p.syncToTopAPI()
+		return ep
 	}
 	p.skipSep()
 	for p.cur().Kind != TokRBrace && p.cur().Kind != TokEOF {
+		if p.cur().Kind == TokEndpoint || (p.cur().Kind == TokType && p.peekNonNL(1).Kind != TokColon) {
+			break
+		}
 		kTok, ok := p.expectIdentLike()
 		if !ok {
-			p.advance()
+			p.syncToLineOrBlockEnd()
 			continue
 		}
 		switch kTok.Text {
-		case "connector":
-			p.expect(TokColon)
-			v, _ := p.expectIdentLike()
-			ep.Connector = v.Text
-		case "effect":
-			p.expect(TokColon)
-			v, _ := p.expectIdentLike()
-			ep.Effect = v.Text
-		case "method":
-			p.expect(TokColon)
-			v, _ := p.expectIdentLike()
-			ep.Method = v.Text
+		case "connector", "effect", "method", "pagination":
+			if _, okC := p.expect(TokColon); !okC {
+				p.syncToLineOrBlockEnd()
+			} else if v, okV := p.expectIdentLike(); okV {
+				assignEndpointIdentAttr(&ep, kTok.Text, v.Text)
+			} else {
+				p.syncToLineOrBlockEnd()
+			}
 		case "path":
-			p.expect(TokColon)
-			v, _ := p.expect(TokString)
-			ep.Path = v.Text
-		case "pagination":
-			p.expect(TokColon)
-			v, _ := p.expectIdentLike()
-			ep.Pagination = v.Text
+			if _, okC := p.expect(TokColon); !okC {
+				p.syncToLineOrBlockEnd()
+			} else if v, okV := p.expect(TokString); okV {
+				ep.Path = v.Text
+			} else {
+				p.syncToLineOrBlockEnd()
+			}
 		case "input":
 			ep.Inputs = p.parseFieldBlock()
 		case "body":
 			p.parseEndpointBodyBlock(&ep)
 		case "output":
-			p.expect(TokColon)
-			ep.Output = p.parseTypeRef()
+			if _, okC := p.expect(TokColon); !okC {
+				p.syncToLineOrBlockEnd()
+			} else {
+				ep.Output = p.parseTypeRef()
+			}
 		default:
 			p.addErr(CodeSyntaxUnexpected, kTok.Span, fmt.Sprintf("unknown endpoint attribute %q", kTok.Text), "")
 			if p.cur().Kind == TokColon {
@@ -164,6 +198,8 @@ func (p *parser) parseEndpointDecl(doc string, anns []AnnotationSpec) EndpointDe
 				p.parseExpr(1)
 			} else if p.cur().Kind == TokLBrace {
 				p.parseKeyExprBlock()
+			} else {
+				p.syncToLineOrBlockEnd()
 			}
 		}
 		p.skipSep()
@@ -171,6 +207,19 @@ func (p *parser) parseEndpointDecl(doc string, anns []AnnotationSpec) EndpointDe
 	end, _ := p.expect(TokRBrace)
 	ep.Span = MergeSpan(start.Span, end.Span)
 	return ep
+}
+
+func assignEndpointIdentAttr(ep *EndpointDecl, attr, val string) {
+	switch attr {
+	case "connector":
+		ep.Connector = val
+	case "effect":
+		ep.Effect = val
+	case "method":
+		ep.Method = val
+	case "pagination":
+		ep.Pagination = val
+	}
 }
 
 func (p *parser) parseFieldBlock() []FieldDecl {

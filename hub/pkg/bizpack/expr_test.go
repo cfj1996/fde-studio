@@ -575,3 +575,134 @@ func TestAllSixLayerSlotsAndUnknownCodecMappingInCEL(t *testing.T) {
 	requireIssue(t, issues, CodeExprInvalid, "ui_sections[mall.ui.level_price_section].overrides.fields[items].hidden_when")
 	requireIssue(t, issues, CodeExprInvalid, "ui_sections[mall.ui.level_price_section].overrides.fields[items].cell.disabled_when")
 }
+
+func TestFlowLangOperatorsComprehensionsAndTypedStaticEnv(t *testing.T) {
+	t.Run("coalesce_optdot_find_and_count_direct_and_in_macros", func(t *testing.T) {
+		p := mustLoadKpMall(t)
+		p.Shared[0].Exprs["find_by_level"] = ExprMacroDef{
+			Params: []ExprParamDef{
+				{Name: "items", Type: "list"},
+				{Name: "lvl", Type: "string"},
+			},
+			Expr: "items.find(it, it.level == lvl)?.price ?? '0.00'",
+		}
+		p.Shared[0].Exprs["count_active"] = ExprMacroDef{
+			Params: []ExprParamDef{
+				{Name: "items", Type: "list"},
+			},
+			Expr: "items.count(it, it.active == true)",
+		}
+
+		// Verify tokenization preserves ?? and ?. without splitting into '? ?'
+		expanded, err := ExpandMacros(p, "mall.find_by_level(items, 'vip')")
+		if err != nil {
+			t.Fatalf("ExpandMacros(find_by_level): %v", err)
+		}
+		if !strings.Contains(expanded, "??") || !strings.Contains(expanded, "?.") {
+			t.Fatalf("expected expanded macro to preserve '??' and '?.', got: %q", expanded)
+		}
+
+		items := []any{
+			map[string]any{"level": "normal", "price": "199.00", "active": true},
+			map[string]any{"level": "vip", "price": "99.00", "active": true},
+			map[string]any{"level": "svip", "price": "79.00", "active": false},
+		}
+
+		// Direct ??, ?., .find, .count evaluation
+		if got := mustEvalCEL(t, p, "items.find(x, x.level == 'vip')?.price ?? '0.00'", map[string]any{"items": items}, "items"); got != "99.00" {
+			t.Fatalf("direct .find + ?. + ?? = %v, want 99.00", got)
+		}
+		if got := mustEvalCEL(t, p, "items.find(x, x.level == 'missing')?.price ?? 'fallback'", map[string]any{"items": items}, "items"); got != "fallback" {
+			t.Fatalf("direct .find miss + ?? = %v, want fallback", got)
+		}
+		if got := mustEvalCEL(t, p, "items.count(x, x.active == true)", map[string]any{"items": items}, "items"); got != int64(2) {
+			t.Fatalf("direct .count = %v (%T), want 2", got, got)
+		}
+
+		// Macro-expanded .find, .count, ??, ?. with outer comprehension binder hygiene
+		if got := mustEvalCEL(t, p, "mall.find_by_level(items, 'vip')", map[string]any{"items": items}, "items"); got != "99.00" {
+			t.Fatalf("macro find_by_level hit = %v, want 99.00", got)
+		}
+		if got := mustEvalCEL(t, p, "mall.find_by_level(items, 'unknown')", map[string]any{"items": items}, "items"); got != "0.00" {
+			t.Fatalf("macro find_by_level miss = %v, want 0.00", got)
+		}
+		if got := mustEvalCEL(t, p, "mall.count_active(items)", map[string]any{"items": items}, "items"); got != int64(2) {
+			t.Fatalf("macro count_active = %v, want 2", got)
+		}
+
+		// Full pack validation passes with the new FlowLang macros
+		if issues := Validate(p); len(issues) != 0 {
+			t.Fatalf("Validate(p) with FlowLang macros returned unexpected issues: %+v", issues)
+		}
+	})
+
+	t.Run("typed_static_env_from_object_and_schema_fields", func(t *testing.T) {
+		p := mustLoadKpMall(t)
+		var prodObj *Object
+		for i := range p.Objects {
+			if p.Objects[i].ID == "mall.product" {
+				prodObj = &p.Objects[i]
+				break
+			}
+		}
+		if prodObj == nil {
+			t.Fatal("mall.product object not found")
+		}
+
+		objType := BuildObjectFlowType(p, prodObj)
+		if objType.Kind != flowlang.KindObject {
+			t.Fatalf("BuildObjectFlowType kind = %s, want object", objType.Kind)
+		}
+		if objType.Fields["name"].Type.Kind != flowlang.KindString {
+			t.Fatalf("name kind = %s, want string", objType.Fields["name"].Type.Kind)
+		}
+		if objType.Fields["version"].Type.Kind != flowlang.KindInt {
+			t.Fatalf("version kind = %s, want int", objType.Fields["version"].Type.Kind)
+		}
+		if objType.Fields["price"].Type.Kind != flowlang.KindDecimal {
+			t.Fatalf("price (type:mall.Money) kind = %s, want decimal", objType.Fields["price"].Type.Kind)
+		}
+		if objType.Fields["images"].Type.Kind != flowlang.KindList ||
+			objType.Fields["images"].Type.Elem.Fields["is_cover"].Type.Kind != flowlang.KindBool {
+			t.Fatalf("images array element typing mismatch: %s", objType.Fields["images"].Type.String())
+		}
+
+		// Valid typed expression compiles cleanly and infers exact output type
+		env := flowlang.StaticEnv{"self": objType}
+		compiled, err := CompileFlowExprWithEnv(p, "self.images.count(img, img.is_cover == true)", false, env)
+		if err != nil {
+			t.Fatalf("CompileFlowExprWithEnv valid expr: %v", err)
+		}
+		if compiled.OutputType().Kind != flowlang.KindInt {
+			t.Fatalf("inferred output type = %s, want int", compiled.OutputType().String())
+		}
+
+		// Invalid field access on typed Object is rejected statically
+		if _, err := CompileFlowExprWithEnv(p, "self.no_such_field", false, env); err == nil {
+			t.Fatal("expected static type error for unknown field on typed Object")
+		}
+
+		// Pack Validate catches unknown field on typed Operation.Input and Object.Relations.Bind
+		badPack := mustLoadKpMall(t)
+		for i := range badPack.Objects {
+			if badPack.Objects[i].ID == "mall.product" {
+				rel := badPack.Objects[i].Relations["skus"]
+				rel.Bind["product_id"] = "self.missing_attr"
+				badPack.Objects[i].Relations["skus"] = rel
+			}
+		}
+		for i := range badPack.Operations {
+			if badPack.Operations[i].ID == "mall.product.create_basic" {
+				badPack.Operations[i].Rules = append(badPack.Operations[i].Rules, RuleDef{
+					ID:          "r_bad_field",
+					Expr:        "input.typo_price > 0",
+					Message:     "bad field",
+					ConfirmedBy: "dev@kp",
+				})
+			}
+		}
+		issues := Validate(badPack)
+		requireIssue(t, issues, CodeExprInvalid, "objects[mall.product].relations[skus].bind[product_id]")
+		requireIssue(t, issues, CodeExprInvalid, "operations[mall.product.create_basic].rules[r_bad_field].expr")
+	})
+}

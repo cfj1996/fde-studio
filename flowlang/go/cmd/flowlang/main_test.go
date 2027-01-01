@@ -142,4 +142,52 @@ flow enc_orders {
 			t.Fatalf("check --extern-funcs failed (%d): %s %s", code, out.String(), errBuf.String())
 		}
 	})
+
+	t.Run("fmt formats stdin and files with --check and -w", func(t *testing.T) {
+		messyPath := filepath.Join(dir, "messy.flow")
+		messy := "flow demo{\ninputs{id: string}\noutput{ok:true}\n}\n"
+		if err := os.WriteFile(messyPath, []byte(messy), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"fmt", "--check", messyPath}, strings.NewReader(""), &out, &errBuf); code != 1 {
+			t.Fatalf("expected fmt --check to exit 1 on unformatted file, got %d", code)
+		}
+		out.Reset()
+		if code := run([]string{"fmt", "-w", messyPath}, strings.NewReader(""), &out, &errBuf); code != 0 {
+			t.Fatalf("fmt -w failed (%d): %s", code, errBuf.String())
+		}
+		out.Reset()
+		if code := run([]string{"fmt", "--check", messyPath}, strings.NewReader(""), &out, &errBuf); code != 0 {
+			t.Fatalf("expected fmt --check to exit 0 after -w, got %d", code)
+		}
+		// stdin mode
+		out.Reset()
+		if code := run([]string{"fmt"}, strings.NewReader("flow a{\n}"), &out, &errBuf); code != 0 || out.String() != "flow a {\n}\n" {
+			t.Fatalf("fmt stdin failed (%d): %q %s", code, out.String(), errBuf.String())
+		}
+	})
+
+	t.Run("import transpiles curl and openapi to valid .api", func(t *testing.T) {
+		outAPI := filepath.Join(dir, "imported.api")
+		curlInput := `curl -X GET "https://api.example.com/v1/items?limit=10" -H "Authorization: Bearer secret"`
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"import", "--format", "curl", "--module", "items", "--out", outAPI}, strings.NewReader(curlInput), &out, &errBuf); code != 0 {
+			t.Fatalf("import curl failed (%d): %s", code, errBuf.String())
+		}
+		// Verify generated file passes `flowlang check`
+		out.Reset()
+		if code := run([]string{"check", outAPI}, strings.NewReader(""), &out, &errBuf); code != 0 {
+			t.Fatalf("check imported.api failed (%d): %s %s", code, out.String(), errBuf.String())
+		}
+		// Protocol op format via stdin
+		out.Reset()
+		if code := run([]string{"protocol"}, strings.NewReader(`{"op":"format","source":"flow x{\n}"}`), &out, &errBuf); code != 0 {
+			t.Fatalf("protocol format op failed (%d): %s %s", code, out.String(), errBuf.String())
+		}
+		if !strings.Contains(out.String(), `"formatted":"flow x {\n}\n"`) {
+			t.Fatalf("unexpected protocol format output: %s", out.String())
+		}
+	})
 }
+

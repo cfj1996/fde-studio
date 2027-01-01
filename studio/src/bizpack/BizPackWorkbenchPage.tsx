@@ -5,6 +5,7 @@ import { computeObjectValidation } from './bizPackStudioDemo';
 import { ensureEnvironmentsList } from './client/envStore';
 import { executeStudioAiAction } from './client/studioActionExecutor';
 import { loadPersistedMcpServers, runStudioAgentTurn, savePersistedMcpServers } from './client/studioAgentClient';
+import { saveFlowLangFile } from './flowLangClient';
 import type {
   BizObjectDraft, BizOperationDraft, BizPackProjectSummary, BizPackStudioClient,
   BizPackWorkspaceSnapshot, ConflictDecision, CreateProjectLocalEnvInput, DiffProposal,
@@ -137,6 +138,7 @@ export function BizPackWorkbenchPage({
   const [importOpen, setImportOpen] = useState(false);
   const [localEnvOpen, setLocalEnvOpen] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
+  const [flowLangReloadToken, setFlowLangReloadToken] = useState(0);
 
   const refreshProjects = async () => setProjects(await client.listProjects());
   useEffect(() => { void refreshProjects(); }, [client]);
@@ -290,6 +292,7 @@ export function BizPackWorkbenchPage({
       onSaveLocalEnv: async (baseUrl, ctx) => { const next = await client.setLocalEnv(ws.packDir, baseUrl, ctx); setWs((p) => (p ? { ...p, localEnv: next } : p)); },
       onAddMaterial: handleAddMaterial, onSaveMcpServers: handleSaveMcpServers, onSaveScopes: handleSaveScopes,
       onSaveObject: handleSaveObject, onSaveOperation: handleSaveOperation, onSaveUISection: handleSaveUISection, onSaveUIView: handleSaveUIView,
+      onSaveFlowLangFile: async (path, content) => { await saveFlowLangFile(ws.packDir, path, content); setFlowLangReloadToken((n) => n + 1); },
       onOpenImportModal: () => setImportOpen(true), onValidatePack: () => client.validatePack(ws.packDir),
     });
     setChatEntries((prev) => prev.map((e) => (e.id === entryId ? { ...e, actions: e.actions?.map((a) => (a.id === action.id ? { ...a, status: 'applied', resultMessage: msg } : a)) } : e)));
@@ -361,7 +364,7 @@ export function BizPackWorkbenchPage({
           )}
           <RightWorkbenchPane
             ws={ws} client={client} activeTab={rightTab} selectedObjectId={selectedObjectId}
-            dirOpen={dirOpen} envKeys={envKeys}
+            dirOpen={dirOpen} envKeys={envKeys} flowLangReloadToken={flowLangReloadToken}
             onTabChange={setRightTab} onToggleDir={() => setDirOpen((v) => !v)} onSelectObject={setSelectedObjectId}
             onSaveScopes={(next) => void handleSaveScopes(next)} onSaveObject={(obj) => void handleSaveObject(obj)}
             onSaveOperation={(op) => void handleSaveOperation(op)} onSaveUISection={(sec) => void handleSaveUISection(sec)}
@@ -387,6 +390,7 @@ export function BizPackWorkbenchPage({
         onValidate={() => client.validatePack(ws.packDir)} onRescan={(root) => client.rescanEvidence(ws.packDir, root)}
         onRunTests={(online) => client.runTests(ws.packDir, online)} onRunOAuth={(d, b, c) => client.runOAuthConformance(d, b, c)}
         onBuildPack={() => client.buildPack(ws.packDir)} onUploadToHub={(h, t, a, env, opts) => client.uploadToHub(h, t, a, env, opts)}
+        onListReleaseRequests={client.listReleaseRequests ? (h, t, pid, eid) => client.listReleaseRequests!(h, t, pid, eid) : undefined}
       />
     </div>
   );

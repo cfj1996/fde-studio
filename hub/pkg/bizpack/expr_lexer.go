@@ -5,8 +5,14 @@ import (
 	"strings"
 )
 
-func tokenizeCEL(src string) ([]celToken, error) {
-	out := make([]celToken, 0, len(src)/3+1)
+type celToken = flowToken
+
+func tokenizeCEL(src string) ([]flowToken, error) {
+	return tokenizeFlowExpr(src)
+}
+
+func tokenizeFlowExpr(src string) ([]flowToken, error) {
+	out := make([]flowToken, 0, len(src)/3+1)
 	for i := 0; i < len(src); {
 		ch := src[i]
 		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
@@ -20,17 +26,17 @@ func tokenizeCEL(src string) ([]celToken, error) {
 			continue
 		}
 		if strEnd, isRaw, ok := detectStringStart(src, i); ok {
-			lit, nextIdx, err := scanCELStringLiteral(src, i, strEnd, isRaw)
+			lit, nextIdx, err := scanFlowStringLiteral(src, i, strEnd, isRaw)
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, celToken{kind: tokString, text: lit})
+			out = append(out, flowToken{kind: tokString, text: lit})
 			i = nextIdx
 			continue
 		}
 		if isNumberStart(src, i, out) {
-			num, nextIdx := scanCELNumber(src, i)
-			out = append(out, celToken{kind: tokNumber, text: num})
+			num, nextIdx := scanFlowNumber(src, i)
+			out = append(out, flowToken{kind: tokNumber, text: num})
 			i = nextIdx
 			continue
 		}
@@ -39,12 +45,12 @@ func tokenizeCEL(src string) ([]celToken, error) {
 			for j < len(src) && isIdentPart(src[j]) {
 				j++
 			}
-			out = append(out, celToken{kind: tokIdent, text: src[i:j]})
+			out = append(out, flowToken{kind: tokIdent, text: src[i:j]})
 			i = j
 			continue
 		}
-		punct, nextIdx := scanCELPunct(src, i)
-		out = append(out, celToken{kind: tokPunct, text: punct})
+		punct, nextIdx := scanFlowPunct(src, i)
+		out = append(out, flowToken{kind: tokPunct, text: punct})
 		i = nextIdx
 	}
 	return out, nil
@@ -72,7 +78,7 @@ func detectStringStart(src string, i int) (quotePos int, isRaw bool, ok bool) {
 	return 0, false, false
 }
 
-func scanCELStringLiteral(src string, start, quotePos int, isRaw bool) (string, int, error) {
+func scanFlowStringLiteral(src string, start, quotePos int, isRaw bool) (string, int, error) {
 	q := src[quotePos]
 	triple := quotePos+2 < len(src) && src[quotePos+1] == q && src[quotePos+2] == q
 	i := quotePos + 1
@@ -106,7 +112,7 @@ func scanCELStringLiteral(src string, start, quotePos int, isRaw bool) (string, 
 	return "", 0, fmt.Errorf("bizpack: unterminated string literal")
 }
 
-func isNumberStart(src string, i int, prev []celToken) bool {
+func isNumberStart(src string, i int, prev []flowToken) bool {
 	if src[i] >= '0' && src[i] <= '9' {
 		return true
 	}
@@ -120,7 +126,7 @@ func isNumberStart(src string, i int, prev []celToken) bool {
 	return false
 }
 
-func scanCELNumber(src string, start int) (string, int) {
+func scanFlowNumber(src string, start int) (string, int) {
 	i := start
 	if src[i] == '0' && i+1 < len(src) && (src[i+1] == 'x' || src[i+1] == 'X') {
 		i += 2
@@ -159,18 +165,18 @@ func scanCELNumber(src string, start int) (string, int) {
 	return src[start:i], i
 }
 
-func scanCELPunct(src string, i int) (string, int) {
+func scanFlowPunct(src string, i int) (string, int) {
 	if i+1 < len(src) {
 		two := src[i : i+2]
 		switch two {
-		case "==", "!=", "<=", ">=", "&&", "||":
+		case "??", "?.", "->", "==", "!=", "<=", ">=", "&&", "||":
 			return two, i + 2
 		}
 	}
 	return src[i : i+1], i + 1
 }
 
-func renderCELTokens(toks []celToken) (string, error) {
+func renderFlowTokens(toks []flowToken) (string, error) {
 	if len(toks) > maxExpandedTokens {
 		return "", newExprLimitErrorf("expanded expression exceeds token cap (%d)", maxExpandedTokens)
 	}
@@ -187,7 +193,7 @@ func renderCELTokens(toks []celToken) (string, error) {
 	return b.String(), nil
 }
 
-func needsTokenSpace(a, b celToken) bool {
+func needsTokenSpace(a, b flowToken) bool {
 	aWord := a.kind == tokIdent || a.kind == tokNumber || a.kind == tokString
 	bWord := b.kind == tokIdent || b.kind == tokNumber || b.kind == tokString
 	if aWord && bWord {
@@ -201,7 +207,7 @@ func needsTokenSpace(a, b celToken) bool {
 
 func isStructuralPunct(p string) bool {
 	switch p {
-	case "(", ")", "[", "]", "{", "}", ",", ".":
+	case "(", ")", "[", "]", "{", "}", ",", ".", "?.":
 		return true
 	default:
 		return false
@@ -213,10 +219,12 @@ func isIdentPart(c byte) bool  { return isIdentStart(c) || (c >= '0' && c <= '9'
 func isHexDigit(c byte) bool {
 	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
-func isPunct(tk celToken, want string) bool    { return tk.kind == tokPunct && tk.text == want }
-func isPrecededByDot(t []celToken, i int) bool { return i > 0 && isPunct(t[i-1], ".") }
+func isPunct(tk flowToken, want string) bool { return tk.kind == tokPunct && tk.text == want }
+func isPrecededByDot(t []flowToken, i int) bool {
+	return i > 0 && (isPunct(t[i-1], ".") || isPunct(t[i-1], "?."))
+}
 
-func collectQualifiedChain(toks []celToken, start int) (string, int) {
+func collectQualifiedChain(toks []flowToken, start int) (string, int) {
 	var b strings.Builder
 	b.WriteString(toks[start].text)
 	i := start + 1
@@ -228,14 +236,14 @@ func collectQualifiedChain(toks []celToken, start int) (string, int) {
 	return b.String(), i
 }
 
-func parseCallArgTokens(toks []celToken, openParenIdx int) ([][]celToken, int, error) {
+func parseCallArgTokens(toks []flowToken, openParenIdx int) ([][]flowToken, int, error) {
 	if openParenIdx >= len(toks) || !isPunct(toks[openParenIdx], "(") {
 		return nil, 0, fmt.Errorf("bizpack: expected '(' in call")
 	}
 	if openParenIdx+1 < len(toks) && isPunct(toks[openParenIdx+1], ")") {
 		return nil, openParenIdx + 1, nil
 	}
-	var args [][]celToken
+	var args [][]flowToken
 	argStart := openParenIdx + 1
 	pDepth, bDepth, cDepth := 1, 0, 0
 	for i := openParenIdx + 1; i < len(toks); i++ {
@@ -282,15 +290,15 @@ func parseCallArgTokens(toks []celToken, openParenIdx int) ([][]celToken, int, e
 	return nil, 0, fmt.Errorf("bizpack: unclosed '(' in expression")
 }
 
-func wrapInParens(inner []celToken) []celToken {
-	out := make([]celToken, 0, len(inner)+2)
-	out = append(out, celToken{kind: tokPunct, text: "("})
+func wrapInParens(inner []flowToken) []flowToken {
+	out := make([]flowToken, 0, len(inner)+2)
+	out = append(out, flowToken{kind: tokPunct, text: "("})
 	out = append(out, inner...)
-	out = append(out, celToken{kind: tokPunct, text: ")"})
+	out = append(out, flowToken{kind: tokPunct, text: ")"})
 	return out
 }
 
-func estimateTokensBytes(toks []celToken) int {
+func estimateTokensBytes(toks []flowToken) int {
 	n := 0
 	for _, tk := range toks {
 		n += len(tk.text) + 1
@@ -298,13 +306,13 @@ func estimateTokensBytes(toks []celToken) int {
 	return n
 }
 
-func alphaRenameAndCheckFreeVars(toks []celToken, allowedParams map[string]bool, hygPrefix, macroID string) ([]celToken, error) {
+func alphaRenameAndCheckFreeVars(toks []flowToken, allowedParams map[string]bool, hygPrefix, macroID string) ([]flowToken, error) {
 	seq := 0
 	return rewriteMacroScope(toks, allowedParams, nil, hygPrefix, &seq, macroID)
 }
 
-func rewriteMacroScope(toks []celToken, allowedParams map[string]bool, bound map[string]string, hygPrefix string, seq *int, macroID string) ([]celToken, error) {
-	out := make([]celToken, 0, len(toks))
+func rewriteMacroScope(toks []flowToken, allowedParams map[string]bool, bound map[string]string, hygPrefix string, seq *int, macroID string) ([]flowToken, error) {
+	out := make([]flowToken, 0, len(toks))
 	for i := 0; i < len(toks); {
 		if isPrecededByDot(toks, i) && toks[i].kind == tokIdent && isComprehensionMethod(toks[i].text) &&
 			i+1 < len(toks) && isPunct(toks[i+1], "(") {
@@ -318,26 +326,26 @@ func rewriteMacroScope(toks []celToken, allowedParams map[string]bool, bound map
 				for k, v := range bound {
 					childBound[k] = v
 				}
-				out = append(out, toks[i], celToken{kind: tokPunct, text: "("})
+				out = append(out, toks[i], flowToken{kind: tokPunct, text: "("})
 				for bIdx := 0; bIdx < binderCount; bIdx++ {
 					*seq++
 					orig := compArgs[bIdx][0].text
 					fresh := fmt.Sprintf("%s%d_%s", hygPrefix, *seq, orig)
 					childBound[orig] = fresh
 					if bIdx > 0 {
-						out = append(out, celToken{kind: tokPunct, text: ","})
+						out = append(out, flowToken{kind: tokPunct, text: ","})
 					}
-					out = append(out, celToken{kind: tokIdent, text: fresh})
+					out = append(out, flowToken{kind: tokIdent, text: fresh})
 				}
 				for aIdx := binderCount; aIdx < len(compArgs); aIdx++ {
-					out = append(out, celToken{kind: tokPunct, text: ","})
+					out = append(out, flowToken{kind: tokPunct, text: ","})
 					rewritten, err := rewriteMacroScope(compArgs[aIdx], allowedParams, childBound, hygPrefix, seq, macroID)
 					if err != nil {
 						return nil, err
 					}
 					out = append(out, rewritten...)
 				}
-				out = append(out, celToken{kind: tokPunct, text: ")"})
+				out = append(out, flowToken{kind: tokPunct, text: ")"})
 				i = closeIdx + 1
 				continue
 			}
@@ -347,11 +355,11 @@ func rewriteMacroScope(toks []celToken, allowedParams map[string]bool, bound map
 		if tk.kind == tokIdent && !isPrecededByDot(toks, i) {
 			if !(i+1 < len(toks) && isPunct(toks[i+1], "(")) {
 				if fresh, ok := bound[tk.text]; ok {
-					out = append(out, celToken{kind: tokIdent, text: fresh})
+					out = append(out, flowToken{kind: tokIdent, text: fresh})
 					i++
 					continue
 				}
-				if !allowedParams[tk.text] && !isCELKeywordOrStdType(tk.text) {
+				if !allowedParams[tk.text] && !isFlowKeywordOrStdType(tk.text) {
 					return nil, fmt.Errorf("bizpack: macro %q references undeclared free variable %q", macroID, tk.text)
 				}
 			}
@@ -364,15 +372,15 @@ func rewriteMacroScope(toks []celToken, allowedParams map[string]bool, bound map
 
 func isComprehensionMethod(name string) bool {
 	switch name {
-	case "all", "exists", "exists_one", "existsOne", "filter", "map":
+	case "all", "exists", "exists_one", "existsOne", "filter", "map", "find", "count":
 		return true
 	default:
 		return false
 	}
 }
 
-func comprehensionBinderCount(method string, args [][]celToken) int {
-	isSingleIdent := func(seg []celToken) bool {
+func comprehensionBinderCount(method string, args [][]flowToken) int {
+	isSingleIdent := func(seg []flowToken) bool {
 		return len(seg) == 1 && seg[0].kind == tokIdent && isValidMacroParamIdent(seg[0].text)
 	}
 	if method == "map" {
@@ -394,7 +402,7 @@ func comprehensionBinderCount(method string, args [][]celToken) int {
 }
 
 func isValidMacroParamIdent(name string) bool {
-	if name == "" || isCELReservedWord(name) || !isIdentStart(name[0]) {
+	if name == "" || isFlowReservedWord(name) || !isIdentStart(name[0]) {
 		return false
 	}
 	for i := 1; i < len(name); i++ {
@@ -405,11 +413,11 @@ func isValidMacroParamIdent(name string) bool {
 	return true
 }
 
-func isCELReservedWord(s string) bool {
+func isFlowReservedWord(s string) bool {
 	return s == "true" || s == "false" || s == "null" || s == "in"
 }
 
-func isCELKeywordOrStdType(s string) bool {
+func isFlowKeywordOrStdType(s string) bool {
 	switch s {
 	case "true", "false", "null", "in",
 		"bool", "bytes", "double", "int", "list", "map", "null_type", "string", "type", "uint":
@@ -420,7 +428,7 @@ func isCELKeywordOrStdType(s string) bool {
 }
 
 func isBuiltinOrKeyword(s string) bool {
-	if isCELKeywordOrStdType(s) {
+	if isFlowKeywordOrStdType(s) {
 		return true
 	}
 	switch s {

@@ -84,17 +84,17 @@ func formatFlowDiags(diags []flowlang.Diagnostic) string {
 	return strings.Join(parts, "; ")
 }
 
-type celTokKind uint8
+type flowTokKind uint8
 
 const (
-	tokIdent celTokKind = iota + 1
+	tokIdent flowTokKind = iota + 1
 	tokNumber
 	tokString
 	tokPunct
 )
 
-type celToken struct {
-	kind celTokKind
+type flowToken struct {
+	kind flowTokKind
 	text string
 }
 
@@ -200,7 +200,7 @@ func expandMacrosWithContext(cat *macroCatalog, rawExpr, callerNS string, seedAc
 	if strings.TrimSpace(rawExpr) == "" {
 		return "", fmt.Errorf("bizpack: expression is empty")
 	}
-	toks, err := tokenizeCEL(rawExpr)
+	toks, err := tokenizeFlowExpr(rawExpr)
 	if err != nil {
 		return "", err
 	}
@@ -219,7 +219,7 @@ func expandMacrosWithContext(cat *macroCatalog, rawExpr, callerNS string, seedAc
 	if err != nil {
 		return "", err
 	}
-	expanded, err := renderCELTokens(expToks)
+	expanded, err := renderFlowTokens(expToks)
 	if err != nil {
 		return "", err
 	}
@@ -261,11 +261,11 @@ func chooseFreshHygienePrefix(rawExpr string, cat *macroCatalog) string {
 	}
 }
 
-func (s *macroExpandState) expandTokens(toks []celToken, callerNS string, depth int) ([]celToken, error) {
+func (s *macroExpandState) expandTokens(toks []flowToken, callerNS string, depth int) ([]flowToken, error) {
 	if len(toks) > maxExpandedTokens {
 		return nil, newExprLimitErrorf("expression token count %d exceeds cap (%d)", len(toks), maxExpandedTokens)
 	}
-	out := make([]celToken, 0, len(toks))
+	out := make([]flowToken, 0, len(toks))
 	byteEst := 0
 	for i := 0; i < len(toks); {
 		if toks[i].kind == tokIdent && !isPrecededByDot(toks, i) {
@@ -310,7 +310,7 @@ func (s *macroExpandState) expandTokens(toks []celToken, callerNS string, depth 
 	return out, nil
 }
 
-func (s *macroExpandState) invokeMacro(m *compiledMacro, rawArgs [][]celToken, callerNS string, depth int) ([]celToken, error) {
+func (s *macroExpandState) invokeMacro(m *compiledMacro, rawArgs [][]flowToken, callerNS string, depth int) ([]flowToken, error) {
 	if s.activeSet[m.canonID] {
 		return nil, newExprLimitErrorf("recursive macro call %q is forbidden", m.canonID)
 	}
@@ -329,7 +329,7 @@ func (s *macroExpandState) invokeMacro(m *compiledMacro, rawArgs [][]celToken, c
 	if err != nil {
 		return nil, err
 	}
-	bodyToks, err := tokenizeCEL(m.expr)
+	bodyToks, err := tokenizeFlowExpr(m.expr)
 	if err != nil {
 		return nil, fmt.Errorf("bizpack: macro %q invalid syntax: %w", m.canonID, err)
 	}
@@ -354,11 +354,11 @@ func (s *macroExpandState) invokeMacro(m *compiledMacro, rawArgs [][]celToken, c
 
 func (s *macroExpandState) expandMacroArgs(
 	m *compiledMacro,
-	rawArgs [][]celToken,
+	rawArgs [][]flowToken,
 	callerNS string,
 	nextDepth int,
-) (map[string][]celToken, map[string]int, map[string]bool, error) {
-	expArgs := make(map[string][]celToken, len(m.params))
+) (map[string][]flowToken, map[string]int, map[string]bool, error) {
+	expArgs := make(map[string][]flowToken, len(m.params))
 	argBytes := make(map[string]int, len(m.params))
 	seenParam := make(map[string]bool, len(m.params))
 	for idx, pName := range m.params {
@@ -382,11 +382,11 @@ func (s *macroExpandState) expandMacroArgs(
 
 func substituteMacroParamsBounded(
 	macroID string,
-	hygienicBody []celToken,
-	expArgs map[string][]celToken,
+	hygienicBody []flowToken,
+	expArgs map[string][]flowToken,
 	argBytes map[string]int,
-) ([]celToken, error) {
-	substituted := make([]celToken, 0, len(hygienicBody))
+) ([]flowToken, error) {
+	substituted := make([]flowToken, 0, len(hygienicBody))
 	subBytes := 2 // outer '(' and ')'
 	for i, tk := range hygienicBody {
 		if tk.kind == tokIdent && !isPrecededByDot(hygienicBody, i) {

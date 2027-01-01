@@ -1,6 +1,7 @@
 package bizpack
 
 import (
+	"archive/zip"
 	"bytes"
 	"errors"
 	"fmt"
@@ -35,6 +36,8 @@ func newEmptyPack() *Pack {
 		UIViews:        make([]UIView, 0),
 		Evidence:       make([]Evidence, 0),
 		Conflicts:      make([]Conflict, 0),
+		APIFiles:       make(map[string]string),
+		FlowFiles:      make(map[string]string),
 		Sources:        make(map[string]string),
 	}
 }
@@ -59,8 +62,14 @@ func LoadSingleFile(r io.Reader, sourceName string) (*Pack, error) {
 	return p, nil
 }
 
-// LoadDir strictly loads `pack.yaml` and all included (or default layer) YAML files from fsys.
+// LoadDir strictly loads `pack.yaml`, all included (or default layer) YAML files,
+// and any FlowLang `apis/*.api` and `flows/*.flow` files from fsys (disk or ZIP).
 func LoadDir(fsys fs.FS) (*Pack, error) {
+	if zr, ok := fsys.(*zip.Reader); ok {
+		if err := validateZipReaderPaths(zr); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := ensureNoSymlinkChain(fsys, "pack.yaml"); err != nil {
 		return nil, err
 	}
@@ -89,6 +98,9 @@ func LoadDir(fsys fs.FS) (*Pack, error) {
 		if err := decodeStreamIntoPack(p, data, relPath, &hasManifest); err != nil {
 			return nil, err
 		}
+	}
+	if err := loadFlowLangFilesIntoPack(fsys, p); err != nil {
+		return nil, err
 	}
 	return p, nil
 }
@@ -263,6 +275,115 @@ func isExcludedRelPath(rel string) bool {
 func isYAMLPath(rel string) bool {
 	ext := strings.ToLower(path.Ext(rel))
 	return ext == ".yaml" || ext == ".yml"
+}
+
+func validateZipReaderPaths(zr *zip.Reader) error {
+	for _, f := range zr.File {
+		name := f.Name
+		if name == "" || strings.HasPrefix(name, "/") || strings.ContainsAny(name, `\:`+"\x00") {
+			return fmt.Errorf("bizpack: unsafe zip entry path %q", name)
+		}
+		if f.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("bizpack: symbolic link zip entry %q is forbidden", name)
+		}
+		trimmed := strings.TrimSuffix(name, "/")
+		for _, seg := range strings.Split(trimmed, "/") {
+			if seg == "" || seg == "." || seg == ".." {
+				return fmt.Errorf("bizpack: non-canonical zip entry path %q", name)
+			}
+		}
+	}
+	return nil
+}
+
+func loadFlowLangFilesIntoPack(fsys fs.FS, p *Pack) error {
+	apiFiles, err := collectFlowLangFilesInDir(fsys, "apis", ".api")
+	if err != nil {
+		return err
+	}
+	for _, rel := range apiFiles {
+		if err := validateFlowLangRelPath(rel, "apis/", ".api"); err != nil {
+			return err
+		}
+		data, err := fs.ReadFile(fsys, rel)
+		if err != nil {
+			return fmt.Errorf("%s: %w", rel, err)
+		}
+		p.APIFiles[rel] = string(data)
+	}
+	flowFiles, err := collectFlowLangFilesInDir(fsys, "flows", ".flow")
+	if err != nil {
+		return err
+	}
+	for _, rel := range flowFiles {
+		if err := validateFlowLangRelPath(rel, "flows/", ".flow"); err != nil {
+			return err
+		}
+		data, err := fs.ReadFile(fsys, rel)
+		if err != nil {
+			return fmt.Errorf("%s: %w", rel, err)
+		}
+		p.FlowFiles[rel] = string(data)
+	}
+	return nil
+}
+
+func collectFlowLangFilesInDir(fsys fs.FS, dir, ext string) ([]string, error) {
+	info, err := ensureNoSymlinkChain(fsys, dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%s: expected directory", dir)
+	}
+	var files []string
+	err = fs.WalkDir(fsys, dir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%s: symbolic links are forbidden in BizPack", p)
+		}
+		if p != dir && isExcludedRelPath(p) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !d.IsDir() && strings.ToLower(path.Ext(p)) == ext {
+			files = append(files, p)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", dir, err)
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+func validateFlowLangRelPath(rel, prefix, ext string) error {
+	if rel == "" || strings.HasPrefix(rel, "/") || strings.HasSuffix(rel, "/") ||
+		strings.ContainsAny(rel, `\:`+"\x00") || !strings.HasPrefix(rel, prefix) || !strings.HasSuffix(rel, ext) {
+		return fmt.Errorf("bizpack: invalid FlowLang file path %q (must match %s*%s)", rel, prefix, ext)
+	}
+	segs := strings.Split(rel, "/")
+	if len(segs) < 2 {
+		return fmt.Errorf("bizpack: invalid FlowLang file path %q", rel)
+	}
+	for _, seg := range segs {
+		if seg == "" || seg == "." || seg == ".." || strings.HasPrefix(seg, ".") {
+			return fmt.Errorf("bizpack: unsafe segment %q in FlowLang file path %q", seg, rel)
+		}
+	}
+	base := segs[len(segs)-1]
+	if len(base) <= len(ext) {
+		return fmt.Errorf("bizpack: empty filename stem in FlowLang file path %q", rel)
+	}
+	return nil
 }
 
 func decodeStreamIntoPack(p *Pack, data []byte, sourceName string, hasManifest *bool) error {

@@ -4,8 +4,11 @@ import "fmt"
 
 func (p *parser) parseParallelDecl(doc string, anns []AnnotationSpec) ParallelDecl {
 	start := p.advance() // parallel
-	p.expect(TokLBrace)
-	pd := ParallelDecl{Doc: doc, Annotations: anns}
+	pd := ParallelDecl{Doc: doc, Annotations: anns, Span: start.Span}
+	if _, ok := p.expect(TokLBrace); !ok {
+		p.syncToFlowStmt()
+		return pd
+	}
 	for {
 		before := p.pos
 		fDoc, fAnns := p.parseMetaPrefix()
@@ -30,6 +33,7 @@ func (p *parser) parseParallelDecl(doc string, anns []AnnotationSpec) ParallelDe
 				fmt.Sprintf("unexpected token %q in parallel block", t.Text),
 				"expected fetch, concurrency, timeout_ms, or on_error inside parallel { ... }",
 			)
+			p.syncToLineOrBlockEnd()
 		}
 		if p.cur().Kind == TokComma {
 			p.advance()
@@ -61,7 +65,7 @@ func (p *parser) parseParallelAttr(pd *ParallelDecl) {
 func (p *parser) parseLetDecl(doc string, anns []AnnotationSpec) LetDecl {
 	start := p.advance() // let
 	idTok, _ := p.expectIdentLike()
-	ld := LetDecl{ID: idTok.Text, Doc: doc, Annotations: anns}
+	ld := LetDecl{ID: idTok.Text, Doc: doc, Annotations: anns, Span: MergeSpan(start.Span, idTok.Span)}
 	p.skipSep()
 	if p.cur().Kind == TokLBrace {
 		obj := p.parseObjectLit()
@@ -69,7 +73,10 @@ func (p *parser) parseLetDecl(doc string, anns []AnnotationSpec) LetDecl {
 		ld.Span = MergeSpan(start.Span, obj.Span)
 		return ld
 	}
-	p.expect(TokAssign)
+	if _, ok := p.expect(TokAssign); !ok {
+		p.syncToFlowStmt()
+		return ld
+	}
 	p.skipSep()
 	expr := p.parseExpr(1)
 	ld.Expr = expr
@@ -79,7 +86,10 @@ func (p *parser) parseLetDecl(doc string, anns []AnnotationSpec) LetDecl {
 
 func (p *parser) parseReturnStep() ReturnStep {
 	start := p.advance() // return
-	p.expect(TokWhen)
+	if _, ok := p.expect(TokWhen); !ok {
+		p.syncToFlowStmt()
+		return ReturnStep{Span: start.Span}
+	}
 	cond := p.parseExpr(1)
 	p.skipSep()
 	var val Expr

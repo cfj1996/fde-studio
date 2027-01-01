@@ -67,20 +67,28 @@ type PackVersionRecord struct {
 	Attestation   bizpack.ArchiveAttestation `json:"attestation"`
 	ReleaseNotes  string                     `json:"release_notes,omitempty"`
 	Prerelease    bool                       `json:"prerelease"`
+	Status        string                     `json:"status"`
+	RevokedAt     *time.Time                 `json:"revoked_at,omitempty"`
+	RevokedBy     string                     `json:"revoked_by,omitempty"`
+	RevokedReason string                     `json:"revoked_reason,omitempty"`
 	UploadedBy    string                     `json:"uploaded_by"`
 	UploadedAt    time.Time                  `json:"uploaded_at"`
 }
 
 // PackVersionSummary is the public control-plane summary of an uploaded pack version.
 type PackVersionSummary struct {
-	PackID        string    `json:"pack_id"`
-	Version       string    `json:"version"`
-	BundleSHA256  string    `json:"bundle_sha256"`
-	SecurityEpoch int       `json:"security_epoch"`
-	ReleaseNotes  string    `json:"release_notes,omitempty"`
-	Prerelease    bool      `json:"prerelease"`
-	UploadedBy    string    `json:"uploaded_by"`
-	UploadedAt    time.Time `json:"uploaded_at"`
+	PackID        string     `json:"pack_id"`
+	Version       string     `json:"version"`
+	BundleSHA256  string     `json:"bundle_sha256"`
+	SecurityEpoch int        `json:"security_epoch"`
+	ReleaseNotes  string     `json:"release_notes,omitempty"`
+	Prerelease    bool       `json:"prerelease"`
+	Status        string     `json:"status"`
+	RevokedAt     *time.Time `json:"revoked_at,omitempty"`
+	RevokedBy     string     `json:"revoked_by,omitempty"`
+	RevokedReason string     `json:"revoked_reason,omitempty"`
+	UploadedBy    string     `json:"uploaded_by"`
+	UploadedAt    time.Time  `json:"uploaded_at"`
 }
 
 // Summary projects a PackVersionRecord into its public metadata summary.
@@ -92,6 +100,10 @@ func (r PackVersionRecord) Summary() PackVersionSummary {
 		SecurityEpoch: r.SecurityEpoch,
 		ReleaseNotes:  r.ReleaseNotes,
 		Prerelease:    r.Prerelease || IsPrerelease(r.Version),
+		Status:        normalizeVersionStatus(r.Status),
+		RevokedAt:     r.RevokedAt,
+		RevokedBy:     r.RevokedBy,
+		RevokedReason: r.RevokedReason,
 		UploadedBy:    r.UploadedBy,
 		UploadedAt:    r.UploadedAt,
 	}
@@ -474,20 +486,3 @@ func validateEndpointURL(rawURL string, allowPrivate bool, field string) error {
 	return nil
 }
 
-// NormalizeStringSlice trims, deduplicates, and preserves order of non-empty strings.
-func NormalizeStringSlice(items []string) []string {
-	out := make([]string, 0, len(items))
-	seen := make(map[string]struct{}, len(items))
-	for _, item := range items {
-		trimmed := strings.TrimSpace(item)
-		if trimmed == "" {
-			continue
-		}
-		if _, dup := seen[trimmed]; dup {
-			continue
-		}
-		seen[trimmed] = struct{}{}
-		out = append(out, trimmed)
-	}
-	return out
-}

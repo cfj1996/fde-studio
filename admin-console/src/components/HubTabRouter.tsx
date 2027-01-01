@@ -1,6 +1,7 @@
 import {
   BookOpen,
   Boxes,
+  ClipboardCheck,
   FileSearch,
   ShieldAlert,
   UserPlus,
@@ -18,10 +19,12 @@ import { BizAuditPage } from '../pages/biz/BizAuditPage';
 import { BizEnvOAuthPage } from '../pages/biz/BizEnvOAuthPage';
 import { BizKillSwitchPage } from '../pages/biz/BizKillSwitchPage';
 import { BizPacksPage } from '../pages/biz/BizPacksPage';
+import { ReleaseApprovalPage } from '../pages/biz/ReleaseApprovalPage';
 import { BillingCenterPage } from '../pages/billing/BillingCenterPage';
 
 export type WorkspaceTab =
   | 'biz-packs'
+  | 'biz-releases'
   | 'biz-env-oauth'
   | 'biz-kill-switch'
   | 'biz-audit'
@@ -32,6 +35,7 @@ export type WorkspaceTab =
 
 export const VALID_HUB_TABS: WorkspaceTab[] = [
   'biz-packs',
+  'biz-releases',
   'biz-env-oauth',
   'biz-kill-switch',
   'biz-audit',
@@ -70,16 +74,31 @@ function NavButton({ active, onClick, children }: NavBtnProps) {
 export interface HubSidebarNavProps {
   activeTab: WorkspaceTab;
   status: HubStatusSummaryDTO | null;
+  pendingReleaseCount?: number;
   onSelectTab: (tab: WorkspaceTab) => void;
 }
 
-export function HubSidebarNav({ activeTab, status, onSelectTab }: HubSidebarNavProps) {
+export function HubSidebarNav({
+  activeTab,
+  status,
+  pendingReleaseCount = 0,
+  onSelectTab,
+}: HubSidebarNavProps) {
   const { t } = useI18n();
   return (
     <nav className="sidebar-nav">
       <NavButton active={activeTab === 'biz-packs'} onClick={() => onSelectTab('biz-packs')}>
         <Boxes size={16} />
         <span>业务包与环境发布</span>
+      </NavButton>
+      <NavButton active={activeTab === 'biz-releases'} onClick={() => onSelectTab('biz-releases')}>
+        <ClipboardCheck size={16} />
+        <span>发布审核</span>
+        {pendingReleaseCount > 0 && (
+          <span className="nav-badge warn" data-testid="nav-pending-releases-badge">
+            {pendingReleaseCount}
+          </span>
+        )}
       </NavButton>
       <NavButton active={activeTab === 'biz-kill-switch'} onClick={() => onSelectTab('biz-kill-switch')}>
         <ShieldAlert size={16} />
@@ -119,6 +138,7 @@ export interface HubWorkspaceContentProps {
   authToken: string | null;
   mode: 'live' | 'demo';
   onDataMutated: () => void;
+  onReleasesChanged?: () => void;
 }
 
 export function HubWorkspaceContent({
@@ -128,10 +148,16 @@ export function HubWorkspaceContent({
   authToken,
   mode,
   onDataMutated,
+  onReleasesChanged,
 }: HubWorkspaceContentProps) {
   return (
     <main className="workspace-body">
-      {activeTab === 'biz-packs' && <BizPacksPage client={bizClient} />}
+      {activeTab === 'biz-packs' && (
+        <BizPacksPage client={bizClient} onReleasesChanged={onReleasesChanged} />
+      )}
+      {activeTab === 'biz-releases' && (
+        <ReleaseApprovalPage client={bizClient} onReleasesChanged={onReleasesChanged} />
+      )}
       {activeTab === 'biz-env-oauth' && <BizEnvOAuthPage client={bizClient} />}
       {activeTab === 'biz-kill-switch' && <BizKillSwitchPage client={bizClient} />}
       {activeTab === 'biz-audit' && <BizAuditPage client={bizClient} />}

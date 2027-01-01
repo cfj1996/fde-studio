@@ -162,6 +162,7 @@ export type StudioAiActionKind =
   | 'propose_rule'
   | 'upsert_ui_section'
   | 'upsert_ui_view'
+  | 'propose_flowlang_diff'
   | 'open_import'
   | 'run_validation';
 
@@ -227,8 +228,44 @@ export interface PackBuildResponse {
   diff: Array<{ kind: string; id: string; action: 'added' | 'modified' | 'removed'; breaking: boolean; reason: string }>;
 }
 
+export type HubApprovalStatus =
+  | 'pending_review'
+  | 'approved'
+  | 'rejected'
+  | 'active'
+  | 'superseded'
+  | 'cancelled'
+  | string;
+
 export interface HubUploadResult {
-  uploaded: boolean; packId: string; version: string; hubUrl: string; message: string;
+  uploaded: boolean;
+  packId: string;
+  version: string;
+  hubUrl: string;
+  message: string;
+  releaseRequestId?: string;
+  approvalStatus?: HubApprovalStatus;
+  riskLevel?: string;
+  stagingVerified?: boolean;
+  decisionNote?: string;
+}
+
+export interface HubReleaseRequest {
+  id: string;
+  tenant_id?: string;
+  pack_id: string;
+  version: string;
+  env_id: string;
+  bundle_sha256?: string;
+  status: HubApprovalStatus;
+  risk_level?: string;
+  staging_verified?: boolean;
+  release_notes?: string;
+  requested_by?: string;
+  requested_at?: string;
+  reviewed_by?: string;
+  reviewed_at?: string;
+  decision_note?: string;
 }
 
 export interface SimTraceStep {
@@ -299,6 +336,12 @@ export interface BizPackStudioClient {
     targetEnv?: ProjectEnvironmentProfile,
     opts?: { autoDeploy?: boolean; releaseNotes?: string },
   ): Promise<HubUploadResult>;
+  listReleaseRequests?(
+    hubUrl: string,
+    authToken: string,
+    packId: string,
+    envId?: string,
+  ): Promise<HubReleaseRequest[]>;
   importRoutes(content: string, format: string): Promise<ScopeItem[]>;
   importOpenApi(content: string): Promise<ImportDraftBundle>;
   importHarOrCurl(content: string): Promise<ImportDraftBundle>;
