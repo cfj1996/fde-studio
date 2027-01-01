@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
+import type { StudioAuthSession } from '../../auth/studioAuth';
+import type { fetchHubContractStub, previewHubCapability } from '../client/capabilityStubClient';
 import {
   compileFlowLangSpec,
   completeFlowLang,
@@ -10,6 +12,7 @@ import {
   listFlowLangFiles,
   resolveNewFlowLangPath,
   saveFlowLangFile,
+  type CapabilityPackageStub,
   type FlowLangCompileResponse,
   type FlowLangFileEntry,
   type FlowLangFileKind,
@@ -23,9 +26,13 @@ import { FlowLangInspectorPanel, type FlowLangInspectorTab } from './FlowLangIns
 
 export interface FlowLangEditorPaneProps {
   packDir?: string;
+  packId?: string;
   packTitle: string;
   envKeys?: string[];
   reloadToken?: number;
+  hubSession?: StudioAuthSession | null;
+  onFetchContractStub?: typeof fetchHubContractStub;
+  onPreviewCapability?: typeof previewHubCapability;
 }
 
 const defaultApis = (): FlowLangFileEntry[] => [{ path: 'apis/mall.api', content: DEFAULT_FLOWLANG_API_SRC }];
@@ -34,9 +41,13 @@ const defaultFlows = (): FlowLangFileEntry[] => [{ path: 'flows/orders_with_stor
 
 export function FlowLangEditorPane({
   packDir = '',
+  packId,
   packTitle,
   envKeys = [],
   reloadToken = 0,
+  hubSession = null,
+  onFetchContractStub,
+  onPreviewCapability,
 }: FlowLangEditorPaneProps) {
   const [apiFiles, setApiFiles] = useState<FlowLangFileEntry[]>(defaultApis);
   const [fnFiles, setFnFiles] = useState<FlowLangFileEntry[]>(defaultFns);
@@ -185,6 +196,15 @@ export function FlowLangEditorPane({
     } finally {
       setCompiling(false);
     }
+  }
+
+  function handleAttachCapabilityStub(pkgKey: string, stub: CapabilityPackageStub) {
+    setModuleConfig((prev) => ({
+      ...(prev ?? {}),
+      capabilities: { ...(prev?.capabilities ?? {}), [pkgKey]: stub },
+    }));
+    setStatusError('');
+    setStatusMsg(`已挂载第三方契约存根 ${pkgKey}（零源码 · 只读）`);
   }
 
   const requestCompletions = (fileKind: FlowLangFileKind, source: string) => (prefix: string, line: number, col: number) =>
@@ -360,6 +380,8 @@ export function FlowLangEditorPane({
         activeTab={inspectorTab} onTabChange={setInspectorTab} compileRes={compileRes}
         apiSourcesMap={apiSourcesMap} fnSourcesMap={fnSourcesMap} flowSourcesMap={flowSourcesMap}
         moduleConfig={moduleConfig} flowPath={activeFlow?.path} flowContent={activeFlow?.content} envKeys={envKeys}
+        packId={packId} hubSession={hubSession} onAttachCapabilityStub={handleAttachCapabilityStub}
+        onFetchContractStub={onFetchContractStub} onPreviewCapability={onPreviewCapability}
       />
     </section>
   );

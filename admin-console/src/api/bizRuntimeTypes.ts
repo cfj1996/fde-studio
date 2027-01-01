@@ -360,3 +360,6 @@ export interface BizRuntimeClientOptions {
   mode?: 'live' | 'demo';
   fetchImpl?: typeof fetch;
 }
+
+export * from './bizRuntimeCapabilityTypes';
+

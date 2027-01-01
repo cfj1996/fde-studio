@@ -99,11 +99,18 @@ func initHubBizRuntime(
 		return nil, fmt.Errorf("hub: init bizruntime service: %w", err)
 	}
 
+	capSvc := bizruntime.NewCapabilityGrantService(stores, packs, cipher, cfg.Now)
+	runtimeSvc.SetCapabilityService(capSvc)
+
 	ctrlHandler := bizruntime.NewControlHandler(packs, oauth, stores, adminAuth)
 	allowPrivNonProd := strings.EqualFold(cfg.Env, "dev") || strings.EqualFold(cfg.Env, "test")
 	relSvc := bizruntime.NewReleaseService(stores, packs, cipher, allowPrivNonProd, cfg.Now)
 	ctrlHandler.SetReleaseService(relSvc)
+	ctrlHandler.SetCapabilityService(capSvc)
 	ctrlHandler.SetStrictProdSSRF(strings.EqualFold(cfg.Env, "prod"))
+
+	apiHandler := bizruntime.NewRuntimeHandler(runtimeSvc, oauth, &sessionEmployeeAuthenticator{sessions: sessionMgr})
+	apiHandler.SetCapabilityService(capSvc)
 
 	return &hubBizRuntime{
 		Stores:  stores,
@@ -111,7 +118,7 @@ func initHubBizRuntime(
 		OAuth:   oauth,
 		Runtime: runtimeSvc,
 		Control: ctrlHandler,
-		API:     bizruntime.NewRuntimeHandler(runtimeSvc, oauth, &sessionEmployeeAuthenticator{sessions: sessionMgr}),
+		API:     apiHandler,
 	}, nil
 }
 

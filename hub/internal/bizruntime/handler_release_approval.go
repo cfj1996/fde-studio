@@ -193,6 +193,9 @@ func writeReleaseApprovalError(w http.ResponseWriter, err error) bool {
 		})
 		return true
 	}
+	if writeCapabilityDomainError(w, err) {
+		return true
+	}
 	switch {
 	case errors.Is(err, ErrSoDViolation):
 		writeControlError(w, http.StatusForbidden, "sod_violation", err.Error())

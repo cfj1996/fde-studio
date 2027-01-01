@@ -26,20 +26,23 @@ const defaultFlowMaxResponseBytes int64 = 2 * 1024 * 1024
 
 // FlowLangExecConfig configures Hub execution of compiled FlowLang .flow DAGs.
 type FlowLangExecConfig struct {
-	BaseURL          string
-	ConnectorURLs    map[string]string
-	Headers          map[string]string
-	RoundTripper     http.RoundTripper
-	HTTPClient       *http.Client
-	Transport        flowlang.Transport
-	CommitGate       flowlang.CommitGate
-	AuditSink        flowlang.AuditSink
-	AuditStore       AuditStore
-	Principal        flowlang.Principal
-	Meta             map[string]any
-	Limits           *flowlang.RuntimeLimits
-	MaxResponseBytes int64
-	Now              func() time.Time
+	BaseURL           string
+	ConnectorURLs     map[string]string
+	Headers           map[string]string
+	RoundTripper      http.RoundTripper
+	HTTPClient        *http.Client
+	Transport         flowlang.Transport
+	CommitGate        flowlang.CommitGate
+	AuditSink         flowlang.AuditSink
+	AuditStore        AuditStore
+	Capabilities      map[string]flowlang.CapabilityPackageStub
+	CapabilityInvoker flowlang.CapabilityInvoker
+	CheckPolicy       *flowlang.CheckPolicy
+	Principal         flowlang.Principal
+	Meta              map[string]any
+	Limits            *flowlang.RuntimeLimits
+	MaxResponseBytes  int64
+	Now               func() time.Time
 }
 
 // FlowLangExecutor compiles and executes FlowLang .flow files embedded in a verified bizpack.Pack.
@@ -49,6 +52,7 @@ type FlowLangExecutor struct {
 	loader       flowlang.SourceLoader
 	moduleConfig *flowlang.ModuleConfig
 	builtins     flowlang.BuiltinRegistry
+	checkPolicy  *flowlang.CheckPolicy
 	principal    flowlang.Principal
 	meta         map[string]any
 	mu           sync.RWMutex
@@ -71,11 +75,18 @@ func NewFlowLangExecutor(pack *bizpack.Pack, cfg FlowLangExecConfig) (*FlowLangE
 	}
 	builtins := bizpack.NewFlowLangBuiltins(pack)
 	rt, err := flowlang.NewRuntime(flowlang.RuntimeConfig{
-		Transport: transport, CommitGate: cfg.CommitGate, AuditSink: auditSink,
-		Builtins: builtins, Limits: cfg.Limits, Now: cfg.Now,
+		Transport: transport, Capabilities: cfg.CapabilityInvoker, CommitGate: cfg.CommitGate,
+		AuditSink: auditSink, Builtins: builtins, Limits: cfg.Limits, Now: cfg.Now,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("bizruntime: initialize flowlang runtime: %w", err)
+	}
+	modCfg := bizpack.BuildFlowLangModuleConfig(pack)
+	if len(cfg.Capabilities) > 0 {
+		if modCfg.Capabilities == nil {
+			modCfg.Capabilities = make(map[string]flowlang.CapabilityPackageStub, len(cfg.Capabilities))
+		}
+		maps.Copy(modCfg.Capabilities, cfg.Capabilities)
 	}
 	metaCopy := make(map[string]any, len(cfg.Meta))
 	maps.Copy(metaCopy, cfg.Meta)
@@ -83,8 +94,9 @@ func NewFlowLangExecutor(pack *bizpack.Pack, cfg FlowLangExecConfig) (*FlowLangE
 		pack:         pack,
 		runtime:      rt,
 		loader:       bizpack.BuildFlowLangSourceLoader(pack),
-		moduleConfig: bizpack.BuildFlowLangModuleConfig(pack),
+		moduleConfig: modCfg,
 		builtins:     builtins,
+		checkPolicy:  cfg.CheckPolicy,
 		principal:    cfg.Principal,
 		meta:         metaCopy,
 		compiled:     make(map[string]*flowlang.CompiledFlow),
@@ -109,6 +121,7 @@ func (e *FlowLangExecutor) CompileFlow(flowName string) (*flowlang.CompiledFlow,
 		SourceLoader: e.loader,
 		ModuleConfig: e.moduleConfig,
 		Builtins:     e.builtins,
+		Policy:       e.checkPolicy,
 	})
 	if flowlang.HasErrors(diags) || compiled == nil {
 		return nil, fmt.Errorf("bizruntime: compile flow %q failed: %s", flowName, formatFlowDiagnostics(diags))

@@ -35,6 +35,10 @@ func BuildFlowLangModuleConfig(p *Pack) *flowlang.ModuleConfig {
 		cfg.Aliases = make(map[string]string, len(p.Manifest.FlowLang.Aliases))
 		maps.Copy(cfg.Aliases, p.Manifest.FlowLang.Aliases)
 	}
+	if len(p.CapabilityStubs) > 0 {
+		cfg.Capabilities = make(map[string]flowlang.CapabilityPackageStub, len(p.CapabilityStubs))
+		maps.Copy(cfg.Capabilities, p.CapabilityStubs)
+	}
 	if len(p.Manifest.Dependencies) == 0 {
 		return cfg
 	}
@@ -189,11 +193,7 @@ func parseVendorPackManifest(raw, sourceName string) (*Manifest, error) {
 			continue
 		}
 		if h.kind != KindPack {
-			var skip any
-			if err := dec.Decode(&skip); err != nil {
-				return nil, fmt.Errorf("%s: %w", sourceName, err)
-			}
-			continue
+			return nil, fmt.Errorf("%s: unexpected document kind %q in vendored pack.yaml (only kind: pack is allowed)", sourceName, h.kind)
 		}
 		if manifest != nil {
 			return nil, fmt.Errorf("%s: duplicate kind: pack manifest", sourceName)

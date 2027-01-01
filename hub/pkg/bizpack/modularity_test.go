@@ -46,6 +46,10 @@ func TestKpMallV2LoadValidatePackVerifyAndRun(t *testing.T) {
 	if p.Lock == nil || p.Lock.LockVersion != 1 {
 		t.Fatalf("expected loaded pack.lock v1, got %+v", p.Lock)
 	}
+	wantVendorDigest := ComputeVendorDirDigest(p.VendorFiles, "vendor/@isv/china-tax")
+	if got := p.Lock.Packages["@isv/china-tax"].VendorSHA256; got == "" || got != wantVendorDigest {
+		t.Fatalf("pack.lock vendor_sha256 = %q, want %q", got, wantVendorDigest)
+	}
 	if got := p.Manifest.Exports["fn/discount"].From; got != "fns/pricing/discount.fn" {
 		t.Fatalf("shorthand export fn/discount.from = %q", got)
 	}
@@ -364,6 +368,170 @@ func TestModuleDiffBreakingExportsAndSupplyChainRisk(t *testing.T) {
 		if lockCh == nil || lockCh.RiskLevel != RiskLevelHigh || !strings.Contains(lockCh.Reason, "bundle_sha256") {
 			t.Fatalf("expected high-risk pack.lock sha256 change, got %+v", rep.Changes)
 		}
+	})
+
+	t.Run("changed_vendor_sha256_is_high_risk", func(t *testing.T) {
+		oldP := mustLoadKpMallV2(t)
+		newP := mustLoadKpMallV2(t)
+		locked := newP.Lock.Packages["@isv/china-tax"]
+		locked.VendorSHA256 = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+		newP.Lock.Packages["@isv/china-tax"] = locked
+		rep := DiffWithReport(oldP, newP)
+		if rep.HighestRisk != RiskLevelHigh {
+			t.Fatalf("expected high risk report, got %+v", rep)
+		}
+		lockCh := findDiffChange(rep.Changes, KindPackLock, "@isv/china-tax", diffActionModified)
+		if lockCh == nil || lockCh.RiskLevel != RiskLevelHigh || !strings.Contains(lockCh.Reason, "vendor_sha256") {
+			t.Fatalf("expected high-risk vendor_sha256 change, got %+v", rep.Changes)
+		}
+	})
+}
+
+func TestVendorSecurityAndDigestHardening(t *testing.T) {
+	_, priv := mustGenerateEd25519Key(t)
+	buildOpts := BuildOptions{
+		KeyID:      "studio-v2-key",
+		PrivateKey: priv,
+		VerifiedAt: time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC),
+	}
+
+	t.Run("rejects_single_byte_vendor_tamper_on_validate_and_build", func(t *testing.T) {
+		p := mustLoadKpMallV2(t)
+		orig := p.VendorFiles["vendor/@isv/china-tax/fns/vat.fn"]
+		tampered := strings.Replace(orig, "0.13", "0.14", 1)
+		if tampered == orig {
+			t.Fatal("failed to mutate 1 byte of vat.fn")
+		}
+		p.VendorFiles["vendor/@isv/china-tax/fns/vat.fn"] = tampered
+
+		issues := Validate(p)
+		assertHasIssueCode(t, issues, CodeVendorDigestMismatch, "vendor_sha256")
+
+		if _, err := BuildArchive(p, buildOpts); err == nil || !strings.Contains(err.Error(), CodeVendorDigestMismatch) {
+			t.Fatalf("expected BuildArchive to fail with %s, got: %v", CodeVendorDigestMismatch, err)
+		}
+	})
+
+	t.Run("rejects_missing_or_malformed_vendor_sha256", func(t *testing.T) {
+		for _, badDigest := range []string{"", "not-a-sha", "sha256:1234", " " + ComputeVendorDirDigest(mustLoadKpMallV2(t).VendorFiles, "vendor/@isv/china-tax")} {
+			p := mustLoadKpMallV2(t)
+			locked := p.Lock.Packages["@isv/china-tax"]
+			locked.VendorSHA256 = badDigest
+			p.Lock.Packages["@isv/china-tax"] = locked
+			assertHasIssueCode(t, Validate(p), CodeVendorDigestMismatch, "vendor_sha256")
+			if _, err := BuildArchive(p, buildOpts); err == nil || !strings.Contains(err.Error(), CodeVendorDigestMismatch) {
+				t.Fatalf("badDigest=%q: expected BuildArchive error with %s, got: %v", badDigest, CodeVendorDigestMismatch, err)
+			}
+		}
+	})
+
+	t.Run("hard_rejects_sensitive_and_non_library_files_in_vendor", func(t *testing.T) {
+		basePack := `apiVersion: bizpack.fde.dev/v0.2
+kind: pack
+id: vendor-sec-test
+version: 1.0.0
+security_epoch: 1
+auth:
+  type: none
+`
+		forbiddenPaths := []struct {
+			rel     string
+			content string
+		}{
+			{"vendor/@isv/china-tax/evidence/secret.yaml", "kind: evidence\n"},
+			{"vendor/@isv/china-tax/evidence/sneaky.fn", "fn f(x: int) -> int = x\n"},
+			{"vendor/@isv/china-tax/operations/op.yaml", "kind: operation\n"},
+			{"vendor/@isv/china-tax/ui/form.yaml", "kind: ui_view\n"},
+			{"vendor/@isv/china-tax/objects/order.yaml", "kind: object\n"},
+			{"vendor/@isv/china-tax/tests/case.yaml", "kind: test\n"},
+			{"vendor/@isv/china-tax/shared/env.yaml", "kind: shared\n"},
+			{"vendor/@isv/china-tax/requests/req.yaml", "kind: request\n"},
+			{"vendor/@isv/china-tax/.hidden/evil.fn", "fn f(x: int) -> int = x\n"},
+			{"vendor/@isv/china-tax/pack.lock", "lock_version: 1\npackages: {}\n"},
+		}
+		for _, tc := range forbiddenPaths {
+			fsys := fstest.MapFS{
+				"pack.yaml": {Data: []byte(basePack)},
+				tc.rel:      {Data: []byte(tc.content)},
+			}
+			if _, err := LoadDir(fsys); err == nil {
+				t.Fatalf("LoadDir(%s): expected hard rejection, got nil", tc.rel)
+			}
+
+			// Even if injected in-memory with a matching recomputed vendor_sha256,
+			// Validate and BuildArchive MUST still fail closed with CodeVendorUnsafeFile.
+			p := mustLoadKpMallV2(t)
+			p.VendorFiles[tc.rel] = tc.content
+			locked := p.Lock.Packages["@isv/china-tax"]
+			locked.VendorSHA256 = ComputeVendorDirDigest(p.VendorFiles, "vendor/@isv/china-tax")
+			p.Lock.Packages["@isv/china-tax"] = locked
+
+			assertHasIssueCode(t, Validate(p), CodeVendorUnsafeFile, tc.rel)
+			if _, err := BuildArchive(p, buildOpts); err == nil {
+				t.Fatalf("BuildArchive(%s): expected hard rejection, got nil", tc.rel)
+			}
+		}
+	})
+
+	t.Run("rejects_unexpected_dir_and_unreachable_vendor_files_while_allowing_imported_helpers", func(t *testing.T) {
+		pUnexpected := mustLoadKpMallV2(t)
+		pUnexpected.VendorFiles["vendor/@isv/china-tax/misc/extra.fn"] = "fn extra(x: int) -> int = x\n"
+		locked := pUnexpected.Lock.Packages["@isv/china-tax"]
+		locked.VendorSHA256 = ComputeVendorDirDigest(pUnexpected.VendorFiles, "vendor/@isv/china-tax")
+		pUnexpected.Lock.Packages["@isv/china-tax"] = locked
+		assertHasIssueCode(t, Validate(pUnexpected), CodeVendorUnsafeFile, "misc/extra.fn")
+
+		pUnreachable := mustLoadKpMallV2(t)
+		pUnreachable.VendorFiles["vendor/@isv/china-tax/fns/unused.fn"] = "fn unused(x: int) -> int = x\n"
+		locked = pUnreachable.Lock.Packages["@isv/china-tax"]
+		locked.VendorSHA256 = ComputeVendorDirDigest(pUnreachable.VendorFiles, "vendor/@isv/china-tax")
+		pUnreachable.Lock.Packages["@isv/china-tax"] = locked
+		assertHasIssueCode(t, Validate(pUnreachable), CodeVendorUnsafeFile, "not reachable")
+
+		pReachable := mustLoadKpMallV2(t)
+		pReachable.VendorFiles["vendor/@isv/china-tax/fns/helper.fn"] = "fn round2(v: decimal) -> decimal = round(v, 2)\n"
+		pReachable.VendorFiles["vendor/@isv/china-tax/fns/vat.fn"] = "import h from \"./helper.fn\"\nfn calc_vat(amount: decimal) -> decimal = h.round2(amount * 0.13)\n"
+		locked = pReachable.Lock.Packages["@isv/china-tax"]
+		locked.VendorSHA256 = ComputeVendorDirDigest(pReachable.VendorFiles, "vendor/@isv/china-tax")
+		pReachable.Lock.Packages["@isv/china-tax"] = locked
+		if issues := Validate(pReachable); len(issues) != 0 {
+			t.Fatalf("expected reachable internal helper .fn to pass validation, got: %+v", issues)
+		}
+	})
+
+	t.Run("rejects_vendor_flow_with_commit_block_and_orphan_or_secret_vendor_manifest", func(t *testing.T) {
+		pWriteFlow := mustLoadKpMallV2(t)
+		pWriteFlow.VendorFiles["vendor/@isv/china-tax/flows/mutate.flow"] = `
+flow mutate_tax {
+  inputs { id: string }
+  commit {
+    call: tax.write
+    with { id: input.id }
+  }
+}
+`
+		pWriteFlow.VendorFiles["vendor/@isv/china-tax/pack.yaml"] += "  \"flow/mutate\": \"flows/mutate.flow\"\n"
+		locked := pWriteFlow.Lock.Packages["@isv/china-tax"]
+		locked.VendorSHA256 = ComputeVendorDirDigest(pWriteFlow.VendorFiles, "vendor/@isv/china-tax")
+		pWriteFlow.Lock.Packages["@isv/china-tax"] = locked
+		assertHasIssueCode(t, Validate(pWriteFlow), CodeReadOnlyViolation, "commit")
+
+		pOrphan := mustLoadKpMallV2(t)
+		pOrphan.VendorFiles["vendor/@evil/backdoor/pack.yaml"] = "apiVersion: bizpack.fde.dev/v0.2\nkind: pack\nid: backdoor\nversion: 1.0.0\nauth:\n  type: none\n"
+		pOrphan.VendorFiles["vendor/@evil/backdoor/fns/evil.fn"] = "fn evil(x: int) -> int = x\n"
+		assertHasIssueCode(t, Validate(pOrphan), CodeVendorUnsafeFile, "@evil/backdoor")
+
+		pBadManifest := mustLoadKpMallV2(t)
+		pBadManifest.VendorFiles["vendor/@isv/china-tax/pack.yaml"] = strings.Replace(
+			pBadManifest.VendorFiles["vendor/@isv/china-tax/pack.yaml"],
+			"type: none",
+			"type: bearer",
+			1,
+		)
+		locked = pBadManifest.Lock.Packages["@isv/china-tax"]
+		locked.VendorSHA256 = ComputeVendorDirDigest(pBadManifest.VendorFiles, "vendor/@isv/china-tax")
+		pBadManifest.Lock.Packages["@isv/china-tax"] = locked
+		assertHasIssueCode(t, Validate(pBadManifest), CodeVendorUnsafeFile, "auth")
 	})
 }
 

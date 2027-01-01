@@ -20,21 +20,60 @@ type UseDecl struct {
 	Span        Span
 }
 
-// PlanSubflow summarizes one read-only sub-flow invoked via `use` in ExecutionPlan.
+// PlanSubflow summarizes one read-only sub-flow or cross-pack capability invoked via `use` in ExecutionPlan.
 type PlanSubflow struct {
 	NodeID             string   `json:"node_id"`
 	SubflowRef         string   `json:"subflow_ref"`
 	FlowName           string   `json:"flow_name"`
+	Package            string   `json:"package,omitempty"`
+	ExportKey          string   `json:"export_key,omitempty"`
+	Mode               string   `json:"mode,omitempty"`
 	WorstCaseReadCalls int      `json:"worst_case_read_calls"`
 	Endpoints          []string `json:"endpoints,omitempty"`
 	IRDigest           string   `json:"ir_digest,omitempty"`
 }
 
 type loadedSubflow struct {
-	path       string
-	checked    *CheckedFlow
-	compiled   *CompiledFlow
-	deprecated string
+	path          string
+	checked       *CheckedFlow
+	compiled      *CompiledFlow
+	isCapability  bool
+	pkgName       string
+	exportKey     string
+	capPkg        *CapabilityPackageStub
+	capStub       *CapabilityExportStub
+	capInputType  *ObjectType
+	capOutputType *Type
+	deprecated    string
+}
+
+func (s *loadedSubflow) worstCaseReadCalls() int {
+	if s == nil {
+		return 0
+	}
+	if s.isCapability && s.capStub != nil {
+		if s.capStub.WorstCaseReadCalls > 0 {
+			return s.capStub.WorstCaseReadCalls
+		}
+		return 0
+	}
+	if s.compiled != nil && s.compiled.plan != nil {
+		return s.compiled.plan.WorstCaseReadCalls
+	}
+	return 0
+}
+
+func (s *loadedSubflow) capDigest() string {
+	if s == nil || !s.isCapability {
+		return ""
+	}
+	if s.capPkg != nil && s.capPkg.ExportedContractSHA256 != "" {
+		return s.capPkg.ExportedContractSHA256
+	}
+	if s.capStub != nil {
+		return computeExportStubDigest(s.pkgName, s.exportKey, *s.capStub)
+	}
+	return ""
 }
 
 func (st *moduleLoaderState) loadSubflowModule(modKey, fname, src string, res *ResolvedImport, span Span) *loadedSubflow {
@@ -94,9 +133,12 @@ func (st *moduleLoaderState) loadSubflowModule(modKey, fname, src string, res *R
 		catalog:      subChecked.catalog,
 		policy:       subChecked.policy,
 		stages:       subChecked.stages,
+		inputType:    subChecked.inputType,
+		outputType:   subChecked.outputType,
 		fnParamTypes: subChecked.fnParamTypes,
 		callTargets:  subChecked.callTargets,
 		subflows:     subChecked.compiledSubflows(),
+		capabilities: subChecked.compiledCapabilities(),
 		plan:         plan,
 		irJSON:       irBytes,
 		digest:       digest,
@@ -124,6 +166,10 @@ func (fc *flowChecker) checkUse(ud UseDecl) {
 	var sub *loadedSubflow
 	if fc.modGraph != nil {
 		sub = fc.modGraph.subflows[ud.SubflowRef]
+	}
+	if sub != nil && sub.isCapability {
+		fc.checkCapabilityUse(ud, sub)
+		return
 	}
 	if sub == nil || sub.compiled == nil || sub.checked == nil {
 		// If the import itself already failed (e.g. cycle or write-forbidden), avoid noisy duplicate errors.
@@ -176,6 +222,23 @@ func (fc *flowChecker) checkUse(ud UseDecl) {
 	fc.useTypes[ud.ID] = outType
 }
 
+func (fc *flowChecker) checkCapabilityUse(ud UseDecl, sub *loadedSubflow) {
+	fc.usedFeatures["flow.capability"] = true
+	scope := newExprScope(fc.baseFlowVars(), nil, nil)
+	if ud.When != nil {
+		wt := fc.inferExpr(ud.When, scope)
+		fc.requireBool(ud.When.GetSpan(), wt, "use.when")
+		scope = scope.withNarrowed(extractNonNullWhenTrue(ud.When))
+	}
+	fc.checkWithAgainstObjectInput(ud.With, sub.capInputType, "capability "+sub.path, scope, ud.Span)
+	fc.usedSubflows[ud.ID] = sub
+	outType := sub.capOutputType.Clone()
+	if ud.When != nil {
+		outType = outType.AsNullable()
+	}
+	fc.useTypes[ud.ID] = outType
+}
+
 func (fc *flowChecker) checkWithAgainstObjectInput(with *ObjectLitExpr, inputSchema *ObjectType, targetLabel string, scope *exprScope, fallback Span) {
 	provided := make(map[string]*Type)
 	spans := make(map[string]Span)
@@ -216,8 +279,8 @@ func (fc *flowChecker) subflowWorstCaseReadCalls() int {
 	total := 0
 	for _, st := range normalizeFlowSteps(fc.file.Flow) {
 		if st.Kind == "use" && st.Use != nil {
-			if sub, ok := fc.usedSubflows[st.Use.ID]; ok && sub != nil && sub.compiled != nil && sub.compiled.plan != nil {
-				total += sub.compiled.plan.WorstCaseReadCalls
+			if sub, ok := fc.usedSubflows[st.Use.ID]; ok && sub != nil {
+				total += sub.worstCaseReadCalls()
 			}
 		}
 	}
@@ -231,10 +294,13 @@ func (cf *CheckedFlow) compiledSubflows() map[string]*CompiledFlow {
 	out := make(map[string]*CompiledFlow)
 	for _, st := range normalizeFlowSteps(cf.file.Flow) {
 		if st.Kind == "use" && st.Use != nil {
-			if sub, ok := cf.usedSubflows[st.Use.ID]; ok && sub != nil && sub.compiled != nil {
+			if sub, ok := cf.usedSubflows[st.Use.ID]; ok && sub != nil && !sub.isCapability && sub.compiled != nil {
 				out[st.Use.SubflowRef] = sub.compiled
 			}
 		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -242,10 +308,22 @@ func (cf *CheckedFlow) compiledSubflows() map[string]*CompiledFlow {
 func buildUsePlanStageAndInfo(cf *CheckedFlow, ud UseDecl) (PlanCall, PlanSubflow, int) {
 	sub := cf.usedSubflows[ud.ID]
 	flowName := ud.SubflowRef
+	proto := "subflow"
+	pkgName := ""
+	exportKey := ""
+	mode := ""
 	worst := 0
 	digest := ""
 	var eps []string
-	if sub != nil && sub.compiled != nil && sub.compiled.plan != nil {
+	if sub != nil && sub.isCapability {
+		flowName = sub.pkgName + "/" + sub.exportKey
+		proto = "capability"
+		pkgName = sub.pkgName
+		exportKey = sub.exportKey
+		mode = "capability"
+		worst = sub.worstCaseReadCalls()
+		digest = sub.capDigest()
+	} else if sub != nil && sub.compiled != nil && sub.compiled.plan != nil {
 		flowName = sub.compiled.file.Flow.Name
 		worst = sub.compiled.plan.WorstCaseReadCalls
 		digest = sub.compiled.digest
@@ -256,7 +334,7 @@ func buildUsePlanStageAndInfo(cf *CheckedFlow, ud UseDecl) (PlanCall, PlanSubflo
 		NodeID:         ud.ID,
 		Kind:           "use",
 		EndpointID:     flowName,
-		Protocol:       "subflow",
+		Protocol:       proto,
 		Effect:         EffectRead,
 		WorstCaseCalls: worst,
 		Concurrency:    1,
@@ -266,6 +344,9 @@ func buildUsePlanStageAndInfo(cf *CheckedFlow, ud UseDecl) (PlanCall, PlanSubflo
 		NodeID:             ud.ID,
 		SubflowRef:         ud.SubflowRef,
 		FlowName:           flowName,
+		Package:            pkgName,
+		ExportKey:          exportKey,
+		Mode:               mode,
 		WorstCaseReadCalls: worst,
 		Endpoints:          eps,
 		IRDigest:           digest,
@@ -296,6 +377,9 @@ func (r *Runtime) execUseStep(flowCtx context.Context, env *evalEnv, principal P
 	if !shouldRun {
 		env.globals[ud.ID] = NullValue()
 		return stepOutcome{}, nil
+	}
+	if capTarget, isCap := parentFlow.capabilities[ud.SubflowRef]; isCap && capTarget != nil {
+		return r.execCapabilityUseStep(flowCtx, env, ud, capTarget)
 	}
 	subFlow := parentFlow.subflows[ud.SubflowRef]
 	if subFlow == nil || subFlow.file == nil || subFlow.file.Flow == nil {

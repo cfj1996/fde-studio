@@ -22,20 +22,31 @@ type EmployeeAuthenticator interface {
 
 // RuntimeHandler serves the /api/v2/bizruntime/* employee OAuth and runtime HTTP endpoints.
 type RuntimeHandler struct {
-	runtime *RuntimeService
-	oauth   *OAuthService
-	auth    EmployeeAuthenticator
+	runtime      *RuntimeService
+	oauth        *OAuthService
+	capabilities *CapabilityGrantService
+	auth         EmployeeAuthenticator
 }
 
 type runtimeAuthedFunc func(w http.ResponseWriter, r *http.Request, tenantID, userID string)
 
 // NewRuntimeHandler constructs a RuntimeHandler wired to RuntimeService, OAuthService, and employee auth.
 func NewRuntimeHandler(runtime *RuntimeService, oauth *OAuthService, auth EmployeeAuthenticator) *RuntimeHandler {
-	return &RuntimeHandler{
-		runtime: runtime,
-		oauth:   oauth,
-		auth:    auth,
+	var capSvc *CapabilityGrantService
+	if runtime != nil {
+		capSvc = runtime.CapabilityService()
 	}
+	return &RuntimeHandler{
+		runtime:      runtime,
+		oauth:        oauth,
+		capabilities: capSvc,
+		auth:         auth,
+	}
+}
+
+// SetCapabilityService overrides the CapabilityGrantService used by capability-preview.
+func (h *RuntimeHandler) SetCapabilityService(capSvc *CapabilityGrantService) {
+	h.capabilities = capSvc
 }
 
 // RegisterRoutes mounts all /api/v2/bizruntime/* endpoints onto mux.
@@ -54,6 +65,7 @@ func (h *RuntimeHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/v2/bizruntime/packs/{packId}/value-sets/{valueSetId}", h.withEmployee(h.handleQueryValueSet))
 	mux.Handle("POST /api/v2/bizruntime/packs/{packId}/uploads/{channelId}", h.withEmployee(h.handleUploadAsset))
 	mux.Handle("POST /api/v2/bizruntime/packs/{packId}/flows/{flowName}/run", h.withEmployee(h.handleRunPackFlow))
+	h.registerCapabilityPreviewRoute(mux)
 }
 
 func (h *RuntimeHandler) withEmployee(next runtimeAuthedFunc) http.Handler {
@@ -253,6 +265,9 @@ func (h *RuntimeHandler) handleRunPackFlow(w http.ResponseWriter, r *http.Reques
 }
 
 func writeRuntimeDomainError(w http.ResponseWriter, err error) {
+	if writeCapabilityDomainError(w, err) {
+		return
+	}
 	msg := err.Error()
 	switch {
 	case errors.Is(err, ErrOAuthReconnectRequired):

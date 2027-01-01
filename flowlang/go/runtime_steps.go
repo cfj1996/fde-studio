@@ -398,3 +398,44 @@ func (r *Runtime) execViewStep(env *evalEnv, vd ViewDecl) error {
 	env.globals[vd.ID] = ListValue(outRows)
 	return nil
 }
+
+func (r *Runtime) execCapabilityUseStep(flowCtx context.Context, env *evalEnv, ud UseDecl, capTarget *compiledCapability) (stepOutcome, error) {
+	if r.capabilities == nil {
+		return stepOutcome{}, wrapRuntimeEvalErr(
+			"use:"+ud.ID,
+			fmt.Errorf("flowlang: runtime CapabilityInvoker is required to invoke capability %s/%s", capTarget.Package, capTarget.ExportKey),
+		)
+	}
+	cost := capTarget.WorstCaseReadCalls
+	if cost < 1 {
+		cost = 1
+	}
+	if env.budget != nil {
+		if err := env.budget.ChargeReadCalls(cost); err != nil {
+			return stepOutcome{}, err
+		}
+	}
+	passed, err := evalWithParams(env, ud.With)
+	if err != nil {
+		return stepOutcome{}, wrapRuntimeEvalErr("use:"+ud.ID, err)
+	}
+	wireInputs := make(map[string]any, len(passed))
+	for k, v := range passed {
+		wireInputs[k] = v.ToWireAny()
+	}
+	rawOut, err := r.capabilities.InvokeCapability(flowCtx, capTarget.Package, capTarget.ExportKey, wireInputs)
+	if err != nil {
+		return stepOutcome{}, wrapRuntimeEvalErr("use:"+ud.ID, err)
+	}
+	val, err := FromGo(rawOut)
+	if err != nil {
+		return stepOutcome{}, wrapRuntimeEvalErr("use:"+ud.ID, err)
+	}
+	if env.budget != nil {
+		if err := env.budget.ChargeMemory(val.EstimateBytes()); err != nil {
+			return stepOutcome{}, err
+		}
+	}
+	env.globals[ud.ID] = val
+	return stepOutcome{}, nil
+}

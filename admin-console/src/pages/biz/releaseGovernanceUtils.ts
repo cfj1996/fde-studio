@@ -85,6 +85,10 @@ export function formatReleaseGovernanceError(err: unknown, fallback = '操作失
         return '发布单状态已变更，请刷新列表后重试';
       case 'prerelease_forbidden_in_prod':
         return '非生产测试版本（含预发布后缀）禁止发布到生产环境';
+      case 'wildcard_forbidden':
+        return '禁止使用通配符 "*" 授权，必须逐项指定导出能力键名';
+      case 'already_revoked':
+        return '该授权记录已处于吊销状态';
       default:
         return err.message || fallback;
     }

@@ -123,6 +123,29 @@ func (st *moduleLoaderState) loadImports(importerFile string, importerKind Modul
 			st.diags = append(st.diags, d)
 			continue
 		}
+		if res.IsCapability {
+			if importerKind != ModuleKindFlow {
+				st.diags = append(st.diags, newErrorDiag(
+					CodeCapabilityInPureModule, imp.Span,
+					fmt.Sprintf("%s module cannot import capability %q", importerKind, imp.Path),
+					"only .flow files may import and invoke cross-pack capabilities",
+				))
+				continue
+			}
+			if res.Deprecated != "" {
+				st.diags = append(st.diags, newWarnDiag(CodeWarnDeprecated, imp.Span, fmt.Sprintf("import %q is deprecated: %s", imp.Path, res.Deprecated), ""))
+			}
+			sub := st.loadCapabilitySubflow(res, imp.Span)
+			bindings[imp.Alias] = &importBinding{
+				alias:      imp.Alias,
+				kind:       ModuleKindFlow,
+				resolved:   res,
+				subflow:    sub,
+				deprecated: res.Deprecated,
+				span:       imp.Span,
+			}
+			continue
+		}
 		if res.Deprecated != "" {
 			st.diags = append(st.diags, newWarnDiag(CodeWarnDeprecated, imp.Span, fmt.Sprintf("import %q is deprecated: %s", imp.Path, res.Deprecated), ""))
 		}

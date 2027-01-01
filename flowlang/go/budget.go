@@ -59,7 +59,15 @@ func NewExecutionBudget(maxReadCalls, maxWriteCalls int, limits RuntimeLimits) *
 
 // ChargeReadCall increments read call counter and rejects if over maxReadCalls.
 func (b *ExecutionBudget) ChargeReadCall() error {
-	cur := b.readCalls.Add(1)
+	return b.ChargeReadCalls(1)
+}
+
+// ChargeReadCalls atomically adds n read calls (at least 1) and rejects if over maxReadCalls.
+func (b *ExecutionBudget) ChargeReadCalls(n int) error {
+	if n < 1 {
+		n = 1
+	}
+	cur := b.readCalls.Add(int64(n))
 	if cur > b.maxReadCalls {
 		return &BudgetExceededError{Resource: "read_calls", Current: cur, Limit: b.maxReadCalls}
 	}

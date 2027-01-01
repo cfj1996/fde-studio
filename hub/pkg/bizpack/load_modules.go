@@ -164,6 +164,22 @@ func validateFlowLangRelPath(rel, prefix, ext string) error {
 	return nil
 }
 
+var forbiddenVendorTopDirs = map[string]bool{
+	"evidence":   true,
+	"objects":    true,
+	"operations": true,
+	"ui":         true,
+	"tests":      true,
+	"shared":     true,
+	"requests":   true,
+	"conflicts":  true,
+	"vendor":     true,
+}
+
+func isForbiddenVendorDir(seg string) bool {
+	return forbiddenVendorTopDirs[strings.ToLower(strings.TrimSpace(seg))]
+}
+
 func loadVendorFilesIntoPack(fsys fs.FS, p *Pack) error {
 	info, err := ensureNoSymlinkChain(fsys, "vendor")
 	if err != nil {
@@ -195,6 +211,9 @@ func loadVendorFilesIntoPack(fsys fs.FS, p *Pack) error {
 		if d.IsDir() {
 			if len(segs) >= 4 && len(segs)-3 > maxVendorFolderDepth {
 				return fmt.Errorf("%s: vendor directory exceeds max depth %d", pPath, maxVendorFolderDepth)
+			}
+			if len(segs) >= 4 && isForbiddenVendorDir(segs[3]) {
+				return fmt.Errorf("%s: forbidden directory %q in vendor/", pPath, segs[3])
 			}
 			return nil
 		}
@@ -241,11 +260,23 @@ func validateVendorRelPath(rel string) error {
 			rel, maxVendorFolderDepth, folderDepth)
 	}
 	base := segs[len(segs)-1]
-	ext := strings.ToLower(path.Ext(base))
-	if base != "pack.yaml" && base != PackLockFilename && ext != ".api" && ext != ".fn" && ext != ".flow" {
-		return fmt.Errorf("bizpack: unsupported vendor file %q (allowed: pack.yaml, pack.lock, .api, .fn, .flow)", rel)
+	if len(segs) == 4 {
+		if base != "pack.yaml" {
+			return fmt.Errorf("bizpack: unsupported root vendor file %q (only pack.yaml is allowed at vendor/@org/pkg/)", rel)
+		}
+		return nil
 	}
-	if (ext == ".api" || ext == ".fn" || ext == ".flow") && len(base) <= len(ext) {
+	if isForbiddenVendorDir(segs[3]) {
+		return fmt.Errorf("bizpack: forbidden directory %q in vendor path %q", segs[3], rel)
+	}
+	if base == "pack.yaml" || base == PackLockFilename {
+		return fmt.Errorf("bizpack: %s is forbidden in vendor subdirectory %q", base, rel)
+	}
+	ext := strings.ToLower(path.Ext(base))
+	if ext != ".api" && ext != ".fn" && ext != ".flow" {
+		return fmt.Errorf("bizpack: unsupported vendor file %q (allowed: pack.yaml, .api, .fn, .flow)", rel)
+	}
+	if len(base) <= len(ext) {
 		return fmt.Errorf("bizpack: empty filename stem in vendor path %q", rel)
 	}
 	return nil

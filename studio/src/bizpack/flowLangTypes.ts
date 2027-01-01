@@ -115,10 +115,38 @@ export interface FlowLangVendorPackageConfig {
   exports: Record<string, FlowLangVendorExportSpec>;
 }
 
+export interface CapabilityStubFieldSpec {
+  type: string;
+  required?: boolean;
+  sensitivity?: '' | 'pii' | 'confidential' | 'opaque' | string;
+  fields?: Record<string, CapabilityStubFieldSpec>;
+  elem?: CapabilityStubFieldSpec;
+}
+
+export interface CapabilityExportStub {
+  effect: 'read' | string;
+  inputs?: Record<string, CapabilityStubFieldSpec>;
+  output?: Record<string, CapabilityStubFieldSpec>;
+  output_type?: string;
+  worst_case_read_calls: number;
+  deprecated?: string;
+  summary?: string;
+  example_mock?: unknown;
+}
+
+export interface CapabilityPackageStub {
+  pack_id: string;
+  version?: string;
+  bundle_sha256?: string;
+  exported_contract_sha256?: string;
+  exports: Record<string, CapabilityExportStub>;
+}
+
 export interface FlowLangModuleConfig {
   roots?: FlowLangModuleRoots;
   aliases?: Record<string, string>;
   packages?: Record<string, FlowLangVendorPackageConfig>;
+  capabilities?: Record<string, CapabilityPackageStub>;
 }
 
 export interface FlowLangFileEntry {
@@ -184,6 +212,19 @@ export interface FlowLangDryRunMock {
   status?: number;
   body?: unknown;
   error?: string;
+}
+
+export interface DryRunFlowRequest {
+  apiSources: Record<string, string>;
+  fnSources?: Record<string, string>;
+  flowSources?: Record<string, string>;
+  moduleConfig?: FlowLangModuleConfig;
+  flowName: string;
+  flowSource: string;
+  inputs: Record<string, unknown>;
+  env?: Record<string, unknown>;
+  mocks: Record<string, FlowLangDryRunMock>;
+  capability_mocks?: Record<string, unknown>;
 }
 
 export interface FlowLangDryRunStep {

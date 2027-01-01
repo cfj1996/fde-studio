@@ -1,6 +1,10 @@
 package bizpack
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/cfj1996/flowlang"
+)
 
 const APIVersionV02 = "bizpack.fde.dev/v0.2"
 
@@ -40,24 +44,25 @@ func SharedCanonicalID(sharedID, subKey string) string {
 
 // Pack holds all 6 layers of a BizPack v0.2 specification plus its manifest.
 type Pack struct {
-	Manifest       Manifest          `yaml:"manifest" json:"manifest"`
-	Shared         []Shared          `yaml:"shared,omitempty" json:"shared"`
-	Requests       []Request         `yaml:"requests,omitempty" json:"requests"`
-	UploadChannels []UploadChannel   `yaml:"upload_channels,omitempty" json:"upload_channels"`
-	ValueSets      []ValueSet        `yaml:"value_sets,omitempty" json:"value_sets"`
-	Objects        []Object          `yaml:"objects,omitempty" json:"objects"`
-	Mappings       []Mapping         `yaml:"mappings,omitempty" json:"mappings"`
-	Operations     []Operation       `yaml:"operations,omitempty" json:"operations"`
-	UISections     []UISection       `yaml:"ui_sections,omitempty" json:"ui_sections"`
-	UIViews        []UIView          `yaml:"ui_views,omitempty" json:"ui_views,omitempty"`
-	Evidence       []Evidence        `yaml:"evidence,omitempty" json:"evidence"`
-	Conflicts      []Conflict        `yaml:"conflicts,omitempty" json:"conflicts"`
-	APIFiles       map[string]string `yaml:"-" json:"api_files,omitempty"`
-	FnFiles        map[string]string `yaml:"-" json:"fn_files,omitempty"`
-	FlowFiles      map[string]string `yaml:"-" json:"flow_files,omitempty"`
-	VendorFiles    map[string]string `yaml:"-" json:"vendor_files,omitempty"`
-	Lock           *PackLock         `yaml:"-" json:"lock,omitempty"`
-	Sources        map[string]string `yaml:"-" json:"-"`
+	Manifest        Manifest                                  `yaml:"manifest" json:"manifest"`
+	Shared          []Shared                                  `yaml:"shared,omitempty" json:"shared"`
+	Requests        []Request                                 `yaml:"requests,omitempty" json:"requests"`
+	UploadChannels  []UploadChannel                           `yaml:"upload_channels,omitempty" json:"upload_channels"`
+	ValueSets       []ValueSet                                `yaml:"value_sets,omitempty" json:"value_sets"`
+	Objects         []Object                                  `yaml:"objects,omitempty" json:"objects"`
+	Mappings        []Mapping                                 `yaml:"mappings,omitempty" json:"mappings"`
+	Operations      []Operation                               `yaml:"operations,omitempty" json:"operations"`
+	UISections      []UISection                               `yaml:"ui_sections,omitempty" json:"ui_sections"`
+	UIViews         []UIView                                  `yaml:"ui_views,omitempty" json:"ui_views,omitempty"`
+	Evidence        []Evidence                                `yaml:"evidence,omitempty" json:"evidence"`
+	Conflicts       []Conflict                                `yaml:"conflicts,omitempty" json:"conflicts"`
+	APIFiles        map[string]string                         `yaml:"-" json:"api_files,omitempty"`
+	FnFiles         map[string]string                         `yaml:"-" json:"fn_files,omitempty"`
+	FlowFiles       map[string]string                         `yaml:"-" json:"flow_files,omitempty"`
+	VendorFiles     map[string]string                         `yaml:"-" json:"vendor_files,omitempty"`
+	Lock            *PackLock                                 `yaml:"-" json:"lock,omitempty"`
+	CapabilityStubs map[string]flowlang.CapabilityPackageStub `yaml:"-" json:"capability_stubs,omitempty"`
+	Sources         map[string]string                         `yaml:"-" json:"-"`
 }
 
 func (p *Pack) recordSource(kind, id, sourcePath string) {

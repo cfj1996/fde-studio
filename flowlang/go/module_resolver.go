@@ -20,16 +20,19 @@ const maxModuleFolderDepth = 4
 
 // ResolvedImport is the sandboxed resolution result of an import declaration.
 type ResolvedImport struct {
-	RawPath      string
-	ResolvedPath string
-	FallbackPath string
-	Kind         ModuleKind
-	IsVendor     bool
-	PackageName  string
-	ExportKey    string
-	Symbols      []string
-	Effect       string
-	Deprecated   string
+	RawPath        string
+	ResolvedPath   string
+	FallbackPath   string
+	Kind           ModuleKind
+	IsVendor       bool
+	IsCapability   bool
+	PackageName    string
+	ExportKey      string
+	Symbols        []string
+	Effect         string
+	Deprecated     string
+	CapabilityStub *CapabilityExportStub
+	CapabilityPkg  *CapabilityPackageStub
 }
 
 func effectiveModuleRoots(cfg *ModuleConfig) (ModuleRoots, error) {
@@ -268,13 +271,16 @@ func resolveVendorImport(raw string, cfg *ModuleConfig) (*ResolvedImport, *Diagn
 	}
 	pkgName := segs[0] + "/" + segs[1]
 	exportKey := strings.Join(segs[2:], "/")
-	if cfg == nil || len(cfg.Packages) == 0 {
-		d := newErrorDiag(CodeImportInvalid, Span{}, fmt.Sprintf("undeclared package dependency %q", pkgName), "declare the package in pack.yaml / ModuleConfig.Packages")
+	if cfg == nil || (len(cfg.Packages) == 0 && len(cfg.Capabilities) == 0) {
+		d := newErrorDiag(CodeImportInvalid, Span{}, fmt.Sprintf("undeclared package dependency %q", pkgName), "declare the package in pack.yaml / ModuleConfig.Packages or ModuleConfig.Capabilities")
 		return nil, &d
 	}
 	pkg, ok := cfg.Packages[pkgName]
 	if !ok {
-		d := newErrorDiag(CodeImportInvalid, Span{}, fmt.Sprintf("undeclared package dependency %q", pkgName), "add the dependency to pack.yaml / ModuleConfig.Packages")
+		if capPkg, isCap := cfg.Capabilities[pkgName]; isCap {
+			return resolveCapabilityImport(raw, pkgName, exportKey, capPkg)
+		}
+		d := newErrorDiag(CodeImportInvalid, Span{}, fmt.Sprintf("undeclared package dependency %q", pkgName), "add the dependency to pack.yaml / ModuleConfig.Packages or ModuleConfig.Capabilities")
 		return nil, &d
 	}
 	spec, exported := pkg.Exports[exportKey]
@@ -319,6 +325,33 @@ func resolveVendorImport(raw string, cfg *ModuleConfig) (*ResolvedImport, *Diagn
 		Symbols:      append([]string(nil), spec.Symbols...),
 		Effect:       strings.ToLower(strings.TrimSpace(spec.Effect)),
 		Deprecated:   strings.TrimSpace(spec.Deprecated),
+	}, nil
+}
+
+func resolveCapabilityImport(raw, pkgName, exportKey string, capPkg CapabilityPackageStub) (*ResolvedImport, *Diagnostic) {
+	stub, exported := capPkg.Exports[exportKey]
+	if !exported {
+		d := newErrorDiag(
+			CodeModuleNotExported, Span{},
+			fmt.Sprintf("capability %q is not exported by package %q", exportKey, pkgName),
+			"import only export keys declared in the package's capability contract stub",
+		)
+		return nil, &d
+	}
+	stubCopy := stub
+	pkgCopy := capPkg
+	return &ResolvedImport{
+		RawPath:        raw,
+		ResolvedPath:   pkgName + "/" + exportKey,
+		Kind:           ModuleKindFlow,
+		IsVendor:       true,
+		IsCapability:   true,
+		PackageName:    pkgName,
+		ExportKey:      exportKey,
+		Effect:         strings.ToLower(strings.TrimSpace(stub.Effect)),
+		Deprecated:     strings.TrimSpace(stub.Deprecated),
+		CapabilityStub: &stubCopy,
+		CapabilityPkg:  &pkgCopy,
 	}, nil
 }
 

@@ -7,3 +7,4 @@ packages:
     signer_key_id: "isv-tax-signing-key-2026"
     exported_contract_sha256: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     vendor_dir: "vendor/@isv/china-tax"
+    vendor_sha256: "sha256:c1a09fe364cdf7eec6a1a6bc541204250c329258f2d68bf6e3fbb8b6df3df0b9"

@@ -71,6 +71,7 @@ type Stores struct {
 	EnvConfigs       EnvConfigStore
 	MultiEnv         MultiEnvStore
 	ReleaseApprovals ReleaseApprovalStore
+	CapabilityGrants CapabilityGrantStore
 	OAuth            OAuthStore
 	KillSwitches     KillSwitchStore
 	Confirm          ConfirmTokenStore

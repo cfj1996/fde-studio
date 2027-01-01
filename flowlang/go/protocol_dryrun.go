@@ -29,16 +29,17 @@ type dryRunMock struct {
 }
 
 type ideDryRunFlowReq struct {
-	APISources   map[string]string     `json:"api_sources"`
-	FnSources    map[string]string     `json:"fn_sources,omitempty"`
-	FlowSources  map[string]string     `json:"flow_sources,omitempty"`
-	ModuleConfig *ModuleConfig         `json:"module_config,omitempty"`
-	FlowName     string                `json:"flow_name"`
-	FlowSource   string                `json:"flow_source"`
-	Inputs       map[string]any        `json:"inputs"`
-	Env          map[string]any        `json:"env"`
-	Mocks        map[string]dryRunMock `json:"mocks"`
-	ExternFuncs  []FuncManifest        `json:"extern_funcs,omitempty"`
+	APISources      map[string]string     `json:"api_sources"`
+	FnSources       map[string]string     `json:"fn_sources,omitempty"`
+	FlowSources     map[string]string     `json:"flow_sources,omitempty"`
+	ModuleConfig    *ModuleConfig         `json:"module_config,omitempty"`
+	FlowName        string                `json:"flow_name"`
+	FlowSource      string                `json:"flow_source"`
+	Inputs          map[string]any        `json:"inputs"`
+	Env             map[string]any        `json:"env"`
+	Mocks           map[string]dryRunMock `json:"mocks"`
+	CapabilityMocks map[string]any        `json:"capability_mocks,omitempty"`
+	ExternFuncs     []FuncManifest        `json:"extern_funcs,omitempty"`
 }
 
 func handleIDEDryRunFlow(raw []byte) (map[string]any, []Diagnostic, string) {
@@ -63,11 +64,12 @@ func handleIDEDryRunFlow(raw []byte) (map[string]any, []Diagnostic, string) {
 		return map[string]any{"steps": []DryRunStep{}}, diags, "flow compilation failed"
 	}
 
-	transport := newDryRunMockTransport(compiled.Plan(), req.Mocks)
+	transport := newDryRunMockTransport(compiled.Plan(), req.Mocks, req.CapabilityMocks, req.ModuleConfig)
 	rt, err := NewRuntime(RuntimeConfig{
-		Transport:  transport,
-		CommitGate: dryRunAllowCommitGate{},
-		Builtins:   opts.Builtins,
+		Transport:    transport,
+		Capabilities: transport,
+		CommitGate:   dryRunAllowCommitGate{},
+		Builtins:     opts.Builtins,
 	})
 	if err != nil {
 		return map[string]any{"plan": compiled.Plan(), "steps": []DryRunStep{}}, diags, err.Error()
@@ -155,12 +157,14 @@ type planCallLoc struct {
 type dryRunMockTransport struct {
 	mu       sync.Mutex
 	mocks    map[string]dryRunMock
+	capMocks map[string]any
+	capStubs map[string]CapabilityExportStub
 	callLocs map[string][]planCallLoc
 	callIdx  map[string]int
 	steps    []DryRunStep
 }
 
-func newDryRunMockTransport(plan *ExecutionPlan, mocks map[string]dryRunMock) *dryRunMockTransport {
+func newDryRunMockTransport(plan *ExecutionPlan, mocks map[string]dryRunMock, capMocks map[string]any, modCfg *ModuleConfig) *dryRunMockTransport {
 	locs := make(map[string][]planCallLoc)
 	if plan != nil {
 		for stIdx, stage := range plan.Stages {
@@ -172,8 +176,18 @@ func newDryRunMockTransport(plan *ExecutionPlan, mocks map[string]dryRunMock) *d
 			}
 		}
 	}
+	capStubs := make(map[string]CapabilityExportStub)
+	if modCfg != nil {
+		for pkgName, capPkg := range modCfg.Capabilities {
+			for ek, stub := range capPkg.Exports {
+				capStubs[pkgName+"/"+ek] = stub
+			}
+		}
+	}
 	return &dryRunMockTransport{
 		mocks:    mocks,
+		capMocks: capMocks,
+		capStubs: capStubs,
 		callLocs: locs,
 		callIdx:  make(map[string]int),
 		steps:    make([]DryRunStep, 0),
@@ -262,6 +276,46 @@ func (t *dryRunMockTransport) Invoke(ctx context.Context, req TransportRequest) 
 		OutputPreview: previewValue(val),
 	})
 	return &TransportResponse{Data: val}, nil
+}
+
+func (t *dryRunMockTransport) InvokeCapability(ctx context.Context, pkg, exportKey string, _ map[string]any) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	start := time.Now()
+	fullRef := pkg + "/" + exportKey
+
+	t.mu.Lock()
+	stage, callID := t.nextCallLoc(fullRef)
+	rawMock, hit := t.capMocks[fullRef]
+	stub, hasStub := t.capStubs[fullRef]
+	t.mu.Unlock()
+
+	var result any
+	mockHit := hit
+	if hit {
+		result = rawMock
+	} else if hasStub && stub.ExampleMock != nil {
+		result = stub.ExampleMock
+		mockHit = true
+	} else if hasStub {
+		result = defaultValueForType(stubOutputToType(stub), 0).ToWireAny()
+	}
+
+	preview := ""
+	if val, err := FromGo(result); err == nil {
+		preview = previewValue(val)
+	}
+	t.recordStep(DryRunStep{
+		Stage:         stage,
+		CallID:        callID,
+		EndpointID:    fullRef,
+		Status:        200,
+		DurationMS:    time.Since(start).Milliseconds(),
+		MockHit:       mockHit,
+		OutputPreview: preview,
+	})
+	return result, nil
 }
 
 func (t *dryRunMockTransport) recordStep(st DryRunStep) {

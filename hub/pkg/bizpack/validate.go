@@ -136,8 +136,8 @@ func indexAndValidateIDs(p *Pack, c *issueCollector) *packIndex {
 }
 
 func indexManifestIDs(m Manifest, idx *packIndex, c *issueCollector) {
-	if !packIDPattern.MatchString(m.ID) {
-		c.addf(CodeInvalidID, "manifest.id", "pack.id %q must match ^[a-z][a-z0-9-]*$", m.ID)
+	if !packIDPattern.MatchString(m.ID) && !scopedPkgPattern.MatchString(m.ID) {
+		c.addf(CodeInvalidID, "manifest.id", "pack.id %q must match ^[a-z][a-z0-9-]*$ or @org/pkg", m.ID)
 	}
 	for i, sc := range m.Scope {
 		path := fmt.Sprintf("manifest.scope[%s]", elemKey(sc.ID, i))

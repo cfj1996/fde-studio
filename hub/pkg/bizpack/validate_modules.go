@@ -131,7 +131,7 @@ func validatePackModuleFilePaths(p *Pack, roots FlowLangRootsConfig, rootsOK boo
 	checkMap(p.FlowFiles, roots.Flow+"/", ".flow", "flow_files")
 	for _, k := range sortedMapKeys(p.VendorFiles) {
 		if err := validateVendorRelPath(k); err != nil {
-			c.addf(CodeUnsafePath, fmt.Sprintf("vendor_files[%s]", k), "%s", err.Error())
+			c.addf(CodeVendorUnsafeFile, fmt.Sprintf("vendor_files[%s]", k), "%s", err.Error())
 			ok = false
 		}
 	}
@@ -139,6 +139,7 @@ func validatePackModuleFilePaths(p *Pack, roots FlowLangRootsConfig, rootsOK boo
 }
 
 func validatePackDependencies(p *Pack, c *issueCollector) {
+	validateOrphanVendorFiles(p, c)
 	if len(p.Manifest.Dependencies) == 0 {
 		return
 	}
@@ -189,59 +190,24 @@ func validateLockedDependency(p *Pack, pkgName string, dep PackDependency, base 
 			"pack.lock signer_key_id must be non-empty without surrounding whitespace")
 	}
 	if dep.Mode == DependencyModeVendor {
-		validateVendorPackageFiles(p, pkgName, locked, c)
+		validateVendorPackageFiles(p, pkgName, dep, locked, c)
+	} else if dep.Mode == DependencyModeCapability {
+		validateCapabilityLockedDependency(p, pkgName, locked, c)
 	}
 }
 
-func validateVendorPackageFiles(p *Pack, pkgName string, locked LockedPackage, c *issueCollector) {
-	expectedDir := "vendor/" + pkgName
-	vendorDir := expectedDir
-	if rawDir := strings.TrimSpace(locked.VendorDir); rawDir != "" {
-		cleaned := path.Clean(strings.TrimSuffix(rawDir, "/"))
-		if cleaned != expectedDir {
-			c.addf(CodeLockMismatch, fmt.Sprintf("pack.lock.packages[%s].vendor_dir", pkgName),
-				"vendor_dir %q must equal %q", locked.VendorDir, expectedDir)
-			return
-		}
-		vendorDir = cleaned
-	}
-	pkgPrefix := vendorDir + "/"
-	vendorFiles := sortedVendorFileKeys(p.VendorFiles, pkgPrefix)
-	if len(vendorFiles) == 0 {
-		c.addf(CodeInvalidDependency, fmt.Sprintf("manifest.dependencies[%s]", pkgName),
-			"vendor dependency %q has no files under %s", pkgName, pkgPrefix)
+func validateCapabilityLockedDependency(p *Pack, pkgName string, locked LockedPackage, c *issueCollector) {
+	contractSHA := strings.TrimSpace(locked.ExportedContractSHA256)
+	if contractSHA == "" || contractSHA != locked.ExportedContractSHA256 || !lockSHA256Pattern.MatchString(contractSHA) {
+		c.addf(CodeLockMismatch, fmt.Sprintf("pack.lock.packages[%s].exported_contract_sha256", pkgName),
+			"capability dependency %q requires non-empty SHA-256 exported_contract_sha256 in pack.lock", pkgName)
 		return
 	}
-	manifestPath := pkgPrefix + "pack.yaml"
-	rawManifest, ok := p.VendorFiles[manifestPath]
-	if !ok {
-		c.addf(CodeInvalidDependency, fmt.Sprintf("manifest.dependencies[%s]", pkgName),
-			"vendor dependency %q is missing %s", pkgName, manifestPath)
-		return
-	}
-	vm, err := parseVendorPackManifest(rawManifest, manifestPath)
-	if err != nil {
-		c.addf(CodeInvalidDependency, fmt.Sprintf("vendor[%s].pack.yaml", pkgName),
-			"invalid vendored pack.yaml: %s", err.Error())
-		return
-	}
-	for _, expKey := range sortedMapKeys(vm.Exports) {
-		exp := vm.Exports[expKey]
-		from := strings.TrimSpace(exp.From)
-		if from == "" || strings.HasPrefix(from, "/") || strings.Contains(from, "..") || strings.Contains(from, `\`) {
-			c.addf(CodeInvalidExport, fmt.Sprintf("vendor[%s].exports[%s].from", pkgName, expKey),
-				"unsafe vendor export target %q", exp.From)
-			continue
-		}
-		target := path.Clean(pkgPrefix + from)
-		if !strings.HasPrefix(target, pkgPrefix) {
-			c.addf(CodeInvalidExport, fmt.Sprintf("vendor[%s].exports[%s].from", pkgName, expKey),
-				"vendor export target %q escapes %s", exp.From, vendorDir)
-			continue
-		}
-		if _, exists := p.VendorFiles[target]; !exists {
-			c.addf(CodeInvalidExport, fmt.Sprintf("vendor[%s].exports[%s].from", pkgName, expKey),
-				"vendored export file %q not found under %s", target, vendorDir)
+	if stub, ok := p.CapabilityStubs[pkgName]; ok {
+		actual, err := flowlang.ComputeContractStubDigest(stub)
+		if err != nil || !digestEqual(actual, contractSHA) {
+			c.addf(CodeLockMismatch, fmt.Sprintf("pack.lock.packages[%s].exported_contract_sha256", pkgName),
+				"capability contract stub digest mismatch for %q (actual %s, pack.lock %s)", pkgName, actual, contractSHA)
 		}
 	}
 }
@@ -395,12 +361,19 @@ func validateExportedFlow(base, from, src string, entry PackExportEntry, c *issu
 }
 
 func validatePackFlowsCompile(p *Pack, c *issueCollector) {
-	opts := flowlang.CheckOptions{
+	baseOpts := flowlang.CheckOptions{
 		SourceLoader: BuildFlowLangSourceLoader(p),
 		ModuleConfig: BuildFlowLangModuleConfig(p),
 		Builtins:     NewFlowLangBuiltins(p),
 	}
+	exportedFlows := exportedFlowPaths(p)
+	warnPol := flowlang.DefaultCheckPolicy()
+	warnPol.TaintPolicy = flowlang.TaintWarn
 	for _, rel := range sortedMapKeys(p.FlowFiles) {
+		opts := baseOpts
+		if exportedFlows[rel] {
+			opts.Policy = &warnPol
+		}
 		_, diags := flowlang.CompileFlow(rel, p.FlowFiles[rel], opts)
 		if flowlang.HasErrors(diags) {
 			c.addf(CodeFlowCompileError, fmt.Sprintf("flow_files[%s]", rel),

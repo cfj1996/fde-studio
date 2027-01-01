@@ -32,6 +32,7 @@ func NewPostgresStores(pool *pgxpool.Pool) *Stores {
 		EnvConfigs:       pg,
 		MultiEnv:         pg,
 		ReleaseApprovals: pg,
+		CapabilityGrants: pg,
 		OAuth:            pg,
 		KillSwitches:     pg,
 		Confirm:          pg,
@@ -45,6 +46,7 @@ var (
 	_ EnvConfigStore       = (*PostgresStore)(nil)
 	_ MultiEnvStore        = (*PostgresStore)(nil)
 	_ ReleaseApprovalStore = (*PostgresStore)(nil)
+	_ CapabilityGrantStore = (*PostgresStore)(nil)
 	_ OAuthStore           = (*PostgresStore)(nil)
 	_ KillSwitchStore      = (*PostgresStore)(nil)
 	_ ConfirmTokenStore    = (*PostgresStore)(nil)

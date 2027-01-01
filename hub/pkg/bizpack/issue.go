@@ -43,6 +43,8 @@ const (
 	CodeInvalidExport          = "invalid_export"
 	CodeFlowCompileError       = "flow_compile_error"
 	CodeLegacyYAMLLayerWarning = "W_LEGACY_YAML_LAYER"
+	CodeVendorUnsafeFile       = "E_VENDOR_UNSAFE_FILE"
+	CodeVendorDigestMismatch   = "E_VENDOR_DIGEST_MISMATCH"
 )
 
 type issueCollector struct {

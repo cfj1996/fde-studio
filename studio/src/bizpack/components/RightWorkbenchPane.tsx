@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { StudioAuthSession } from '../../auth/studioAuth';
 import type {
   BizObjectDraft,
   BizOperationDraft,
@@ -38,6 +39,7 @@ export interface RightWorkbenchPaneProps {
   onOpenImportModal: () => void;
   onOpenLocalEnv: () => void;
   flowLangReloadToken?: number;
+  hubSession?: StudioAuthSession | null;
 }
 
 function EmptyBlueprintCanvas({
@@ -65,7 +67,7 @@ function EmptyBlueprintCanvas({
 }
 
 export function RightWorkbenchPane({
-  ws, client, activeTab, selectedObjectId, dirOpen, envKeys, flowLangReloadToken = 0,
+  ws, client, activeTab, selectedObjectId, dirOpen, envKeys, flowLangReloadToken = 0, hubSession = null,
   onTabChange, onToggleDir, onSelectObject, onSaveScopes, onSaveObject,
   onSaveOperation, onSaveUISection, onSaveUIView, onResolveConflict, onCreateObject, onOpenImportModal, onOpenLocalEnv,
 }: RightWorkbenchPaneProps) {
@@ -220,9 +222,11 @@ export function RightWorkbenchPane({
           {activeTab === 'flowlang' && (
             <FlowLangEditorPane
               packDir={ws.packDir}
+              packId={ws.manifest.id}
               packTitle={ws.manifest.title}
               envKeys={envKeys}
               reloadToken={flowLangReloadToken}
+              hubSession={hubSession}
             />
           )}
         </div>

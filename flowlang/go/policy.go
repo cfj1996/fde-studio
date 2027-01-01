@@ -128,12 +128,13 @@ func (l RuntimeLimits) Validate() error {
 
 // RuntimeConfig configures a FlowLang Runtime instance and its host SPI adapters.
 type RuntimeConfig struct {
-	Transport  Transport
-	CommitGate CommitGate
-	AuditSink  AuditSink
-	Builtins   BuiltinRegistry
-	Limits     *RuntimeLimits
-	Now        func() time.Time
+	Transport    Transport
+	Capabilities CapabilityInvoker
+	CommitGate   CommitGate
+	AuditSink    AuditSink
+	Builtins     BuiltinRegistry
+	Limits       *RuntimeLimits
+	Now          func() time.Time
 }
 
 // DefaultRuntimeConfig returns a baseline RuntimeConfig with safe default limits.

@@ -2,8 +2,9 @@ import { BizRuntimeDemoStore, buildDemoConformanceReport } from './bizRuntimeDem
 import { BizRuntimeApiError } from './bizRuntimeErrors';
 import type {
   ApproveReleaseInput, AssignCandidateInput, BizAuditListResponse, BizAuditQuery,
-  BizPackSlotItem, BizRuntimeClientOptions, BizRuntimeErrorEnvelope, ConformanceReport,
-  DeployEnvInput, KillSwitchRule, ListReleaseRequestsParams, PackDiffResponse,
+  BizPackSlotItem, BizRuntimeClientOptions, BizRuntimeErrorEnvelope, CapabilityGrantItem,
+  ConformanceReport, CreateCapabilityGrantInput, DeployEnvInput, KillSwitchRule,
+  ListCapabilityGrantsParams, ListReleaseRequestsParams, PackContractStub, PackDiffResponse,
   PackEnvConfigView, PackEnvOverview, PackEnvRelease, PackVersionSummary, ProdEnvConfigView,
   RejectReleaseInput, ReleaseAuditEvent, ReleaseRequestItem, RunConformanceInput,
   SavePackEnvInput, SlotMutationResponse, SubmitReleaseRequestInput, TenantPackSlot,
@@ -303,6 +304,52 @@ export class BizRuntimeClient {
     return this.request<BizAuditListResponse>('GET', `/control/v2/bizruntime/audit${qs}`, undefined, () =>
       this.demoStore.queryAudit(query),
     );
+  }
+
+  async getPackContractStub(packId: string, version: string): Promise<PackContractStub> {
+    const res = await this.request<PackContractStub | { stub: PackContractStub }>(
+      'GET',
+      `/control/v2/bizruntime/packs/${encodeURIComponent(packId)}/versions/${encodeURIComponent(version)}/contract-stub`,
+      undefined,
+      () => this.demoStore.getPackContractStub(packId, version),
+    );
+    return 'stub' in res && res.stub ? res.stub : (res as PackContractStub);
+  }
+
+  async listCapabilityGrants(params?: ListCapabilityGrantsParams): Promise<CapabilityGrantItem[]> {
+    const sp = new URLSearchParams();
+    if (params?.consumer_pack_id) sp.set('consumer_pack_id', params.consumer_pack_id);
+    if (params?.provider_pack_id) sp.set('provider_pack_id', params.provider_pack_id);
+    if (params?.include_revoked) sp.set('include_revoked', 'true');
+    const qs = sp.toString() ? `?${sp.toString()}` : '';
+    const res = await this.request<{ items: CapabilityGrantItem[] }>(
+      'GET',
+      `/control/v2/bizruntime/capability-grants${qs}`,
+      undefined,
+      () => this.demoStore.listCapabilityGrants(params),
+    );
+    return res.items ?? [];
+  }
+
+  async createCapabilityGrant(input: CreateCapabilityGrantInput): Promise<CapabilityGrantItem> {
+    const res = await this.request<CapabilityGrantItem | { grant: CapabilityGrantItem }>(
+      'POST',
+      '/control/v2/bizruntime/capability-grants',
+      input,
+      () => this.demoStore.createCapabilityGrant(input),
+    );
+    return 'grant' in res && res.grant ? res.grant : (res as CapabilityGrantItem);
+  }
+
+  async revokeCapabilityGrant(id: string, reason?: string): Promise<CapabilityGrantItem> {
+    const body = reason?.trim() ? { reason: reason.trim() } : undefined;
+    const res = await this.request<CapabilityGrantItem | { grant: CapabilityGrantItem }>(
+      'DELETE',
+      `/control/v2/bizruntime/capability-grants/${encodeURIComponent(id)}`,
+      body,
+      () => this.demoStore.revokeCapabilityGrant(id, reason),
+    );
+    return 'grant' in res && res.grant ? res.grant : (res as CapabilityGrantItem);
   }
 }
 

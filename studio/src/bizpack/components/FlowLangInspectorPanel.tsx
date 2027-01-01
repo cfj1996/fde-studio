@@ -1,6 +1,13 @@
 import { useState } from 'react';
+import type { StudioAuthSession } from '../../auth/studioAuth';
+import type { fetchHubContractStub, previewHubCapability } from '../client/capabilityStubClient';
 import { dryRunFlowLang, evalFlowLangExpression } from '../flowLangClient';
-import type { FlowLangCompileResponse, FlowLangEvalResponse, FlowLangModuleConfig } from '../flowLangTypes';
+import type {
+  CapabilityPackageStub,
+  FlowLangCompileResponse,
+  FlowLangEvalResponse,
+  FlowLangModuleConfig,
+} from '../flowLangTypes';
 import { FlowLangDagView } from './FlowLangDagView';
 import { FlowLangDryRunPanel } from './FlowLangDryRunPanel';
 
@@ -17,6 +24,11 @@ export interface FlowLangInspectorPanelProps {
   flowPath?: string;
   flowContent?: string;
   envKeys: string[];
+  packId?: string;
+  hubSession?: StudioAuthSession | null;
+  onAttachCapabilityStub?: (pkgKey: string, stub: CapabilityPackageStub) => void;
+  onFetchContractStub?: typeof fetchHubContractStub;
+  onPreviewCapability?: typeof previewHubCapability;
 }
 
 export function FlowLangInspectorPanel({
@@ -30,6 +42,11 @@ export function FlowLangInspectorPanel({
   flowPath,
   flowContent,
   envKeys,
+  packId,
+  hubSession,
+  onAttachCapabilityStub,
+  onFetchContractStub,
+  onPreviewCapability,
 }: FlowLangInspectorPanelProps) {
   const [exprSrc, setExprSrc] = useState(`decimal('99.00') <= decimal(price)`);
   const [varsJson, setVarsJson] = useState(`{"price": "199.00"}`);
@@ -109,7 +126,12 @@ export function FlowLangInspectorPanel({
           flowName={flowPath}
           flowSource={flowContent}
           envKeys={envKeys}
+          packId={packId}
+          hubSession={hubSession}
           onDryRun={dryRunFlowLang}
+          onAttachCapabilityStub={onAttachCapabilityStub}
+          onFetchContractStub={onFetchContractStub}
+          onPreviewCapability={onPreviewCapability}
         />
       )}
 

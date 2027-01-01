@@ -34,6 +34,7 @@ type ControlHandler struct {
 	oauth          *OAuthService
 	releases       *ReleaseService
 	approvals      *ReleaseApprovalService
+	capabilities   *CapabilityGrantService
 	stores         *Stores
 	auth           control.AdminAuthenticator
 	strictProdSSRF bool
@@ -47,26 +48,36 @@ func NewControlHandler(packs *PackService, oauth *OAuthService, stores *Stores, 
 	var (
 		relSvc  *ReleaseService
 		apprSvc *ReleaseApprovalService
+		capSvc  *CapabilityGrantService
+		cipher  *security.EnvelopeCipher
 	)
+	if oauth != nil {
+		cipher = oauth.cipher
+	}
 	if stores != nil && stores.MultiEnv != nil && packs != nil {
-		var cipher *security.EnvelopeCipher
-		if oauth != nil {
-			cipher = oauth.cipher
-		}
 		relSvc = NewReleaseService(stores, packs, cipher, true, nil)
 	}
 	if stores != nil && stores.ReleaseApprovals != nil && packs != nil {
 		apprSvc = NewReleaseApprovalService(stores, packs, relSvc, nil)
 	}
-	return &ControlHandler{
-		packs:     packs,
-		oauth:     oauth,
-		releases:  relSvc,
-		approvals: apprSvc,
-		stores:    stores,
-		auth:      auth,
-		now:       func() time.Time { return time.Now().UTC() },
+	if stores != nil && packs != nil {
+		capSvc = NewCapabilityGrantService(stores, packs, cipher, nil)
 	}
+	return &ControlHandler{
+		packs:        packs,
+		oauth:        oauth,
+		releases:     relSvc,
+		approvals:    apprSvc,
+		capabilities: capSvc,
+		stores:       stores,
+		auth:         auth,
+		now:          func() time.Time { return time.Now().UTC() },
+	}
+}
+
+// SetCapabilityService overrides the CapabilityGrantService used by control-plane routes.
+func (h *ControlHandler) SetCapabilityService(capSvc *CapabilityGrantService) {
+	h.capabilities = capSvc
 }
 
 // SetReleaseService overrides the ReleaseService (e.g., to disable allowPrivateNonProd in prod).
@@ -97,6 +108,7 @@ func (h *ControlHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /control/v2/bizruntime/audit", h.withRoles(rolesAdminRead, h.handleQueryAudit))
 	h.registerMultiEnvRoutes(mux)
 	h.registerReleaseApprovalRoutes(mux)
+	h.registerCapabilityRoutes(mux)
 }
 
 func (h *ControlHandler) withRoles(allowed []control.AdminRole, next controlAuthedFunc) http.Handler {

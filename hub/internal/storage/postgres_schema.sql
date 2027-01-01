@@ -1079,7 +1079,10 @@ CREATE TABLE IF NOT EXISTS biz_release_audit_events (
     env_id        TEXT        NOT NULL DEFAULT '',
     request_id    TEXT        NOT NULL DEFAULT '',
     action        TEXT        NOT NULL
-                  CHECK (action IN ('upload', 'submit_review', 'approve', 'reject', 'deploy', 'rollback', 'revoke')),
+                  CHECK (action IN (
+                      'upload', 'submit_review', 'approve', 'reject', 'deploy', 'rollback', 'revoke',
+                      'capability_grant', 'capability_revoke', 'capability_preview'
+                  )),
     actor         TEXT        NOT NULL DEFAULT '',
     bundle_sha256 TEXT        NOT NULL DEFAULT '',
     risk_level    TEXT        NOT NULL DEFAULT '',
@@ -1111,6 +1114,58 @@ BEGIN
             BEFORE UPDATE OR DELETE ON biz_release_audit_events
             FOR EACH ROW
             EXECUTE FUNCTION prevent_biz_release_audit_events_mutation();
+    END IF;
+END $$;
+
+-- =============================================================================
+-- SaaS Zero-Source Cross-Pack Capability Grants & Audit Actions
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS biz_pack_capability_grants (
+    id                   TEXT        PRIMARY KEY,
+    tenant_id            TEXT        NOT NULL,
+    consumer_pack_id     TEXT        NOT NULL,
+    provider_pack_id     TEXT        NOT NULL,
+    provider_version     TEXT        NOT NULL DEFAULT '',
+    allowed_exports_json JSONB       NOT NULL DEFAULT '[]'::jsonb,
+    granted_by           TEXT        NOT NULL,
+    granted_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    revoked_at           TIMESTAMPTZ,
+    revoked_by           TEXT        NOT NULL DEFAULT '',
+    revoked_reason       TEXT        NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_biz_pack_capability_grants_lookup
+    ON biz_pack_capability_grants (tenant_id, consumer_pack_id, provider_pack_id);
+CREATE INDEX IF NOT EXISTS idx_biz_pack_capability_grants_tenant_active
+    ON biz_pack_capability_grants (tenant_id, revoked_at)
+    WHERE revoked_at IS NULL;
+
+DO $$
+DECLARE
+    rec RECORD;
+BEGIN
+    FOR rec IN
+        SELECT conname
+          FROM pg_constraint
+         WHERE conrelid = 'biz_release_audit_events'::regclass
+           AND contype = 'c'
+           AND conname <> 'chk_biz_release_audit_events_action_enum'
+           AND pg_get_constraintdef(oid) LIKE '%action%'
+    LOOP
+        EXECUTE format('ALTER TABLE biz_release_audit_events DROP CONSTRAINT IF EXISTS %I', rec.conname);
+    END LOOP;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+         WHERE conrelid = 'biz_release_audit_events'::regclass
+           AND conname = 'chk_biz_release_audit_events_action_enum'
+    ) THEN
+        ALTER TABLE biz_release_audit_events
+            ADD CONSTRAINT chk_biz_release_audit_events_action_enum
+            CHECK (action IN (
+                'upload', 'submit_review', 'approve', 'reject', 'deploy', 'rollback', 'revoke',
+                'capability_grant', 'capability_revoke', 'capability_preview'
+            ));
     END IF;
 END $$;
 

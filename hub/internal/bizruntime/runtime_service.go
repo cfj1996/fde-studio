@@ -22,6 +22,7 @@ type RuntimeService struct {
 	killSwitch    *KillSwitchAdapter
 	drift         *DriftReporterAdapter
 	audit         *AuditSinkAdapter
+	capabilities  *CapabilityGrantService
 }
 
 // NewRuntimeService constructs a RuntimeService wired to stores, packs, oauth, and confirmSecret (>= 32 bytes).
@@ -35,6 +36,10 @@ func NewRuntimeService(stores *Stores, packs *PackService, oauth *OAuthService, 
 	if now == nil {
 		now = time.Now
 	}
+	var capSvc *CapabilityGrantService
+	if stores.CapabilityGrants != nil {
+		capSvc = NewCapabilityGrantService(stores, packs, oauth.cipher, now)
+	}
 	return &RuntimeService{
 		stores:        stores,
 		packs:         packs,
@@ -44,7 +49,23 @@ func NewRuntimeService(stores *Stores, packs *PackService, oauth *OAuthService, 
 		killSwitch:    &KillSwitchAdapter{store: stores.KillSwitches},
 		drift:         &DriftReporterAdapter{store: stores.KillSwitches, now: now},
 		audit:         &AuditSinkAdapter{store: stores.Audits},
+		capabilities:  capSvc,
 	}, nil
+}
+
+// SetCapabilityService overrides the CapabilityGrantService used by RunPackFlow and RuntimeHandler.
+func (s *RuntimeService) SetCapabilityService(capSvc *CapabilityGrantService) {
+	if s != nil {
+		s.capabilities = capSvc
+	}
+}
+
+// CapabilityService returns the configured CapabilityGrantService.
+func (s *RuntimeService) CapabilityService() *CapabilityGrantService {
+	if s == nil {
+		return nil
+	}
+	return s.capabilities
 }
 
 // KillSwitch exposes the engine.KillSwitch adapter backed by KillSwitchStore.
@@ -396,13 +417,21 @@ func (s *RuntimeService) RunPackFlow(
 	if err != nil {
 		return nil, err
 	}
+	principal := flowlang.Principal{
+		TenantID: tenantID,
+		UserID:   fdeUserID,
+	}
+	invoker := NewHubCapabilityInvoker(s.capabilities, s.stores, s.packs, s.oauth.cipher, tenantID, packID, EnvClassProd, principal, s.now)
+	capStubs, err := invoker.ResolveConsumerCapabilities(ctx, exec.Pack())
+	if err != nil {
+		return nil, err
+	}
 	flowExec, err := NewFlowLangExecutor(exec.Pack(), FlowLangExecConfig{
-		BaseURL:    envCfg.BaseURL,
-		AuditStore: s.stores.Audits,
-		Principal: flowlang.Principal{
-			TenantID: tenantID,
-			UserID:   fdeUserID,
-		},
+		BaseURL:           envCfg.BaseURL,
+		AuditStore:        s.stores.Audits,
+		Capabilities:      capStubs,
+		CapabilityInvoker: invoker,
+		Principal:         principal,
 		Meta: map[string]any{
 			"pack_id":      packID,
 			"pack_version": res.Version,

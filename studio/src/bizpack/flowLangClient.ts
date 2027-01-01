@@ -19,11 +19,11 @@ import {
 } from './flowLangPaths';
 import {
   normalizeExecutionPlan,
+  type DryRunFlowRequest,
   type FlowLangCompileResponse,
   type FlowLangCompleteResponse,
   type FlowLangCompletionItem,
   type FlowLangDiagnostic,
-  type FlowLangDryRunMock,
   type FlowLangDryRunResponse,
   type FlowLangDryRunStep,
   type FlowLangEvalResponse,
@@ -328,17 +328,7 @@ export async function hoverFlowLang(
 }
 
 export async function dryRunFlowLang(
-  req: {
-    apiSources: Record<string, string>;
-    fnSources?: Record<string, string>;
-    flowSources?: Record<string, string>;
-    moduleConfig?: FlowLangModuleConfig;
-    flowName: string;
-    flowSource: string;
-    inputs: Record<string, unknown>;
-    env?: Record<string, unknown>;
-    mocks: Record<string, FlowLangDryRunMock>;
-  },
+  req: DryRunFlowRequest,
   opts?: FlowLangClientOptions,
 ): Promise<FlowLangDryRunResponse> {
   const normalizedApis: Record<string, string> = {};
@@ -361,11 +351,18 @@ export async function dryRunFlowLang(
       inputs: req.inputs,
       env: req.env ?? {},
       mocks: req.mocks,
+      ...(req.capability_mocks ? { capability_mocks: req.capability_mocks } : {}),
     },
     opts,
   );
   if (outcome.kind === 'unreachable') {
-    return offlineDryRunFallback(Object.values(req.apiSources).join('\n'), req.flowSource, req.mocks);
+    return offlineDryRunFallback(
+      Object.values(req.apiSources).join('\n'),
+      req.flowSource,
+      req.mocks,
+      req.capability_mocks,
+      req.moduleConfig,
+    );
   }
   if (outcome.kind === 'http_error') {
     return { ok: false, mode: 'live', steps: [], diagnostics: [], error: outcome.message };

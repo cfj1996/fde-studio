@@ -1,6 +1,7 @@
 import type {
-  BizAuditRecord, BizPackSlotItem, ConformanceReport, DiffChange, DiffReport,
-  KillSwitchRule, PackEnvOverview, ProdEnvConfigView, ReleaseAuditEvent, ReleaseRequestItem,
+  BizAuditRecord, BizPackSlotItem, CapabilityGrantItem, ConformanceReport, DiffChange, DiffReport,
+  KillSwitchRule, PackContractStub, PackEnvOverview, ProdEnvConfigView, ReleaseAuditEvent,
+  ReleaseRequestItem,
 } from './bizRuntimeTypes';
 
 export interface DemoState {
@@ -11,6 +12,8 @@ export interface DemoState {
   audits: BizAuditRecord[];
   releaseRequests: ReleaseRequestItem[];
   releaseAudits: ReleaseAuditEvent[];
+  contractStubs: Record<string, PackContractStub>;
+  capabilityGrants: CapabilityGrantItem[];
   actor: string;
 }
 
@@ -121,6 +124,92 @@ export function createInitialDemoState(): DemoState {
       { event_id: 'raud_003', tenant_id: 'tenant-demo', pack_id: 'kp-mall', version: '0.2.0', env_id: 'prod', request_id: 'rel_demo_001', action: 'submit_review', actor: 'studio-dev@acme.com', bundle_sha256: '9f8e7d6c5b4a3210fedcba9876543210', risk_level: 'high', detail: { staging_verified: true, high_risk_count: 2 }, created_at: now },
       { event_id: 'raud_002', tenant_id: 'tenant-demo', pack_id: 'kp-mall', version: '0.2.0', env_id: 'staging', action: 'deploy', actor: 'admin@acme.com', bundle_sha256: '9f8e7d6c5b4a3210fedcba9876543210', detail: { release_notes: '预发回归完成' }, created_at: '2026-12-30T10:00:00Z' },
       { event_id: 'raud_001', tenant_id: 'tenant-demo', pack_id: 'kp-mall', version: '0.1.0', env_id: 'prod', request_id: 'rel_demo_002', action: 'approve', actor: 'admin@acme.com', bundle_sha256: '1a2b3c4d5e6f708090a0b0c0d0e0f011', risk_level: 'low', detail: { decision_note: '首版全量上线验收通过' }, created_at: '2026-12-28T09:15:00Z' },
+    ],
+    contractStubs: {
+      'kp-mall@0.2.0': {
+        pack_id: 'kp-mall',
+        version: '0.2.0',
+        bundle_sha256: '9f8e7d6c5b4a3210fedcba9876543210',
+        exported_contract_sha256: 'sha256:6c4d2e8f1a9b3c5d7e0f2a4b6c8d0e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b0c2d',
+        exports: {
+          get_member_profile: {
+            effect: 'read',
+            summary: '按会员 ID 查询会员等级、脱敏手机号与授信额度',
+            worst_case_read_calls: 2,
+            inputs: {
+              member_id: { type: 'string', required: true },
+              store_id: { type: 'string', required: false },
+            },
+            output: {
+              member_id: { type: 'string' },
+              phone: { type: 'string', sensitivity: 'pii' },
+              tier_code: { type: 'string' },
+              credit_limit: { type: 'number', sensitivity: 'confidential' },
+            },
+            output_type: 'object',
+            example_mock: {
+              member_id: 'M-10086',
+              phone: '[REDACTED:pii]',
+              tier_code: 'GOLD',
+              credit_limit: '[REDACTED:confidential]',
+            },
+          },
+          list_sku_inventory: {
+            effect: 'read',
+            summary: '查询门店维度 SKU 实时可售库存',
+            worst_case_read_calls: 1,
+            inputs: {
+              store_id: { type: 'string', required: true },
+              sku_codes: { type: 'array', required: true, elem: { type: 'string' } },
+            },
+            output: {
+              items: {
+                type: 'array',
+                elem: {
+                  type: 'object',
+                  fields: {
+                    sku_code: { type: 'string' },
+                    available_qty: { type: 'int' },
+                  },
+                },
+              },
+            },
+            output_type: 'object',
+          },
+        },
+      },
+      'kp-mall@0.1.0': {
+        pack_id: 'kp-mall',
+        version: '0.1.0',
+        bundle_sha256: '1a2b3c4d5e6f708090a0b0c0d0e0f011',
+        exported_contract_sha256: 'sha256:11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff',
+        exports: {
+          get_member_profile: {
+            effect: 'read',
+            summary: '按会员 ID 查询基础档案（0.1.0 稳定版）',
+            worst_case_read_calls: 1,
+            inputs: { member_id: { type: 'string', required: true } },
+            output: {
+              member_id: { type: 'string' },
+              phone: { type: 'string', sensitivity: 'pii' },
+              tier_code: { type: 'string' },
+            },
+            output_type: 'object',
+          },
+        },
+      },
+    },
+    capabilityGrants: [
+      {
+        id: 'cgrant_demo_001',
+        tenant_id: 'tenant-demo',
+        consumer_pack_id: 'kp-crm',
+        provider_pack_id: 'kp-mall',
+        provider_version: '0.2.0',
+        allowed_exports: ['get_member_profile'],
+        granted_by: 'admin@acme.com',
+        granted_at: '2026-12-30T09:00:00Z',
+      },
     ],
   };
 }

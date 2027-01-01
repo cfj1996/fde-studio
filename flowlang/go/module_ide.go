@@ -142,12 +142,43 @@ func collectImportPathCompletions(req ideCompleteReq) []IDECompletionItem {
 				})
 			}
 		}
+		capNames := make([]string, 0, len(req.ModuleConfig.Capabilities))
+		for name := range req.ModuleConfig.Capabilities {
+			capNames = append(capNames, name)
+		}
+		sort.Strings(capNames)
+		for _, pkgName := range capNames {
+			capPkg := req.ModuleConfig.Capabilities[pkgName]
+			exKeys := make([]string, 0, len(capPkg.Exports))
+			for ek := range capPkg.Exports {
+				exKeys = append(exKeys, ek)
+			}
+			sort.Strings(exKeys)
+			for _, ek := range exKeys {
+				stub := capPkg.Exports[ek]
+				lbl := pkgName + "/" + ek
+				detail := fmt.Sprintf("capability [%s, worst_case_read_calls: %d]", effectiveStubEffect(stub), stub.WorstCaseReadCalls)
+				if stub.Summary != "" {
+					detail += " - " + stub.Summary
+				}
+				if stub.Deprecated != "" {
+					detail += " [deprecated]"
+				}
+				items = append(items, IDECompletionItem{
+					Label:      lbl,
+					Kind:       "module",
+					Detail:     detail,
+					InsertText: lbl,
+				})
+			}
+		}
 	}
 	return items
 }
 
 func collectImportedModuleSymbolCompletions(req ideCompleteReq) []IDECompletionItem {
-	if req.FlowSource == "" || (len(req.FnSources) == 0 && len(req.APISources) == 0 && len(req.FlowSources) == 0) {
+	hasCaps := req.ModuleConfig != nil && len(req.ModuleConfig.Capabilities) > 0
+	if req.FlowSource == "" || (len(req.FnSources) == 0 && len(req.APISources) == 0 && len(req.FlowSources) == 0 && !hasCaps) {
 		return nil
 	}
 	ff, _ := ParseFlow("buffer.flow", req.FlowSource)
@@ -161,6 +192,15 @@ func collectImportedModuleSymbolCompletions(req ideCompleteReq) []IDECompletionI
 	for _, imp := range ff.Imports {
 		res, diag := ResolveImportPath("buffer.flow", imp.Path, req.ModuleConfig)
 		if diag != nil || res == nil {
+			continue
+		}
+		if res.IsCapability && res.CapabilityStub != nil {
+			items = append(items, IDECompletionItem{
+				Label:      imp.Alias,
+				Kind:       "module",
+				Detail:     formatCapabilityStubSignature(res.PackageName+"/"+res.ExportKey, *res.CapabilityStub),
+				InsertText: imp.Alias,
+			})
 			continue
 		}
 		_, fname, src, err := loadSourceWithFallback(loader, res)
@@ -274,5 +314,153 @@ func lookupHoverFromModuleSources(sym string, req ideHoverReq) (map[string]any, 
 			}
 		}
 	}
+	if res, ok := lookupHoverFromCapabilities(sym, req); ok {
+		return res, true
+	}
 	return nil, false
+}
+
+func lookupHoverFromCapabilities(sym string, req ideHoverReq) (map[string]any, bool) {
+	if req.ModuleConfig == nil || len(req.ModuleConfig.Capabilities) == 0 {
+		return nil, false
+	}
+	// 1. Direct "@org/pkg/<export_key>" match.
+	if res, diag := ResolveImportPath("buffer.flow", sym, req.ModuleConfig); diag == nil && res != nil && res.IsCapability && res.CapabilityStub != nil {
+		return buildCapabilityHoverResult(res.PackageName+"/"+res.ExportKey, *res.CapabilityStub), true
+	}
+	// 2. Alias match from optional FlowSource import declarations.
+	if req.FlowSource != "" {
+		if ff, _ := ParseFlow("buffer.flow", req.FlowSource); ff != nil {
+			for _, imp := range ff.Imports {
+				if imp.Alias != sym {
+					continue
+				}
+				if res, diag := ResolveImportPath("buffer.flow", imp.Path, req.ModuleConfig); diag == nil && res != nil && res.IsCapability && res.CapabilityStub != nil {
+					return buildCapabilityHoverResult(res.PackageName+"/"+res.ExportKey, *res.CapabilityStub), true
+				}
+			}
+		}
+	}
+	// 3. Export-key lookup across configured capability packages.
+	pkgNames := make([]string, 0, len(req.ModuleConfig.Capabilities))
+	for name := range req.ModuleConfig.Capabilities {
+		pkgNames = append(pkgNames, name)
+	}
+	sort.Strings(pkgNames)
+	for _, pkgName := range pkgNames {
+		if stub, ok := req.ModuleConfig.Capabilities[pkgName].Exports[sym]; ok {
+			return buildCapabilityHoverResult(pkgName+"/"+sym, stub), true
+		}
+	}
+	return nil, false
+}
+
+func buildCapabilityHoverResult(fullRef string, stub CapabilityExportStub) map[string]any {
+	sig := formatCapabilityStubSignature(fullRef, stub)
+	tags := collectStubSensitivityTags(stub.Output)
+	var docParts []string
+	if stub.Summary != "" {
+		docParts = append(docParts, stub.Summary)
+	}
+	docParts = append(docParts, fmt.Sprintf("Worst-case read calls: %d", stub.WorstCaseReadCalls))
+	if len(tags) > 0 {
+		docParts = append(docParts, "Sensitivity tags: "+strings.Join(tags, ", "))
+	}
+	if stub.Deprecated != "" {
+		docParts = append(docParts, "Deprecated: "+stub.Deprecated)
+	}
+	return map[string]any{
+		"title":  fullRef,
+		"detail": sig,
+		"doc":    strings.Join(docParts, "\n"),
+	}
+}
+
+func formatCapabilityStubSignature(fullRef string, stub CapabilityExportStub) string {
+	inKeys := make([]string, 0, len(stub.Inputs))
+	for k := range stub.Inputs {
+		inKeys = append(inKeys, k)
+	}
+	sort.Strings(inKeys)
+	inParts := make([]string, 0, len(inKeys))
+	for _, k := range inKeys {
+		f := stub.Inputs[k]
+		opt := ""
+		if !f.Required {
+			opt = "?"
+		}
+		inParts = append(inParts, fmt.Sprintf("%s%s: %s", k, opt, f.Type))
+	}
+	outStr := formatStubOutputSignature(stub)
+	return fmt.Sprintf("capability %s(%s) -> %s [%s, worst_case_read_calls: %d]",
+		fullRef, strings.Join(inParts, ", "), outStr, effectiveStubEffect(stub), stub.WorstCaseReadCalls)
+}
+
+func formatStubOutputSignature(stub CapabilityExportStub) string {
+	if len(stub.Output) == 0 {
+		if stub.OutputType != "" {
+			return stub.OutputType
+		}
+		return "any"
+	}
+	keys := make([]string, 0, len(stub.Output))
+	for k := range stub.Output {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		f := stub.Output[k]
+		s := fmt.Sprintf("%s: %s", k, f.Type)
+		if f.Sensitivity != "" {
+			s += " @" + f.Sensitivity
+		}
+		parts = append(parts, s)
+	}
+	obj := "{ " + strings.Join(parts, ", ") + " }"
+	if strings.HasPrefix(strings.TrimSpace(stub.OutputType), "list<") {
+		return "list<" + obj + ">"
+	}
+	return obj
+}
+
+func collectStubSensitivityTags(fields map[string]StubFieldSpec) []string {
+	seen := make(map[string]bool)
+	var walk func(prefix string, m map[string]StubFieldSpec)
+	walk = func(prefix string, m map[string]StubFieldSpec) {
+		for k, f := range m {
+			p := k
+			if prefix != "" {
+				p = prefix + "." + k
+			}
+			if f.Sensitivity != "" {
+				seen[p+"=@"+f.Sensitivity] = true
+			}
+			if len(f.Fields) > 0 {
+				walk(p, f.Fields)
+			}
+			if f.Elem != nil {
+				if f.Elem.Sensitivity != "" {
+					seen[p+"[]=@"+f.Elem.Sensitivity] = true
+				}
+				if len(f.Elem.Fields) > 0 {
+					walk(p+"[]", f.Elem.Fields)
+				}
+			}
+		}
+	}
+	walk("", fields)
+	out := make([]string, 0, len(seen))
+	for k := range seen {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func effectiveStubEffect(stub CapabilityExportStub) string {
+	if eff := strings.TrimSpace(stub.Effect); eff != "" {
+		return eff
+	}
+	return string(EffectRead)
 }

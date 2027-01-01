@@ -1,4 +1,10 @@
 import {
+  demoCreateCapabilityGrant,
+  demoGetPackContractStub,
+  demoListCapabilityGrants,
+  demoRevokeCapabilityGrant,
+} from './bizRuntimeCapabilityDemo';
+import {
   buildDemoConformanceReport,
   buildDemoDiffReport,
   createInitialDemoState,
@@ -7,7 +13,8 @@ import {
 import { BizRuntimeApiError } from './bizRuntimeErrors';
 import type {
   ApproveReleaseInput, AssignCandidateInput, BizAuditListResponse, BizAuditQuery,
-  DeployEnvInput, KillSwitchRule, ListReleaseRequestsParams, PackDiffResponse,
+  CapabilityGrantItem, CreateCapabilityGrantInput, DeployEnvInput, KillSwitchRule,
+  ListCapabilityGrantsParams, ListReleaseRequestsParams, PackContractStub, PackDiffResponse,
   PackEnvConfigView, PackEnvOverview, PackEnvRelease, PackVersionSummary, ProdEnvConfigView,
   RejectReleaseInput, ReleaseAuditEvent, ReleaseRequestItem, SavePackEnvInput,
   SubmitReleaseRequestInput, TenantPackSlot, UploadPackResponse, UpsertKillSwitchInput,
@@ -323,5 +330,21 @@ export class BizRuntimeDemoStore {
       (!query.kind || r.kind === query.kind),
     );
     return { items: structuredClone(items), total: items.length };
+  }
+
+  getPackContractStub(packId: string, version: string): PackContractStub {
+    return demoGetPackContractStub(this.state, packId, version);
+  }
+
+  listCapabilityGrants(params?: ListCapabilityGrantsParams): { items: CapabilityGrantItem[] } {
+    return demoListCapabilityGrants(this.state, params);
+  }
+
+  createCapabilityGrant(input: CreateCapabilityGrantInput): CapabilityGrantItem {
+    return demoCreateCapabilityGrant(this.state, input);
+  }
+
+  revokeCapabilityGrant(id: string, reason?: string): CapabilityGrantItem {
+    return demoRevokeCapabilityGrant(this.state, id, reason);
   }
 }

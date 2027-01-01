@@ -179,13 +179,17 @@ func diffPackLock(oldLock, newLock *PackLock, out *[]DiffChange) {
 		newVal, inNew := newPkgs[pkg]
 		switch {
 		case !inOld && inNew:
+			reason := fmt.Sprintf("pack.lock entry added (bundle_sha256=%s)", newVal.BundleSHA256)
+			if newVal.VendorSHA256 != "" {
+				reason = fmt.Sprintf("pack.lock entry added (bundle_sha256=%s, vendor_sha256=%s)", newVal.BundleSHA256, newVal.VendorSHA256)
+			}
 			*out = append(*out, DiffChange{
 				Kind:      KindPackLock,
 				ID:        pkg,
 				Action:    diffActionAdded,
 				Breaking:  false,
 				RiskLevel: RiskLevelHigh,
-				Reason:    fmt.Sprintf("pack.lock entry added (bundle_sha256=%s)", newVal.BundleSHA256),
+				Reason:    reason,
 			})
 		case inOld && !inNew:
 			*out = append(*out, DiffChange{
@@ -200,6 +204,9 @@ func diffPackLock(oldLock, newLock *PackLock, out *[]DiffChange) {
 			var reasons []string
 			if oldVal.BundleSHA256 != newVal.BundleSHA256 {
 				reasons = append(reasons, fmt.Sprintf("bundle_sha256 changed from %q to %q", oldVal.BundleSHA256, newVal.BundleSHA256))
+			}
+			if oldVal.VendorSHA256 != newVal.VendorSHA256 {
+				reasons = append(reasons, fmt.Sprintf("vendor_sha256 changed from %q to %q", oldVal.VendorSHA256, newVal.VendorSHA256))
 			}
 			if oldVal.SignerKeyID != newVal.SignerKeyID {
 				reasons = append(reasons, fmt.Sprintf("signer_key_id changed from %q to %q", oldVal.SignerKeyID, newVal.SignerKeyID))

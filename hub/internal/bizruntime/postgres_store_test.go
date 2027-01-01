@@ -39,6 +39,7 @@ func TestPostgresSchemaContainsAllBizRuntimeTables(t *testing.T) {
 		"CREATE TABLE IF NOT EXISTS biz_release_requests",
 		"CREATE TABLE IF NOT EXISTS biz_release_audit_events",
 		"trg_biz_release_audit_events_immutable",
+		"CREATE TABLE IF NOT EXISTS biz_pack_capability_grants",
 	}
 	for _, snippet := range required {
 		if !strings.Contains(schema, snippet) {

@@ -28,9 +28,12 @@ type CompiledFlow struct {
 	catalog      EndpointCatalog
 	policy       CheckPolicy
 	stages       [][]FetchDecl
+	inputType    *ObjectType
+	outputType   *Type
 	fnParamTypes map[string][]ParamTypeSpec
 	callTargets  map[*CallExpr]string
 	subflows     map[string]*CompiledFlow
+	capabilities map[string]*compiledCapability
 	plan         *ExecutionPlan
 	irJSON       []byte
 	digest       string
@@ -123,9 +126,12 @@ func CompileFlow(filename, src string, opts CheckOptions) (*CompiledFlow, []Diag
 		catalog:      checked.catalog,
 		policy:       checked.policy,
 		stages:       checked.stages,
+		inputType:    checked.inputType,
+		outputType:   checked.outputType,
 		fnParamTypes: checked.fnParamTypes,
 		callTargets:  checked.callTargets,
 		subflows:     checked.compiledSubflows(),
+		capabilities: checked.compiledCapabilities(),
 		plan:         plan,
 		irJSON:       irBytes,
 		digest:       digest,

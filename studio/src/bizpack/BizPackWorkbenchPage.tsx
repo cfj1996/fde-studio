@@ -364,7 +364,7 @@ export function BizPackWorkbenchPage({
           )}
           <RightWorkbenchPane
             ws={ws} client={client} activeTab={rightTab} selectedObjectId={selectedObjectId}
-            dirOpen={dirOpen} envKeys={envKeys} flowLangReloadToken={flowLangReloadToken}
+            dirOpen={dirOpen} envKeys={envKeys} flowLangReloadToken={flowLangReloadToken} hubSession={authClient?.getSession?.() ?? null}
             onTabChange={setRightTab} onToggleDir={() => setDirOpen((v) => !v)} onSelectObject={setSelectedObjectId}
             onSaveScopes={(next) => void handleSaveScopes(next)} onSaveObject={(obj) => void handleSaveObject(obj)}
             onSaveOperation={(op) => void handleSaveOperation(op)} onSaveUISection={(sec) => void handleSaveUISection(sec)}

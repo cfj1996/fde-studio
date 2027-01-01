@@ -4,6 +4,11 @@
  * Real HTTP 4xx/5xx or compiler diagnostics from a reachable server are NEVER masked here.
  */
 
+import {
+  collectCapabilityImportCompletions,
+  collectImportedCapabilityAliasCompletions,
+  extractReferencedCapabilities,
+} from './flowLangCapabilityHelpers';
 import { resolveNewFlowLangPath, validateFlowLangPath } from './flowLangPaths';
 import {
   DEFAULT_FLOWLANG_API_SRC,
@@ -234,6 +239,7 @@ function collectLogicalImportItems(req: OfflineCompleteRequest): FlowLangComplet
       items.push({ label, kind: 'module', detail: `package export (${spec.from})`, insert_text: label });
     }
   }
+  items.push(...collectCapabilityImportCompletions(req.moduleConfig));
   return items;
 }
 
@@ -287,6 +293,7 @@ export function offlineCompleteFallback(req: OfflineCompleteRequest): FlowLangCo
     }
   }
   items.push(...collectImportedFnCompletions(req));
+  items.push(...collectImportedCapabilityAliasCompletions(req.flowSource, req.moduleConfig));
   for (const k of req.envKeys ?? []) {
     items.push({ label: `env.${k}`, kind: 'env', detail: 'environment variable', insert_text: `env.${k}` });
   }
@@ -312,6 +319,8 @@ export function offlineDryRunFallback(
   apiSrc: string,
   flowSrc: string,
   mocks: Record<string, FlowLangDryRunMock>,
+  capabilityMocks?: Record<string, unknown>,
+  moduleConfig?: FlowLangModuleConfig,
 ): FlowLangDryRunResponse {
   const compiled = offlineCompileFallback(apiSrc, flowSrc);
   if (!compiled.ok || !compiled.plan) {
@@ -342,6 +351,25 @@ export function offlineDryRunFallback(
         output_preview: JSON.stringify(body).slice(0, 180),
       });
     }
+  });
+  const capCalls = extractReferencedCapabilities(flowSrc, moduleConfig);
+  const baseStage = steps.length > 0 ? steps[steps.length - 1].stage + 1 : 0;
+  capCalls.forEach((cap, idx) => {
+    const hasCapMock = Boolean(capabilityMocks && (cap.fullRef in capabilityMocks || cap.alias in capabilityMocks));
+    const hasExample = cap.stub?.example_mock !== undefined;
+    const capBody = hasCapMock
+      ? (cap.fullRef in (capabilityMocks ?? {}) ? capabilityMocks![cap.fullRef] : capabilityMocks![cap.alias])
+      : (hasExample ? cap.stub!.example_mock : {});
+    lastBody = capBody;
+    steps.push({
+      stage: baseStage + idx,
+      call_id: cap.nodeId,
+      endpoint_id: cap.fullRef,
+      status: 200,
+      duration_ms: 1,
+      mock_hit: hasCapMock || hasExample,
+      output_preview: JSON.stringify(capBody).slice(0, 180),
+    });
   });
   return {
     ok: true,

@@ -212,6 +212,13 @@ func (s *ReleaseApprovalService) ApproveReleaseRequest(ctx context.Context, tena
 		}
 	}
 
+	// Gate 5.5: Prod capability dependency gate (active provider in prod + lock digest + tenant grant).
+	if envClass == EnvClassProd {
+		if err := s.verifyProdCapabilityDependencies(ctx, tenantID, req.PackID, req.Version); err != nil {
+			return nil, nil, err
+		}
+	}
+
 	// Gate 6: Atomic activation / candidate deployment + supersede + audit + cache invalidation.
 	candidateOnly := req.CandidateOnly
 	if in.CandidateOnly != nil {

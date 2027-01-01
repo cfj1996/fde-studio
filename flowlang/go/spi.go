@@ -87,11 +87,13 @@ type VendorPackageConfig struct {
 	Exports   map[string]VendorExportSpec `json:"exports"`
 }
 
-// ModuleConfig configures logical roots, optional workspace aliases, and vendored package exports.
+// ModuleConfig configures logical roots, optional workspace aliases, vendored package exports,
+// and zero-source capability stubs.
 type ModuleConfig struct {
-	Roots    ModuleRoots                    `json:"roots,omitempty"`
-	Aliases  map[string]string              `json:"aliases,omitempty"`  // e.g. "@common/*": "fns/common/*"
-	Packages map[string]VendorPackageConfig `json:"packages,omitempty"` // keyed by "@org/pkg"
+	Roots        ModuleRoots                      `json:"roots,omitempty"`
+	Aliases      map[string]string                `json:"aliases,omitempty"`      // e.g. "@common/*": "fns/common/*"
+	Packages     map[string]VendorPackageConfig   `json:"packages,omitempty"`     // keyed by "@org/pkg"
+	Capabilities map[string]CapabilityPackageStub `json:"capabilities,omitempty"` // keyed by "@org/pkg"
 }
 
 // EndpointCatalog provides endpoint and named type metadata to the compiler and runtime.
@@ -121,6 +123,11 @@ type TransportResponse struct {
 // Transport executes an atomic endpoint call (HTTP / GraphQL / gRPC / MCP / Mock).
 type Transport interface {
 	Invoke(ctx context.Context, req TransportRequest) (*TransportResponse, error)
+}
+
+// CapabilityInvoker invokes an external read-only cross-pack capability flow by package and export key.
+type CapabilityInvoker interface {
+	InvokeCapability(ctx context.Context, pkg, exportKey string, inputs map[string]any) (any, error)
 }
 
 // CommitGateRequest describes a pending write submission requiring authorization.

@@ -16,9 +16,19 @@ import { FlowLangDagView } from '../bizpack/components/FlowLangDagView';
 import { FlowLangDryRunPanel } from '../bizpack/components/FlowLangDryRunPanel';
 import { FlowLangEditorPane } from '../bizpack/components/FlowLangEditorPane';
 import { PublishAndRescanModal } from '../bizpack/components/PublishAndRescanModal';
+import {
+  CapabilityStubError,
+  fetchHubContractStub,
+  previewHubCapability,
+} from '../bizpack/client/capabilityStubClient';
 import { executeStudioAiAction } from '../bizpack/client/studioActionExecutor';
 import { createKpMallWorkspaceSnapshot } from '../bizpack/bizPackStudioDemo';
-import type { FlowLangExecutionPlan, FlowLangPlanCall } from '../bizpack/flowLangTypes';
+import type {
+  CapabilityPackageStub,
+  FlowLangExecutionPlan,
+  FlowLangModuleConfig,
+  FlowLangPlanCall,
+} from '../bizpack/flowLangTypes';
 import type { ProjectEnvironmentProfile } from '../bizpack/bizPackStudioTypes';
 
 describe('Wave 2: FlowLang Online IDE, SVG DAG, Mock Dry-Run, AI Diff & Hub Release Approval', () => {
@@ -596,5 +606,268 @@ describe('Wave 3: FlowLang 3-Root Subfolder IDE, .fn Editing & Logical Import Au
     expect((capturedBodies[0].params as Record<string, unknown>).module_config).toEqual(moduleConfig);
     expect((capturedBodies[1].params as Record<string, unknown>).fn_sources).toEqual(fnSources);
     expect((capturedBodies[1].params as Record<string, unknown>).module_config).toEqual(moduleConfig);
+  });
+});
+
+describe('Wave 2 SaaS Capabilities: Zero-Source Contract Stubs & Dual-Mode Preview', () => {
+  const sfLogisticsStub: CapabilityPackageStub = {
+    pack_id: '@sf-express/logistics',
+    version: '1.0.0',
+    bundle_sha256: 'sha256:bundle_sf_100',
+    exported_contract_sha256: 'sha256:contract_sf_100',
+    exports: {
+      'flow/track': {
+        effect: 'read',
+        inputs: { waybill_no: { type: 'string', required: true } },
+        output: {
+          waybill_no: { type: 'string', required: true },
+          status: { type: 'string', required: true },
+          recipient_phone: { type: 'string', sensitivity: 'pii' },
+        },
+        output_type: 'object',
+        worst_case_read_calls: 1,
+        summary: '查询顺丰运单实时轨迹',
+        example_mock: {
+          waybill_no: 'sample_waybill_no',
+          status: 'in_transit',
+          recipient_phone: '[REDACTED_PII]',
+        },
+      },
+    },
+  };
+
+  it('completes @sf-express/logistics/flow/track from zero-source moduleConfig.capabilities with zero vendor files and suggests imported aliases', async () => {
+    const moduleConfig: FlowLangModuleConfig = {
+      capabilities: { '@sf-express/logistics': sfLogisticsStub },
+    };
+
+    const importLine = 'import sf_track from "@sf';
+    const importComp = await completeFlowLang(
+      {
+        fileKind: 'flow',
+        apiSources: {},
+        fnSources: {},
+        flowSources: {},
+        moduleConfig,
+        flowSource: importLine,
+        prefix: '@sf',
+        line: 1,
+        col: importLine.length + 1,
+      },
+      { baseUrl: '' },
+    );
+
+    expect(importComp.ok).toBe(true);
+    expect(importComp.mode).toBe('offline_fallback');
+    const trackItem = importComp.items.find((it) => it.label === '@sf-express/logistics/flow/track');
+    expect(trackItem).toBeDefined();
+    expect(trackItem?.kind).toBe('module');
+    expect(trackItem?.detail).toBe('第三方能力存根 (只读 · 零源码)');
+
+    // Imported capability alias completion works outside quotes too
+    const aliasComp = await completeFlowLang(
+      {
+        fileKind: 'flow',
+        apiSources: {},
+        moduleConfig,
+        flowSource: 'import sf_track from "@sf-express/logistics/flow/track"\nuse res = sf_',
+        prefix: 'sf_',
+        line: 2,
+        col: 14,
+      },
+      { baseUrl: '' },
+    );
+    expect(aliasComp.items.some((it) => it.label === 'sf_track' && it.detail.includes('第三方能力存根 (只读 · 零源码)'))).toBe(true);
+  });
+
+  it('fetches zero-source contract stubs, rejects leaked source fields, and blocks prod env client-side in previewHubCapability', async () => {
+    const stubFetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => sfLogisticsStub,
+    });
+    const stub = await fetchHubContractStub('https://hub.example.test', 'tok-dev', '@sf-express/logistics', '1.0.0', {
+      fetchImpl: stubFetch as unknown as typeof fetch,
+    });
+    expect(stub.pack_id).toBe('@sf-express/logistics');
+    expect(stub.exports['flow/track'].effect).toBe('read');
+    expect(stubFetch).toHaveBeenCalledWith(
+      'https://hub.example.test/control/v2/bizruntime/packs/%40sf-express%2Flogistics/versions/1.0.0/contract-stub',
+      expect.objectContaining({
+        method: 'GET',
+        headers: expect.objectContaining({ Authorization: 'Bearer tok-dev' }),
+      }),
+    );
+
+    // Rejects payload leaking source code fields
+    const leakyFetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ ...sfLogisticsStub, flow_source: 'flow secret_impl {}' }),
+    });
+    await expect(
+      fetchHubContractStub('https://hub.example.test', 'tok-dev', '@sf-express/logistics', '1.0.0', {
+        fetchImpl: leakyFetch as unknown as typeof fetch,
+      }),
+    ).rejects.toMatchObject({ code: 'source_leak_forbidden' });
+
+    // Cleanly surfaces 401/403/409 errors
+    const err409Fetch = vi.fn().mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      json: async () => ({ error: { code: 'version_conflict', message: '版本未发布契约存根' } }),
+    });
+    await expect(
+      fetchHubContractStub('https://hub.example.test', 'tok-dev', '@sf-express/logistics', '1.0.0', {
+        fetchImpl: err409Fetch as unknown as typeof fetch,
+      }),
+    ).rejects.toMatchObject({ code: 'version_conflict', status: 409 });
+
+    // Client-side defense-in-depth rejects env_id: "prod" BEFORE calling fetch
+    const prodSpy = vi.fn();
+    await expect(
+      previewHubCapability(
+        'https://hub.example.test',
+        'tok-dev',
+        {
+          consumer_pack_id: 'kp-mall',
+          provider_pack_id: '@sf-express/logistics',
+          export_key: 'flow/track',
+          env_id: 'prod' as unknown as 'test',
+          inputs: { waybill_no: 'SF001' },
+        },
+        { fetchImpl: prodSpy as unknown as typeof fetch },
+      ),
+    ).rejects.toBeInstanceOf(CapabilityStubError);
+    expect(prodSpy).not.toHaveBeenCalled();
+
+    // Valid non-prod "test" request succeeds with Bearer auth
+    const previewFetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        provider_pack_id: '@sf-express/logistics',
+        provider_version: '1.0.0',
+        export_key: 'flow/track',
+        env_id: 'test',
+        output: { waybill_no: 'SF889900', status: 'delivered' },
+      }),
+    });
+    const preview = await previewHubCapability(
+      'https://hub.example.test',
+      'tok-dev',
+      {
+        consumer_pack_id: 'kp-mall',
+        provider_pack_id: '@sf-express/logistics',
+        export_key: 'flow/track',
+        env_id: 'test',
+        inputs: { waybill_no: 'SF889900' },
+      },
+      { fetchImpl: previewFetch as unknown as typeof fetch },
+    );
+    expect(preview.ok).toBe(true);
+    expect(preview.env_id).toBe('test');
+    expect(preview.output).toEqual({ waybill_no: 'SF889900', status: 'delivered' });
+    expect(previewFetch).toHaveBeenCalledWith(
+      'https://hub.example.test/api/v2/bizruntime/capability-preview',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ Authorization: 'Bearer tok-dev' }),
+      }),
+    );
+  });
+
+  it('supports FlowLangDryRunPanel Dual-Mode Preview: Offline Mock mode works offline and Hub Test Proxy feeds live server output', async () => {
+    const user = userEvent.setup();
+    const capFlow = [
+      'import sf_track from "@sf-express/logistics/flow/track"',
+      'flow order_track {',
+      '  inputs { waybill_no: string }',
+      '  use tracking = sf_track {',
+      '    with { waybill_no: input.waybill_no }',
+      '  }',
+      '  return tracking',
+      '}',
+    ].join('\n');
+
+    const proxyFetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        provider_pack_id: '@sf-express/logistics',
+        provider_version: '1.0.0',
+        export_key: 'flow/track',
+        env_id: 'test',
+        output: {
+          waybill_no: 'SF889900',
+          status: 'delivered',
+          carrier: 'SF-Live-Test-Proxy',
+          recipient_phone: '[REDACTED_PII]',
+        },
+      }),
+    });
+
+    const stubFetchMock = vi.fn().mockResolvedValueOnce(sfLogisticsStub);
+
+    render(
+      <FlowLangDryRunPanel
+        apiSources={{}}
+        flowName="flows/order_track.flow"
+        flowSource={capFlow}
+        packId="kp-mall"
+        hubSession={{ mode: 'token', hubUrl: 'https://hub.example.test', tenantId: 'default', accessToken: 'tok-live' }}
+        onDryRun={(req) => dryRunFlowLang(req, { baseUrl: '' })}
+        onFetchContractStub={stubFetchMock}
+        onPreviewCapability={(h, t, req) => previewHubCapability(h, t, req, { fetchImpl: proxyFetch as unknown as typeof fetch })}
+      />,
+    );
+
+    // Attach zero-source stub via "+ 拉取第三方契约存根"
+    await user.click(screen.getByRole('button', { name: '+ 拉取第三方契约存根' }));
+    await user.click(screen.getByRole('button', { name: '拉取契约存根' }));
+    expect(await screen.findByText(/已挂载零源码契约存根 @sf-express\/logistics/)).toBeInTheDocument();
+
+    // Update inputs JSON with waybill_no
+    const inputsArea = screen.getByLabelText('Dry-Run Inputs JSON');
+    await user.clear(inputsArea);
+    await user.click(inputsArea);
+    await user.paste('{"waybill_no": "SF889900"}');
+
+    // Mode 1: Default Offline Mock mode runs offline using stub.example_mock
+    await user.click(screen.getByRole('button', { name: '运行 Mock 试跑' }));
+    const mockOut = await screen.findByTestId('flowlang-dryrun-output');
+    expect(mockOut).toHaveTextContent('"status": "in_transit"');
+    expect(mockOut).toHaveTextContent('[REDACTED_PII]');
+    expect(proxyFetch).not.toHaveBeenCalled();
+
+    // Mode 2: Switch to Hub Test Proxy mode
+    await user.click(screen.getByRole('tab', { name: 'Hub 测试代理联调' }));
+    const infoBanner = screen.getByTestId('hub-proxy-info-banner');
+    expect(infoBanner).toHaveTextContent('仅限非生产只读代理 · 密钥与源码不出 Hub');
+
+    // Verify dropdown has ONLY test and staging (NO prod option!)
+    const envSelect = screen.getByLabelText('Hub 代理环境') as HTMLSelectElement;
+    const optionValues = Array.from(envSelect.options).map((o) => o.value);
+    expect(optionValues).toEqual(['test', 'staging']);
+    expect(optionValues).not.toContain('prod');
+
+    // Run Hub Proxy Preview -> calls POST /api/v2/bizruntime/capability-preview with env_id: "test"
+    await user.click(screen.getByRole('button', { name: '运行 Hub 代理联调' }));
+    await waitFor(() => {
+      expect(proxyFetch).toHaveBeenCalledTimes(1);
+    });
+    const [calledUrl, calledInit] = proxyFetch.mock.calls[0] as [string, RequestInit];
+    expect(calledUrl).toBe('https://hub.example.test/api/v2/bizruntime/capability-preview');
+    expect(JSON.parse(String(calledInit.body))).toEqual({
+      consumer_pack_id: 'kp-mall',
+      provider_pack_id: '@sf-express/logistics',
+      export_key: 'flow/track',
+      env_id: 'test',
+      inputs: { waybill_no: 'SF889900' },
+    });
+
+    // Live redacted output from Hub proxy is fed into local dry-run result
+    await waitFor(() => {
+      expect(screen.getByTestId('flowlang-dryrun-output')).toHaveTextContent('SF-Live-Test-Proxy');
+    });
+    expect(screen.getByTestId('flowlang-dryrun-output')).toHaveTextContent('"status": "delivered"');
   });
 });

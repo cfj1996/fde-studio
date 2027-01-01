@@ -6,6 +6,7 @@ import type { BizRuntimeClient } from '../../api/bizRuntimeClient';
 import type {
   BizPackSlotItem, ConformanceReport, PackEnvAuthMode, PackEnvOverview,
 } from '../../api/bizRuntimeTypes';
+import { PackCapabilityGrantsTab } from './PackCapabilityGrantsTab';
 import { PackReleaseModal } from './PackReleaseModal';
 import { PackVersionsTab } from './PackVersionsTab';
 import { formatReleaseGovernanceError } from './releaseGovernanceUtils';
@@ -343,6 +344,13 @@ export function PackDetailDrawer({
                       onReleasesChanged?.();
                     }}
                   />
+                ) : null,
+              },
+              {
+                key: 'capability-grants',
+                label: '跨包能力授权',
+                children: pack ? (
+                  <PackCapabilityGrantsTab pack={pack} client={client} />
                 ) : null,
               },
             ]}

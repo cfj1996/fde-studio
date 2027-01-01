@@ -2,10 +2,14 @@ package bizpack
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"path"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -29,6 +33,31 @@ type LockedPackage struct {
 	SignerKeyID            string `yaml:"signer_key_id" json:"signer_key_id"`
 	ExportedContractSHA256 string `yaml:"exported_contract_sha256,omitempty" json:"exported_contract_sha256,omitempty"`
 	VendorDir              string `yaml:"vendor_dir,omitempty" json:"vendor_dir,omitempty"`
+	VendorSHA256           string `yaml:"vendor_sha256,omitempty" json:"vendor_sha256,omitempty"`
+}
+
+// ComputeVendorDirDigest deterministically hashes all files under vendorDir+"/"
+// in sorted relative-path order using length-prefixed framing and returns "sha256:<hex>".
+// Returns "" if vendorDir is empty/invalid or has no matching files.
+func ComputeVendorDirDigest(vendorFiles map[string]string, vendorDir string) string {
+	dir := strings.TrimSuffix(path.Clean(strings.TrimSpace(vendorDir)), "/")
+	if dir == "" || dir == "." || dir == "/" || len(vendorFiles) == 0 {
+		return ""
+	}
+	prefix := dir + "/"
+	keys := sortedVendorFileKeys(vendorFiles, prefix)
+	if len(keys) == 0 {
+		return ""
+	}
+	h := sha256.New()
+	for _, fullPath := range keys {
+		rel := strings.TrimPrefix(fullPath, prefix)
+		content := vendorFiles[fullPath]
+		_, _ = fmt.Fprintf(h, "%d:%s\x00%d:", len(rel), rel, len(content))
+		_, _ = io.WriteString(h, content)
+		_, _ = h.Write([]byte{'\n'})
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
 
 // LoadPackLock loads optional `pack.lock` from fsys, returning (nil, nil) when absent.

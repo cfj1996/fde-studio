@@ -77,12 +77,13 @@ type DryRunResult struct {
 
 // Runtime executes CompiledFlow and CompiledExpr under bounded resources and host SPIs.
 type Runtime struct {
-	transport  Transport
-	commitGate CommitGate
-	auditSink  AuditSink
-	builtins   BuiltinRegistry
-	limits     RuntimeLimits
-	now        func() time.Time
+	transport    Transport
+	capabilities CapabilityInvoker
+	commitGate   CommitGate
+	auditSink    AuditSink
+	builtins     BuiltinRegistry
+	limits       RuntimeLimits
+	now          func() time.Time
 }
 
 // NewRuntime constructs a Runtime after validating RuntimeLimits.
@@ -96,12 +97,13 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 		nowFn = time.Now
 	}
 	return &Runtime{
-		transport:  cfg.Transport,
-		commitGate: cfg.CommitGate,
-		auditSink:  cfg.AuditSink,
-		builtins:   cfg.Builtins,
-		limits:     limits,
-		now:        nowFn,
+		transport:    cfg.Transport,
+		capabilities: cfg.Capabilities,
+		commitGate:   cfg.CommitGate,
+		auditSink:    cfg.AuditSink,
+		builtins:     cfg.Builtins,
+		limits:       limits,
+		now:          nowFn,
 	}, nil
 }
 

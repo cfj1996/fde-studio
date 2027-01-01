@@ -45,6 +45,7 @@ type ideHoverReq struct {
 	APISources   map[string]string `json:"api_sources"`
 	FnSources    map[string]string `json:"fn_sources,omitempty"`
 	FlowSources  map[string]string `json:"flow_sources,omitempty"`
+	FlowSource   string            `json:"flow_source,omitempty"`
 	ModuleConfig *ModuleConfig     `json:"module_config,omitempty"`
 	EnvKeys      []string          `json:"env_keys"`
 	ExternFuncs  []FuncManifest    `json:"extern_funcs,omitempty"`

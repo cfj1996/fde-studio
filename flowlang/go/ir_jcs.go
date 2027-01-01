@@ -26,8 +26,11 @@ type canonicalClosureIR struct {
 }
 
 type irSubflowSnap struct {
-	FlowName string `json:"flow_name"`
-	IRDigest string `json:"ir_digest"`
+	FlowName  string `json:"flow_name"`
+	IRDigest  string `json:"ir_digest"`
+	Package   string `json:"package,omitempty"`
+	ExportKey string `json:"export_key,omitempty"`
+	Mode      string `json:"mode,omitempty"`
 }
 
 type irExternFuncSnap struct {
@@ -144,7 +147,20 @@ func buildIRSubflows(used map[string]*loadedSubflow) map[string]irSubflowSnap {
 	}
 	out := make(map[string]irSubflowSnap, len(used))
 	for id, sub := range used {
-		if sub != nil && sub.compiled != nil {
+		if sub == nil {
+			continue
+		}
+		if sub.isCapability {
+			out[id] = irSubflowSnap{
+				FlowName:  sub.pkgName + "/" + sub.exportKey,
+				IRDigest:  sub.capDigest(),
+				Package:   sub.pkgName,
+				ExportKey: sub.exportKey,
+				Mode:      "capability",
+			}
+			continue
+		}
+		if sub.compiled != nil {
 			out[id] = irSubflowSnap{
 				FlowName: sub.compiled.file.Flow.Name,
 				IRDigest: sub.compiled.digest,
