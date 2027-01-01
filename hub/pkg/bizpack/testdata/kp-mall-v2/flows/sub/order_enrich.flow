@@ -1,0 +1,23 @@
+import ord from "api/order/core"
+import pricing from "fn/pricing/discount"
+
+flow order_enrich {
+  inputs {
+    order_id: string
+    rate: decimal = 0.9
+  }
+
+  fetch order = ord.mall.order.get {
+    with { id: input.order_id }
+  }
+
+  let quote = pricing.apply_discount(order.subtotal, input.rate)
+
+  output {
+    id: order.id
+    customer_tier: order.customer_tier
+    subtotal: order.subtotal
+    discounted: quote.discounted
+    saved: quote.saved
+  }
+}

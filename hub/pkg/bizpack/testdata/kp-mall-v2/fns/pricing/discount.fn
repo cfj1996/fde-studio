@@ -1,0 +1,9 @@
+type DiscountQuote {
+  discounted: decimal
+  saved: decimal
+}
+
+fn apply_discount(subtotal: decimal, rate: decimal) -> DiscountQuote = {
+  discounted: round(subtotal * rate, 2),
+  saved: round(subtotal - (subtotal * rate), 2)
+}

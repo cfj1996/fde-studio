@@ -19,7 +19,8 @@ pub use commands::{
     bizpack_save_ui_view, bizpack_set_local_env, bizpack_upload_to_hub, upload_pack_to_hub,
 };
 pub use flowlang_files::{
-    list_flowlang_files, save_flowlang_file, FlowLangFileEntry, FlowLangFilesSnapshot,
+    list_flowlang_files, save_flowlang_file, FlowLangFileEntry, FlowLangFilesListing,
+    FlowLangFilesSnapshot, MAX_FLOWLANG_DEPTH,
 };
 pub use importers::{import_har_or_curl, import_openapi, import_routes, is_sensitive_header};
 pub use rescan::{normalize_and_hash_slice, rescan_evidence};

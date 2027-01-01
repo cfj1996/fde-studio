@@ -17,6 +17,9 @@ const (
 	KindUIView        = "ui_view"
 	KindEvidence      = "evidence"
 	KindConflict      = "conflict"
+	KindExport        = "export"
+	KindDependency    = "dependency"
+	KindPackLock      = "pack_lock"
 )
 
 // SharedCanonicalID resolves a sub-item key defined inside a `kind: shared` resource
@@ -50,7 +53,10 @@ type Pack struct {
 	Evidence       []Evidence        `yaml:"evidence,omitempty" json:"evidence"`
 	Conflicts      []Conflict        `yaml:"conflicts,omitempty" json:"conflicts"`
 	APIFiles       map[string]string `yaml:"-" json:"api_files,omitempty"`
+	FnFiles        map[string]string `yaml:"-" json:"fn_files,omitempty"`
 	FlowFiles      map[string]string `yaml:"-" json:"flow_files,omitempty"`
+	VendorFiles    map[string]string `yaml:"-" json:"vendor_files,omitempty"`
+	Lock           *PackLock         `yaml:"-" json:"lock,omitempty"`
 	Sources        map[string]string `yaml:"-" json:"-"`
 }
 
@@ -77,8 +83,11 @@ type Manifest struct {
 	Scope         []ScopeItem  `yaml:"scope,omitempty" json:"scope,omitempty"`
 	Auth          AuthConfig   `yaml:"auth" json:"auth"`
 	Defaults      PackDefaults            `yaml:"defaults,omitempty" json:"defaults,omitempty"`
-	Connectors    map[string]ConnectorDef `yaml:"connectors,omitempty" json:"connectors,omitempty"`
-	Limits        PackLimits              `yaml:"limits,omitempty" json:"limits,omitempty"`
+	Connectors    map[string]ConnectorDef    `yaml:"connectors,omitempty" json:"connectors,omitempty"`
+	Limits        PackLimits                 `yaml:"limits,omitempty" json:"limits,omitempty"`
+	FlowLang      *FlowLangWorkspaceConfig   `yaml:"flowlang,omitempty" json:"flowlang,omitempty"`
+	Dependencies  map[string]PackDependency  `yaml:"dependencies,omitempty" json:"dependencies,omitempty"`
+	Exports       map[string]PackExportEntry `yaml:"exports,omitempty" json:"exports,omitempty"`
 }
 
 // AuthBinding declares structured credential delivery (NEVER evaluated as a general expression).

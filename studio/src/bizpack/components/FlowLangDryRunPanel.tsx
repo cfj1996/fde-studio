@@ -1,9 +1,12 @@
 import { useState } from 'react';
 import { dryRunFlowLang } from '../flowLangClient';
-import type { FlowLangDryRunMock, FlowLangDryRunResponse } from '../flowLangTypes';
+import type { FlowLangDryRunMock, FlowLangDryRunResponse, FlowLangModuleConfig } from '../flowLangTypes';
 
 export interface FlowLangDryRunPanelProps {
   apiSources: Record<string, string>;
+  fnSources?: Record<string, string>;
+  flowSources?: Record<string, string>;
+  moduleConfig?: FlowLangModuleConfig;
   flowName: string;
   flowSource: string;
   envKeys?: string[];
@@ -25,6 +28,9 @@ function buildDefaultMocksJson(apiSources: Record<string, string>): string {
 
 export function FlowLangDryRunPanel({
   apiSources,
+  fnSources,
+  flowSources,
+  moduleConfig,
   flowName,
   flowSource,
   envKeys = [],
@@ -65,6 +71,9 @@ export function FlowLangDryRunPanel({
     try {
       const res = await onDryRun({
         apiSources,
+        ...(fnSources ? { fnSources } : {}),
+        ...(flowSources ? { flowSources } : {}),
+        ...(moduleConfig ? { moduleConfig } : {}),
         flowName,
         flowSource,
         inputs,

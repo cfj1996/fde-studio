@@ -1,0 +1,9 @@
+lock_version: 1
+packages:
+  "@isv/china-tax":
+    version: "1.0.0"
+    mode: vendor
+    bundle_sha256: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    signer_key_id: "isv-tax-signing-key-2026"
+    exported_contract_sha256: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    vendor_dir: "vendor/@isv/china-tax"

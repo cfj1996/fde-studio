@@ -85,13 +85,22 @@ func (s *Service) Validate(_ context.Context, req ValidateRequest) (*ValidateRes
 	pubIssues := bizpack.CheckPublishable(pack, req.ApprovedLocalEvidence)
 	unresolved := countUnresolvedConflicts(pack.Conflicts)
 
-	issues := make([]ValidationIssue, 0, len(pubIssues))
+	warnings := bizpack.PackWarnings(pack)
+	issues := make([]ValidationIssue, 0, len(pubIssues)+len(warnings))
 	for _, iss := range pubIssues {
 		issues = append(issues, ValidationIssue{
 			Code:     iss.Code,
 			Severity: "error",
 			Path:     iss.Path,
 			Message:  iss.Message,
+		})
+	}
+	for _, warn := range warnings {
+		issues = append(issues, ValidationIssue{
+			Code:     warn.Code,
+			Severity: "warning",
+			Path:     warn.Path,
+			Message:  warn.Message,
 		})
 	}
 	return &ValidateResponse{

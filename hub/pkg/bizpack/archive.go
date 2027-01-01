@@ -150,37 +150,65 @@ func BuildArchive(p *Pack, opts BuildOptions) ([]byte, error) {
 }
 
 func collectPackFlowLangArchiveEntries(p *Pack) ([]archiveEntry, map[string]string, error) {
-	total := len(p.APIFiles) + len(p.FlowFiles)
+	roots, err := validatedEffectiveRoots(p.Manifest.FlowLang)
+	if err != nil {
+		return nil, nil, err
+	}
+	lockExtra := 0
+	if p.Lock != nil {
+		lockExtra = 1
+	}
+	total := len(p.APIFiles) + len(p.FnFiles) + len(p.FlowFiles) + len(p.VendorFiles) + lockExtra
 	if total == 0 {
 		return nil, nil, nil
 	}
 	entries := make([]archiveEntry, 0, total)
 	digests := make(map[string]string, total)
 
-	apiKeys := make([]string, 0, len(p.APIFiles))
-	for k := range p.APIFiles {
-		if err := validateFlowLangRelPath(k, "apis/", ".api"); err != nil {
-			return nil, nil, err
+	appendMapEntries := func(src map[string]string, prefix, ext string) error {
+		keys := make([]string, 0, len(src))
+		for k := range src {
+			if err := validateFlowLangRelPath(k, prefix, ext); err != nil {
+				return err
+			}
+			keys = append(keys, k)
 		}
-		apiKeys = append(apiKeys, k)
-	}
-	sort.Strings(apiKeys)
-	for _, k := range apiKeys {
-		raw := []byte(p.APIFiles[k])
-		entries = append(entries, archiveEntry{name: k, data: raw})
-		digests[k] = sha256Digest(raw)
+		sort.Strings(keys)
+		for _, k := range keys {
+			raw := []byte(src[k])
+			entries = append(entries, archiveEntry{name: k, data: raw})
+			digests[k] = sha256Digest(raw)
+		}
+		return nil
 	}
 
-	flowKeys := make([]string, 0, len(p.FlowFiles))
-	for k := range p.FlowFiles {
-		if err := validateFlowLangRelPath(k, "flows/", ".flow"); err != nil {
+	if err := appendMapEntries(p.APIFiles, roots.API+"/", ".api"); err != nil {
+		return nil, nil, err
+	}
+	if err := appendMapEntries(p.FnFiles, roots.Fn+"/", ".fn"); err != nil {
+		return nil, nil, err
+	}
+	if err := appendMapEntries(p.FlowFiles, roots.Flow+"/", ".flow"); err != nil {
+		return nil, nil, err
+	}
+	if p.Lock != nil {
+		lockBytes, err := MarshalPackLock(p.Lock)
+		if err != nil {
 			return nil, nil, err
 		}
-		flowKeys = append(flowKeys, k)
+		entries = append(entries, archiveEntry{name: PackLockFilename, data: lockBytes})
+		digests[PackLockFilename] = sha256Digest(lockBytes)
 	}
-	sort.Strings(flowKeys)
-	for _, k := range flowKeys {
-		raw := []byte(p.FlowFiles[k])
+	vendorKeys := make([]string, 0, len(p.VendorFiles))
+	for k := range p.VendorFiles {
+		if err := validateVendorRelPath(k); err != nil {
+			return nil, nil, err
+		}
+		vendorKeys = append(vendorKeys, k)
+	}
+	sort.Strings(vendorKeys)
+	for _, k := range vendorKeys {
+		raw := []byte(p.VendorFiles[k])
 		entries = append(entries, archiveEntry{name: k, data: raw})
 		digests[k] = sha256Digest(raw)
 	}

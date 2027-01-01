@@ -19,6 +19,9 @@ func (fc *flowChecker) baseFlowVars() StaticEnv {
 	for k, t := range fc.letTypes {
 		vars[k] = t
 	}
+	for k, t := range fc.useTypes {
+		vars[k] = t
+	}
 	if fc.commitType != nil {
 		vars["commit"] = fc.commitType
 	}
@@ -31,9 +34,8 @@ func (fc *flowChecker) checkFetch(fd FetchDecl) {
 		fc.diags = append(fc.diags, newErrorDiag(CodeSymbolDuplicate, fd.Span, fmt.Sprintf("duplicate fetch %q", fd.ID), ""))
 		return
 	}
-	ep, ok := fc.catalog.LookupEndpoint(fd.EndpointID)
+	ep, ok := fc.lookupFlowEndpoint(fd.EndpointID, fd.Span)
 	if !ok {
-		fc.diags = append(fc.diags, newErrorDiag(CodeSymbolUndefined, fd.Span, fmt.Sprintf("unknown endpoint %q in fetch %q", fd.EndpointID, fd.ID), "import the .api file declaring this endpoint"))
 		fc.fetchTypes[fd.ID] = AnyType()
 		return
 	}
@@ -350,9 +352,8 @@ func (fc *flowChecker) checkRule(rd RuleDecl) {
 
 func (fc *flowChecker) checkCommit(cd *CommitDecl) {
 	fc.usedFeatures["commit"] = true
-	ep, ok := fc.catalog.LookupEndpoint(cd.EndpointID)
+	ep, ok := fc.lookupFlowEndpoint(cd.EndpointID, cd.Span)
 	if !ok {
-		fc.diags = append(fc.diags, newErrorDiag(CodeSymbolUndefined, cd.Span, fmt.Sprintf("unknown commit endpoint %q", cd.EndpointID), ""))
 		return
 	}
 	fc.usedEndpoints[ep.ID] = ep
@@ -366,7 +367,7 @@ func (fc *flowChecker) checkCommit(cd *CommitDecl) {
 }
 
 func (fc *flowChecker) checkWorstCaseBudget(stages [][]FetchDecl) {
-	reads := 0
+	reads := fc.subflowWorstCaseReadCalls()
 	for _, st := range stages {
 		for _, fd := range st {
 			reads += worstCaseFetchCalls(fd)
@@ -436,6 +437,9 @@ func (fc *flowChecker) lookupSourceType(name string) (*Type, bool) {
 		return t, true
 	}
 	if t, ok := fc.letTypes[name]; ok {
+		return t, true
+	}
+	if t, ok := fc.useTypes[name]; ok {
 		return t, true
 	}
 	if t, ok := fc.fetchTypes[name]; ok {

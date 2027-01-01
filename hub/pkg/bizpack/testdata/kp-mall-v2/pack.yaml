@@ -1,0 +1,46 @@
+apiVersion: bizpack.fde.dev/v0.2
+kind: pack
+id: kp-mall-v2
+version: 2.0.0
+security_epoch: 2
+title: KP 商城 v2 (FlowLang-Native)
+description: Zero-legacy modular BizPack using FlowLang apis/fns/flows and vendored ISV libraries
+includes:
+  - objects/order.yaml
+  - operations/order.yaml
+  - ui/order_detail.yaml
+  - evidence/order.yaml
+scope:
+  - { id: order_mgmt, menu: 订单管理/订单详情, status: in_scope, phase: 1 }
+auth:
+  type: oauth2
+  required_scopes: [openid, mall.order]
+limits:
+  compose_max_depth: 2
+  foreach_max: 50
+  max_writes_per_confirm: 50
+  query_page_max: 100
+  max_response_bytes: 2097152
+  llm_max_bytes: 16384
+  llm_max_rows: 20
+flowlang:
+  roots:
+    api: apis
+    fn: fns
+    flow: flows
+  aliases:
+    "@pricing/*": "fns/pricing/*"
+dependencies:
+  "@isv/china-tax":
+    version: "1.0.0"
+    mode: vendor
+exports:
+  "fn/discount": "fns/pricing/discount.fn"
+  "api/order":
+    from: "apis/order/core.api"
+    symbols: ["Order", "mall.order.get"]
+    summary: "Core order read contract"
+  "flow/order_enrich":
+    from: "flows/sub/order_enrich.flow"
+    effect: read
+    summary: "Read-only order enrichment sub-flow"

@@ -98,6 +98,7 @@ func Validate(p *Pack) []Issue {
 	validateComposeDAG(p, idx, &c)
 	validateSharedTypeAliasCycles(idx, &c)
 	checkAllExprs(p, idx, &c)
+	validateFlowLangModules(p, &c)
 	return c.sorted()
 }
 

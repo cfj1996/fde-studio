@@ -156,7 +156,7 @@ func (p *parser) parseAtom() Expr {
 	case TokLBrace:
 		return p.parseObjectLit()
 	default:
-		if tok.Kind == TokIdent || tok.Kind == TokFetch || tok.Kind == TokFrom || tok.Kind == TokType || tok.Kind == TokOutput || tok.Kind == TokCommit || tok.Kind == TokFlatten || tok.Kind == TokSkip || tok.Kind == TokGroupBy {
+		if tok.Kind == TokIdent || tok.Kind == TokFetch || tok.Kind == TokUse || tok.Kind == TokFrom || tok.Kind == TokType || tok.Kind == TokOutput || tok.Kind == TokCommit || tok.Kind == TokFlatten || tok.Kind == TokSkip || tok.Kind == TokGroupBy {
 			p.advance()
 			if p.cur().Kind == TokLParen {
 				return p.parseCallArgs(tok)
@@ -179,9 +179,25 @@ func (p *parser) parsePostfix(base Expr) Expr {
 			if !ok {
 				return base
 			}
-			if !opt && p.cur().Kind == TokLParen && isListCompOp(field.Text) {
-				base = p.parseListComp(base, field)
-				continue
+			if !opt && p.cur().Kind == TokLParen {
+				isComp := isListCompOp(field.Text) && (p.peekNonNL(1).Kind.IsIdentLike() && p.peekNonNL(2).Kind == TokComma)
+				if isComp {
+					base = p.parseListComp(base, field)
+					continue
+				}
+				if id, okID := base.(*IdentExpr); okID {
+					qualTok := Token{
+						Kind: TokIdent,
+						Text: id.Name + "." + field.Text,
+						Span: MergeSpan(id.Span, field.Span),
+					}
+					base = p.parseCallArgs(qualTok)
+					continue
+				}
+				if isListCompOp(field.Text) {
+					base = p.parseListComp(base, field)
+					continue
+				}
 			}
 			base = &MemberExpr{
 				Object:   base,

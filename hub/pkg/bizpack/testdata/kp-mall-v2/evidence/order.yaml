@@ -1,0 +1,11 @@
+apiVersion: bizpack.fde.dev/v0.2
+kind: evidence
+id: mall.ev.order_v2_contract
+source_type: openapi
+material: kp-order-v2
+locator:
+  file: openapi/orders-v2.yaml
+  symbol: getOrderById
+  lines: "12-45"
+content_hash: sha256:1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef
+reproducible: true

@@ -4,9 +4,11 @@
  * Real HTTP 4xx/5xx or compiler diagnostics from a reachable server are NEVER masked here.
  */
 
+import { resolveNewFlowLangPath, validateFlowLangPath } from './flowLangPaths';
 import {
   DEFAULT_FLOWLANG_API_SRC,
   DEFAULT_FLOWLANG_FLOW_SRC,
+  DEFAULT_FLOWLANG_FN_SRC,
   type FlowLangCompileResponse,
   type FlowLangCompletionItem,
   type FlowLangDiagnostic,
@@ -14,10 +16,14 @@ import {
   type FlowLangDryRunResponse,
   type FlowLangDryRunStep,
   type FlowLangFileEntry,
+  type FlowLangFileKind,
   type FlowLangFilesSnapshot,
+  type FlowLangModuleConfig,
   type FlowLangPlanCall,
   type FlowLangTaintTrace,
 } from './flowLangTypes';
+
+export { resolveNewFlowLangPath, validateFlowLangPath };
 
 const SECRET_PATTERNS: Array<{ re: RegExp; desc: string }> = [
   { re: /^\s*['"]?(baseUrl|base_url)['"]?\s*:/im, desc: 'environment baseUrl/base_url' },
@@ -34,16 +40,6 @@ export function resetDemoFlowLangStore(): void {
   memoryDemoFiles.clear();
 }
 
-export function validateFlowLangPath(raw: string): string {
-  const p = raw.trim();
-  const isApi = p.startsWith('apis/') && p.endsWith('.api');
-  const isFlow = p.startsWith('flows/') && p.endsWith('.flow');
-  if (!p || (!isApi && !isFlow) || p.includes('..') || p.includes('\\') || p.startsWith('/')) {
-    throw new Error(`非法 FlowLang 路径 "${raw}"：仅允许 apis/*.api 或 flows/*.flow`);
-  }
-  return p;
-}
-
 export function assertNoSecretsInFlowLang(path: string, content: string): void {
   for (const rule of SECRET_PATTERNS) {
     if (rule.re.test(content)) {
@@ -58,19 +54,23 @@ export function listDemoFlowLangFiles(packDir: string): FlowLangFilesSnapshot {
   if (!bucket) {
     bucket = new Map<string, string>([
       ['apis/mall.api', DEFAULT_FLOWLANG_API_SRC],
+      ['fns/common.fn', DEFAULT_FLOWLANG_FN_SRC],
       ['flows/orders_with_store.flow', DEFAULT_FLOWLANG_FLOW_SRC],
     ]);
     memoryDemoFiles.set(key, bucket);
   }
   const apis: FlowLangFileEntry[] = [];
+  const fns: FlowLangFileEntry[] = [];
   const flows: FlowLangFileEntry[] = [];
   for (const [path, content] of bucket.entries()) {
     if (path.startsWith('apis/')) apis.push({ path, content });
+    else if (path.startsWith('fns/')) fns.push({ path, content });
     else if (path.startsWith('flows/')) flows.push({ path, content });
   }
   apis.sort((a, b) => a.path.localeCompare(b.path));
+  fns.sort((a, b) => a.path.localeCompare(b.path));
   flows.sort((a, b) => a.path.localeCompare(b.path));
-  return { pack_dir: key, apis, flows, source: 'demo' };
+  return { pack_dir: key, apis, fns, flows, source: 'demo' };
 }
 
 export function saveDemoFlowLangFile(packDir: string, relPath: string, content: string): FlowLangFileEntry {
@@ -176,14 +176,109 @@ export function offlineCompileFallback(apiSrc: string, flowSrc: string): FlowLan
   };
 }
 
-export function offlineCompleteFallback(
-  fileKind: string,
-  apiSources: Record<string, string>,
-  envKeys: string[],
-  prefix: string,
-): FlowLangCompletionItem[] {
+export interface OfflineCompleteRequest {
+  fileKind: FlowLangFileKind | string;
+  apiSources: Record<string, string>;
+  fnSources?: Record<string, string>;
+  flowSources?: Record<string, string>;
+  moduleConfig?: FlowLangModuleConfig;
+  flowSource?: string;
+  envKeys?: string[];
+  prefix?: string;
+  line?: number;
+  col?: number;
+}
+
+function detectOfflineImportPrefix(req: OfflineCompleteRequest): string | null {
+  const { flowSource, line = 0, col = 0, prefix = '' } = req;
+  if (flowSource && line > 0 && col > 0) {
+    const lines = flowSource.replace(/\r\n/g, '\n').split('\n');
+    if (line >= 1 && line <= lines.length) {
+      const before = lines[line - 1].slice(0, Math.min(col - 1, lines[line - 1].length));
+      const m = before.match(/^\s*import\b.*\bfrom\s+"([^"]*)$/);
+      if (m) return prefix || m[1];
+    }
+  }
+  const trimmed = prefix.trim();
+  if (trimmed.startsWith('api/') || trimmed.startsWith('fn/') || trimmed.startsWith('flow/') || trimmed.startsWith('@')) {
+    return trimmed;
+  }
+  return null;
+}
+
+function collectLogicalImportItems(req: OfflineCompleteRequest): FlowLangCompletionItem[] {
+  const roots = {
+    api: req.moduleConfig?.roots?.api?.trim() || 'apis',
+    fn: req.moduleConfig?.roots?.fn?.trim() || 'fns',
+    flow: req.moduleConfig?.roots?.flow?.trim() || 'flows',
+  };
   const items: FlowLangCompletionItem[] = [];
-  for (const src of Object.values(apiSources)) {
+  const addRoot = (sources: Record<string, string> | undefined, rootDir: string, prefix: string, ext: string, desc: string) => {
+    if (!sources) return;
+    for (const rawKey of Object.keys(sources).sort()) {
+      const clean = rawKey.replace(/\\/g, '/').replace(/^\.\//, '');
+      if (!clean || clean.includes('..') || clean.startsWith('vendor/')) continue;
+      let rel = clean.startsWith(`${rootDir}/`) ? clean.slice(rootDir.length + 1) : clean;
+      if (rel.endsWith(ext)) rel = rel.slice(0, -ext.length);
+      if (!rel || rel.includes('..') || rel.startsWith('vendor/')) continue;
+      const logical = `${prefix}/${rel}`;
+      items.push({ label: logical, kind: 'module', detail: `${desc} (${clean})`, insert_text: logical });
+    }
+  };
+  addRoot(req.apiSources, roots.api, 'api', '.api', 'API contract');
+  addRoot(req.fnSources, roots.fn, 'fn', '.fn', 'Pure fn library');
+  addRoot(req.flowSources, roots.flow, 'flow', '.flow', 'Read-only sub-flow');
+  for (const [pkgName, pkg] of Object.entries(req.moduleConfig?.packages ?? {})) {
+    for (const [ek, spec] of Object.entries(pkg.exports ?? {})) {
+      const label = `${pkgName}/${ek}`;
+      items.push({ label, kind: 'module', detail: `package export (${spec.from})`, insert_text: label });
+    }
+  }
+  return items;
+}
+
+function collectImportedFnCompletions(req: OfflineCompleteRequest): FlowLangCompletionItem[] {
+  if (!req.flowSource || !req.fnSources) return [];
+  const fnRoot = req.moduleConfig?.roots?.fn?.trim() || 'fns';
+  const items: FlowLangCompletionItem[] = [];
+  for (const m of req.flowSource.matchAll(/import\s+([a-zA-Z_][a-zA-Z0-9_]*)\s+from\s+"([^"]+)"/g)) {
+    const [, alias, rawPath] = m;
+    const candidate = rawPath.startsWith('fn/')
+      ? `${fnRoot}/${rawPath.slice(3)}${rawPath.endsWith('.fn') ? '' : '.fn'}`
+      : rawPath.replace(/^\.\//, '');
+    const src = req.fnSources[candidate] ?? req.fnSources[`${fnRoot}/${candidate}`];
+    if (!src) continue;
+    for (const fnMatch of src.matchAll(/fn\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\(([^)]*)\)\s*->\s*([^\n=]+)/g)) {
+      const lbl = `${alias}.${fnMatch[1]}`;
+      items.push({
+        label: lbl,
+        kind: 'function',
+        detail: `fn ${lbl}(${fnMatch[2].trim()}) -> ${fnMatch[3].trim()}`,
+        insert_text: `${lbl}()`,
+      });
+    }
+    for (const typeMatch of src.matchAll(/type\s+([A-Z][a-zA-Z0-9_]*)/g)) {
+      const lbl = `${alias}.${typeMatch[1]}`;
+      items.push({ label: lbl, kind: 'type', detail: `type ${lbl}`, insert_text: lbl });
+    }
+  }
+  return items;
+}
+
+export function offlineCompleteFallback(req: OfflineCompleteRequest): FlowLangCompletionItem[] {
+  const importPrefix = detectOfflineImportPrefix(req);
+  if (importPrefix !== null) {
+    const lp = importPrefix.toLowerCase();
+    const seen = new Set<string>();
+    return collectLogicalImportItems(req).filter((it) => {
+      if (seen.has(it.label) || (lp && !it.label.toLowerCase().startsWith(lp))) return false;
+      seen.add(it.label);
+      return true;
+    });
+  }
+
+  const items: FlowLangCompletionItem[] = [];
+  for (const src of Object.values(req.apiSources)) {
     for (const m of src.matchAll(/endpoint\s+([a-zA-Z0-9_.]+)/g)) {
       items.push({ label: m[1], kind: 'endpoint', detail: 'endpoint', insert_text: m[1] });
     }
@@ -191,16 +286,19 @@ export function offlineCompleteFallback(
       items.push({ label: m[1], kind: 'type', detail: `type ${m[1]}`, insert_text: m[1] });
     }
   }
-  for (const k of envKeys) {
+  items.push(...collectImportedFnCompletions(req));
+  for (const k of req.envKeys ?? []) {
     items.push({ label: `env.${k}`, kind: 'env', detail: 'environment variable', insert_text: `env.${k}` });
   }
-  const kws = fileKind === 'api'
-    ? ['connector', 'endpoint', 'type', 'protocol', 'effect', 'method', 'path', 'input', 'output', 'read', 'write']
-    : ['import', 'from', 'fn', 'flow', 'inputs', 'fetch', 'parallel', 'for_each_batch', 'output', 'attach', 'derive', 'omit', 'where', 'rules', 'commit'];
+  const kws = req.fileKind === 'api'
+    ? ['import', 'from', 'connector', 'endpoint', 'type', 'protocol', 'effect', 'method', 'path', 'input', 'output', 'read', 'write']
+    : req.fileKind === 'fn'
+      ? ['import', 'from', 'type', 'fn', 'string', 'int', 'decimal', 'bool', 'list', 'map', 'any']
+      : ['import', 'from', 'fn', 'flow', 'inputs', 'fetch', 'use', 'parallel', 'for_each_batch', 'output', 'attach', 'derive', 'omit', 'where', 'rules', 'commit'];
   for (const kw of kws) {
     items.push({ label: kw, kind: 'keyword', detail: 'FlowLang keyword', insert_text: kw });
   }
-  const lp = prefix.trim().toLowerCase();
+  const lp = (req.prefix ?? '').trim().toLowerCase();
   const seen = new Set<string>();
   return items.filter((it) => {
     if (seen.has(it.label)) return false;

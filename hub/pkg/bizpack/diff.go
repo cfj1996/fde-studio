@@ -110,6 +110,7 @@ func Diff(oldPack, newPack *Pack) []DiffChange {
 	diffResourceSlice(KindUISection, oldN.UISections, newN.UISections, func(v UISection) string { return v.ID }, false, nil, wrapModifyClassifier(KindUISection, classifyUISectionModify), &changes)
 	diffResourceSlice(KindEvidence, oldN.Evidence, newN.Evidence, func(v Evidence) string { return v.ID }, false, nil, wrapModifyClassifier(KindEvidence, classifyEvidenceModify), &changes)
 	diffResourceSlice(KindConflict, oldN.Conflicts, newN.Conflicts, func(v Conflict) string { return v.ID }, false, nil, wrapModifyClassifier(KindConflict, classifyConflictModify), &changes)
+	diffModuleContracts(oldN, newN, &changes)
 
 	sort.Slice(changes, func(i, j int) bool {
 		if changes[i].Kind != changes[j].Kind {

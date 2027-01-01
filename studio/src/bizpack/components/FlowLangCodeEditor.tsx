@@ -5,12 +5,12 @@ import { defaultHighlightStyle, StreamLanguage, syntaxHighlighting } from '@code
 import { lintGutter, setDiagnostics, type Diagnostic as CmDiagnostic } from '@codemirror/lint';
 import { EditorState } from '@codemirror/state';
 import { EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
-import type { FlowLangCompletionItem, FlowLangDiagnostic } from '../flowLangTypes';
+import type { FlowLangCompletionItem, FlowLangDiagnostic, FlowLangFileKind } from '../flowLangTypes';
 
 const FLOWLANG_KEYWORDS = new Set([
   'connector', 'endpoint', 'type', 'protocol', 'effect', 'method', 'path',
   'input', 'inputs', 'output', 'body', 'pagination', 'envelope',
-  'import', 'from', 'fn', 'flow', 'fetch', 'parallel', 'let', 'view',
+  'import', 'from', 'fn', 'flow', 'fetch', 'use', 'parallel', 'let', 'view',
   'rules', 'return', 'commit', 'with', 'when', 'on_error', 'paginate',
   'for_each_batch', 'transform', 'where', 'attach', 'attach_many', 'on',
   'as', 'derive', 'select', 'omit', 'distinct', 'by', 'sort', 'asc', 'desc',
@@ -116,7 +116,9 @@ function mapCompletionKind(kind: string): Completion['type'] {
   switch (kind) {
     case 'endpoint': return 'method';
     case 'type': return 'type';
-    case 'connector': return 'namespace';
+    case 'connector':
+    case 'module':
+      return 'namespace';
     case 'env': return 'constant';
     case 'function': return 'function';
     case 'variable': return 'variable';
@@ -156,6 +158,7 @@ function ensureJsdomMeasurementPolyfill(): void {
 }
 
 export interface FlowLangCodeEditorProps {
+  kind?: FlowLangFileKind;
   value: string;
   onChange: (next: string) => void;
   ariaLabel: string;
@@ -166,6 +169,7 @@ export interface FlowLangCodeEditorProps {
 }
 
 export function FlowLangCodeEditor({
+  kind = 'flow',
   value,
   onChange,
   ariaLabel,
@@ -192,14 +196,32 @@ export function FlowLangCodeEditor({
     const completionSource = async (ctx: CompletionContext) => {
       const fn = onCompleteRef.current;
       if (!fn) return null;
-      const word = ctx.matchBefore(/[a-zA-Z0-9_.]+/);
-      if (!word && !ctx.explicit) return null;
       const posLine = ctx.state.doc.lineAt(ctx.pos);
       const col = ctx.pos - posLine.from + 1;
+      const beforeCursor = posLine.text.slice(0, col - 1);
+      const importMatch = beforeCursor.match(/^\s*import\b.*\bfrom\s+"([^"]*)$/);
+      if (importMatch) {
+        const typed = importMatch[1];
+        const items = await fn(typed, posLine.number, col).catch(() => []);
+        if (items.length === 0) return null;
+        return {
+          from: ctx.pos - typed.length,
+          validFor: /^[a-zA-Z0-9_@./-]*$/,
+          options: items.map((it): Completion => ({
+            label: it.label,
+            type: mapCompletionKind(it.kind),
+            detail: it.detail,
+            apply: it.insert_text || it.label,
+          })),
+        };
+      }
+      const word = ctx.matchBefore(/[a-zA-Z0-9_.]+/);
+      if (!word && !ctx.explicit) return null;
       const items = await fn(word?.text ?? '', posLine.number, col).catch(() => []);
       if (items.length === 0) return null;
       return {
         from: word ? word.from : ctx.pos,
+        validFor: /^[a-zA-Z0-9_.]*$/,
         options: items.map((it): Completion => ({
           label: it.label,
           type: mapCompletionKind(it.kind),
@@ -220,7 +242,7 @@ export function FlowLangCodeEditor({
         flowLangStreamLanguage,
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         studioCodeMirrorTheme,
-        autocompletion({ override: [completionSource] }),
+        autocompletion({ override: [completionSource], activateOnTyping: true }),
         keymap.of([
           {
             key: 'Mod-s',
@@ -272,6 +294,7 @@ export function FlowLangCodeEditor({
     <div
       ref={hostRef}
       data-testid={testId}
+      data-flowlang-kind={kind}
       className="flowlang-cm-host"
       style={{ flex: 1, minHeight: 340, display: 'flex', flexDirection: 'column' }}
     />

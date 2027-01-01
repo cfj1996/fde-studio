@@ -93,6 +93,7 @@ const (
 	TokFlow         TokenKind = "flow"
 	TokInputs       TokenKind = "inputs"
 	TokFetch        TokenKind = "fetch"
+	TokUse          TokenKind = "use"
 	TokParallel     TokenKind = "parallel"
 	TokLet          TokenKind = "let"
 	TokView         TokenKind = "view"
@@ -147,6 +148,7 @@ var keywords = map[string]TokenKind{
 	"flow":           TokFlow,
 	"inputs":         TokInputs,
 	"fetch":          TokFetch,
+	"use":            TokUse,
 	"parallel":       TokParallel,
 	"let":            TokLet,
 	"view":           TokView,

@@ -157,8 +157,13 @@ func isAllowedArchiveEntry(name string) bool {
 }
 
 func isFlowLangArchiveEntry(name string) bool {
-	return validateFlowLangRelPath(name, "apis/", ".api") == nil ||
-		validateFlowLangRelPath(name, "flows/", ".flow") == nil
+	if name == PackLockFilename {
+		return true
+	}
+	if strings.HasPrefix(name, "vendor/") {
+		return validateVendorRelPath(name) == nil
+	}
+	return isGenericFlowLangEntryPath(name)
 }
 
 func verifyAndLoadFlowLangEntries(
@@ -167,31 +172,39 @@ func verifyAndLoadFlowLangEntries(
 	pack *Pack,
 	remaining int64,
 ) error {
-	var flowNames []string
+	roots, err := validatedEffectiveRoots(pack.Manifest.FlowLang)
+	if err != nil {
+		return err
+	}
+	var auxNames []string
 	for name := range entries {
 		if isFlowLangArchiveEntry(name) {
-			flowNames = append(flowNames, name)
+			auxNames = append(auxNames, name)
 		}
 	}
-	sort.Strings(flowNames)
+	sort.Strings(auxNames)
 
-	if len(flowNames) != len(manifestDigests) {
+	if len(auxNames) != len(manifestDigests) {
 		return fmt.Errorf("bizpack: FlowLang entry count mismatch (zip=%d manifest=%d)",
-			len(flowNames), len(manifestDigests))
+			len(auxNames), len(manifestDigests))
 	}
-	if len(flowNames) == 0 {
-		if len(pack.APIFiles) > 0 || len(pack.FlowFiles) > 0 {
-			return errors.New("bizpack: bundle.jcs.json declares FlowLang files missing from archive")
+	if len(auxNames) == 0 {
+		if len(pack.APIFiles) > 0 || len(pack.FnFiles) > 0 || len(pack.FlowFiles) > 0 || len(pack.VendorFiles) > 0 || pack.Lock != nil {
+			return errors.New("bizpack: bundle.jcs.json declares FlowLang/lock/vendor files missing from archive")
 		}
 		return nil
 	}
 
 	verifiedAPIs := make(map[string]string)
+	verifiedFns := make(map[string]string)
 	verifiedFlows := make(map[string]string)
-	for _, name := range flowNames {
+	verifiedVendors := make(map[string]string)
+	var verifiedLock *PackLock
+
+	for _, name := range auxNames {
 		expectedDigest, ok := manifestDigests[name]
 		if !ok {
-			return fmt.Errorf("bizpack: archive FlowLang entry %q missing from manifest.json", name)
+			return fmt.Errorf("bizpack: archive entry %q missing from manifest.json flowlang_digests", name)
 		}
 		raw, err := readBoundedZipEntry(entries[name], remaining)
 		if err != nil {
@@ -200,27 +213,86 @@ func verifyAndLoadFlowLangEntries(
 		remaining -= int64(len(raw))
 		actualDigest := sha256Digest(raw)
 		if !digestEqual(actualDigest, expectedDigest) {
-			return fmt.Errorf("bizpack: FlowLang entry %q digest mismatch (actual %s, manifest %s)",
+			return fmt.Errorf("bizpack: entry %q digest mismatch (actual %s, manifest %s)",
 				name, actualDigest, expectedDigest)
 		}
-		content := string(raw)
-		if strings.HasPrefix(name, "apis/") {
-			if existing, ok := pack.APIFiles[name]; !ok || existing != content {
-				return fmt.Errorf("bizpack: FlowLang entry %q does not match bundle.jcs.json", name)
-			}
-			verifiedAPIs[name] = content
-		} else {
-			if existing, ok := pack.FlowFiles[name]; !ok || existing != content {
-				return fmt.Errorf("bizpack: FlowLang entry %q does not match bundle.jcs.json", name)
-			}
-			verifiedFlows[name] = content
+		if err := assignVerifiedAuxEntry(name, raw, roots, pack, verifiedAPIs, verifiedFns, verifiedFlows, verifiedVendors, &verifiedLock); err != nil {
+			return err
 		}
 	}
-	if len(verifiedAPIs) != len(pack.APIFiles) || len(verifiedFlows) != len(pack.FlowFiles) {
-		return errors.New("bizpack: bundle.jcs.json FlowLang files do not match archive entries")
+
+	if len(verifiedAPIs) != len(pack.APIFiles) ||
+		len(verifiedFns) != len(pack.FnFiles) ||
+		len(verifiedFlows) != len(pack.FlowFiles) ||
+		len(verifiedVendors) != len(pack.VendorFiles) ||
+		(pack.Lock != nil) != (verifiedLock != nil) {
+		return errors.New("bizpack: bundle.jcs.json FlowLang/lock/vendor files do not match archive entries")
 	}
 	pack.APIFiles = verifiedAPIs
+	pack.FnFiles = verifiedFns
 	pack.FlowFiles = verifiedFlows
+	pack.VendorFiles = verifiedVendors
+	pack.Lock = verifiedLock
+	return nil
+}
+
+func assignVerifiedAuxEntry(
+	name string,
+	raw []byte,
+	roots FlowLangRootsConfig,
+	pack *Pack,
+	verifiedAPIs, verifiedFns, verifiedFlows, verifiedVendors map[string]string,
+	verifiedLock **PackLock,
+) error {
+	content := string(raw)
+	switch {
+	case name == PackLockFilename:
+		if pack.Lock == nil {
+			return errors.New("bizpack: archive contains pack.lock absent from bundle.jcs.json")
+		}
+		parsed, err := ParsePackLock(raw)
+		if err != nil {
+			return fmt.Errorf("bizpack: parse archive pack.lock: %w", err)
+		}
+		if !canonicalEqual(parsed, pack.Lock) {
+			return errors.New("bizpack: archive pack.lock does not match bundle.jcs.json")
+		}
+		*verifiedLock = parsed
+	case strings.HasPrefix(name, "vendor/"):
+		if err := validateVendorRelPath(name); err != nil {
+			return err
+		}
+		if existing, ok := pack.VendorFiles[name]; !ok || existing != content {
+			return fmt.Errorf("bizpack: vendor entry %q does not match bundle.jcs.json", name)
+		}
+		verifiedVendors[name] = content
+	case strings.HasSuffix(name, ".api"):
+		if err := validateFlowLangRelPath(name, roots.API+"/", ".api"); err != nil {
+			return err
+		}
+		if existing, ok := pack.APIFiles[name]; !ok || existing != content {
+			return fmt.Errorf("bizpack: FlowLang entry %q does not match bundle.jcs.json", name)
+		}
+		verifiedAPIs[name] = content
+	case strings.HasSuffix(name, ".fn"):
+		if err := validateFlowLangRelPath(name, roots.Fn+"/", ".fn"); err != nil {
+			return err
+		}
+		if existing, ok := pack.FnFiles[name]; !ok || existing != content {
+			return fmt.Errorf("bizpack: FlowLang entry %q does not match bundle.jcs.json", name)
+		}
+		verifiedFns[name] = content
+	case strings.HasSuffix(name, ".flow"):
+		if err := validateFlowLangRelPath(name, roots.Flow+"/", ".flow"); err != nil {
+			return err
+		}
+		if existing, ok := pack.FlowFiles[name]; !ok || existing != content {
+			return fmt.Errorf("bizpack: FlowLang entry %q does not match bundle.jcs.json", name)
+		}
+		verifiedFlows[name] = content
+	default:
+		return fmt.Errorf("bizpack: unexpected archive auxiliary entry %q", name)
+	}
 	return nil
 }
 

@@ -93,6 +93,34 @@ export interface FlowLangEvalResponse {
   error?: string;
 }
 
+export type FlowLangFileKind = 'api' | 'fn' | 'flow';
+
+export const MAX_FLOWLANG_DEPTH = 4;
+
+export interface FlowLangModuleRoots {
+  api?: string;
+  fn?: string;
+  flow?: string;
+}
+
+export interface FlowLangVendorExportSpec {
+  from: string;
+  symbols?: string[];
+  effect?: string;
+  deprecated?: string;
+}
+
+export interface FlowLangVendorPackageConfig {
+  vendor_dir: string;
+  exports: Record<string, FlowLangVendorExportSpec>;
+}
+
+export interface FlowLangModuleConfig {
+  roots?: FlowLangModuleRoots;
+  aliases?: Record<string, string>;
+  packages?: Record<string, FlowLangVendorPackageConfig>;
+}
+
 export interface FlowLangFileEntry {
   path: string;
   content: string;
@@ -101,7 +129,9 @@ export interface FlowLangFileEntry {
 export interface FlowLangFilesSnapshot {
   pack_dir: string;
   apis: FlowLangFileEntry[];
+  fns: FlowLangFileEntry[];
   flows: FlowLangFileEntry[];
+  module_config?: FlowLangModuleConfig;
   source?: 'tauri' | 'http' | 'demo';
 }
 
@@ -129,7 +159,7 @@ export interface FlowLangImportAPIResponse {
 
 export interface FlowLangCompletionItem {
   label: string;
-  kind: 'endpoint' | 'type' | 'connector' | 'env' | 'function' | 'variable' | 'keyword' | string;
+  kind: 'endpoint' | 'type' | 'connector' | 'env' | 'function' | 'variable' | 'keyword' | 'module' | string;
   detail: string;
   insert_text: string;
 }
@@ -219,6 +249,12 @@ endpoint mall.stores.batch_get {
   }
   output: list<Store>
 }
+`;
+
+export const DEFAULT_FLOWLANG_FN_SRC = `/// 共享金额与定价纯函数库
+fn fen_to_yuan(fen: int) -> decimal = fen / 100
+
+fn discount_yuan(fen: int, rate: decimal) -> decimal = fen / 100 * rate
 `;
 
 export const DEFAULT_FLOWLANG_FLOW_SRC = `import mall from "./mall.api"

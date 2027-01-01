@@ -4,14 +4,20 @@ import {
   completeFlowLang,
   DEFAULT_FLOWLANG_API_SRC,
   DEFAULT_FLOWLANG_FLOW_SRC,
+  DEFAULT_FLOWLANG_FN_SRC,
   formatFlowLangSource,
   importFlowLangAPI,
   listFlowLangFiles,
+  resolveNewFlowLangPath,
   saveFlowLangFile,
   type FlowLangCompileResponse,
   type FlowLangFileEntry,
+  type FlowLangFileKind,
+  type FlowLangModuleConfig,
 } from '../flowLangClient';
+import { buildFlowLangStarterTemplate, toFlowLangSourceMap } from '../flowLangPaths';
 import { FlowLangCodeEditor } from './FlowLangCodeEditor';
+import { FlowLangFileTree } from './FlowLangFileTree';
 import { FlowLangImportApiBox } from './FlowLangImportApiBox';
 import { FlowLangInspectorPanel, type FlowLangInspectorTab } from './FlowLangInspectorPanel';
 
@@ -22,25 +28,9 @@ export interface FlowLangEditorPaneProps {
   reloadToken?: number;
 }
 
-function defaultApiEntries(): FlowLangFileEntry[] {
-  return [{ path: 'apis/mall.api', content: DEFAULT_FLOWLANG_API_SRC }];
-}
-
-function defaultFlowEntries(): FlowLangFileEntry[] {
-  return [{ path: 'flows/orders_with_store.flow', content: DEFAULT_FLOWLANG_FLOW_SRC }];
-}
-
-function sanitizeStem(raw: string, fallback: string): string {
-  return raw.trim().replace(/[^a-zA-Z0-9_-]/g, '_') || fallback;
-}
-
-function buildStarterTemplate(kind: 'api' | 'flow', stem: string, firstApiPath: string): string {
-  if (kind === 'api') {
-    return `connector ${stem}_svc {\n  protocol: http\n}\n\nendpoint ${stem}.list {\n  connector: ${stem}_svc\n  effect: read\n  method: GET\n  path: "/api/${stem}"\n  output: any\n}\n`;
-  }
-  const apiBase = firstApiPath.split('/').pop() || 'mall.api';
-  return `import api from "./${apiBase}"\n\nflow ${stem} {\n  inputs {\n    keyword?: string\n  }\n\n  return { ok: true, keyword: input.keyword }\n}\n`;
-}
+const defaultApis = (): FlowLangFileEntry[] => [{ path: 'apis/mall.api', content: DEFAULT_FLOWLANG_API_SRC }];
+const defaultFns = (): FlowLangFileEntry[] => [{ path: 'fns/common.fn', content: DEFAULT_FLOWLANG_FN_SRC }];
+const defaultFlows = (): FlowLangFileEntry[] => [{ path: 'flows/orders_with_store.flow', content: DEFAULT_FLOWLANG_FLOW_SRC }];
 
 export function FlowLangEditorPane({
   packDir = '',
@@ -48,17 +38,21 @@ export function FlowLangEditorPane({
   envKeys = [],
   reloadToken = 0,
 }: FlowLangEditorPaneProps) {
-  const [apiFiles, setApiFiles] = useState<FlowLangFileEntry[]>(defaultApiEntries);
-  const [flowFiles, setFlowFiles] = useState<FlowLangFileEntry[]>(defaultFlowEntries);
+  const [apiFiles, setApiFiles] = useState<FlowLangFileEntry[]>(defaultApis);
+  const [fnFiles, setFnFiles] = useState<FlowLangFileEntry[]>(defaultFns);
+  const [flowFiles, setFlowFiles] = useState<FlowLangFileEntry[]>(defaultFlows);
+  const [moduleConfig, setModuleConfig] = useState<FlowLangModuleConfig | undefined>(undefined);
+
+  const [activeModuleKind, setActiveModuleKind] = useState<'api' | 'fn'>('api');
   const [activeApiPath, setActiveApiPath] = useState('apis/mall.api');
+  const [activeFnPath, setActiveFnPath] = useState('fns/common.fn');
   const [activeFlowPath, setActiveFlowPath] = useState('flows/orders_with_store.flow');
   const [dirtyPaths, setDirtyPaths] = useState<Record<string, boolean>>({});
   const [fileSourceLabel, setFileSourceLabel] = useState<'tauri' | 'http' | 'demo'>('demo');
 
-  const [creatingKind, setCreatingKind] = useState<'api' | 'flow' | null>(null);
-  const [newFileStem, setNewFileStem] = useState('');
+  const [creatingFlowInline, setCreatingFlowInline] = useState(false);
+  const [newFlowStem, setNewFlowStem] = useState('');
   const [showImportBox, setShowImportBox] = useState(false);
-
   const [compileRes, setCompileRes] = useState<FlowLangCompileResponse | null>(null);
   const [compiling, setCompiling] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
@@ -70,11 +64,15 @@ export function FlowLangEditorPane({
     void listFlowLangFiles(packDir)
       .then((snap) => {
         if (cancelled) return;
-        const nextApis = snap.apis.length > 0 ? snap.apis : defaultApiEntries();
-        const nextFlows = snap.flows.length > 0 ? snap.flows : defaultFlowEntries();
+        const nextApis = snap.apis.length > 0 ? snap.apis : defaultApis();
+        const nextFns = snap.fns ?? [];
+        const nextFlows = snap.flows.length > 0 ? snap.flows : defaultFlows();
         setApiFiles(nextApis);
+        setFnFiles(nextFns);
         setFlowFiles(nextFlows);
+        setModuleConfig(snap.module_config);
         setActiveApiPath((prev) => (nextApis.some((f) => f.path === prev) ? prev : nextApis[0].path));
+        setActiveFnPath((prev) => (nextFns.some((f) => f.path === prev) ? prev : (nextFns[0]?.path ?? '')));
         setActiveFlowPath((prev) => (nextFlows.some((f) => f.path === prev) ? prev : nextFlows[0].path));
         setDirtyPaths({});
         setFileSourceLabel(snap.source ?? 'demo');
@@ -86,20 +84,20 @@ export function FlowLangEditorPane({
   }, [packDir, reloadToken]);
 
   const activeApi = apiFiles.find((f) => f.path === activeApiPath) ?? apiFiles[0];
+  const activeFn = fnFiles.find((f) => f.path === activeFnPath) ?? fnFiles[0];
   const activeFlow = flowFiles.find((f) => f.path === activeFlowPath) ?? flowFiles[0];
+  const effectiveModuleKind: 'api' | 'fn' = activeModuleKind === 'fn' && activeFn ? 'fn' : 'api';
+  const activeModuleFile = effectiveModuleKind === 'fn' ? activeFn : activeApi;
 
-  const apiSourcesMap = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const f of apiFiles) map[f.path] = f.content;
-    return map;
-  }, [apiFiles]);
+  const apiSourcesMap = useMemo(() => toFlowLangSourceMap(apiFiles), [apiFiles]);
+  const fnSourcesMap = useMemo(() => toFlowLangSourceMap(fnFiles), [fnFiles]);
+  const flowSourcesMap = useMemo(() => toFlowLangSourceMap(flowFiles), [flowFiles]);
 
-  function updateFileContent(kind: 'api' | 'flow', path: string, nextContent: string) {
-    if (kind === 'api') {
-      setApiFiles((prev) => prev.map((f) => (f.path === path ? { ...f, content: nextContent } : f)));
-    } else {
-      setFlowFiles((prev) => prev.map((f) => (f.path === path ? { ...f, content: nextContent } : f)));
-    }
+  function updateFileContent(kind: FlowLangFileKind, path: string, nextContent: string) {
+    const updater = (prev: FlowLangFileEntry[]) => prev.map((f) => (f.path === path ? { ...f, content: nextContent } : f));
+    if (kind === 'api') setApiFiles(updater);
+    else if (kind === 'fn') setFnFiles(updater);
+    else setFlowFiles(updater);
     setDirtyPaths((prev) => ({ ...prev, [path]: true }));
   }
 
@@ -115,7 +113,7 @@ export function FlowLangEditorPane({
     }
   }
 
-  async function handleFormatFile(kind: 'api' | 'flow', entry: FlowLangFileEntry) {
+  async function handleFormatFile(kind: FlowLangFileKind, entry: FlowLangFileEntry) {
     setStatusError('');
     const res = await formatFlowLangSource(entry.content);
     if (!res.ok) {
@@ -126,25 +124,52 @@ export function FlowLangEditorPane({
     setStatusMsg(`已格式化 ${entry.path}`);
   }
 
-  function handleCreateFile() {
-    if (!creatingKind) return;
-    const stem = sanitizeStem(newFileStem, creatingKind === 'api' ? 'service' : 'new_flow');
-    const targetPath = creatingKind === 'api' ? `apis/${stem}.api` : `flows/${stem}.flow`;
-    const starter = buildStarterTemplate(creatingKind, stem, activeApi?.path ?? 'apis/mall.api');
-    if (creatingKind === 'api') {
-      if (!apiFiles.some((f) => f.path === targetPath)) {
-        setApiFiles((prev) => [...prev, { path: targetPath, content: starter }]);
-      }
+  function handleSelectTreeFile(kind: FlowLangFileKind, path: string) {
+    if (kind === 'flow') {
+      setActiveFlowPath(path);
+      return;
+    }
+    setActiveModuleKind(kind);
+    if (kind === 'api') setActiveApiPath(path);
+    else setActiveFnPath(path);
+  }
+
+  function handleCreateFile(kind: FlowLangFileKind, rawPath: string): string | null {
+    let targetPath: string;
+    try {
+      targetPath = resolveNewFlowLangPath(kind, rawPath);
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+    const starter = buildFlowLangStarterTemplate(kind, targetPath, activeApi?.path ?? 'apis/mall.api');
+    const appendIfMissing = (prev: FlowLangFileEntry[]) =>
+      (prev.some((f) => f.path === targetPath) ? prev : [...prev, { path: targetPath, content: starter }]);
+    if (kind === 'api') {
+      setApiFiles(appendIfMissing);
+      setActiveModuleKind('api');
       setActiveApiPath(targetPath);
+    } else if (kind === 'fn') {
+      setFnFiles(appendIfMissing);
+      setActiveModuleKind('fn');
+      setActiveFnPath(targetPath);
     } else {
-      if (!flowFiles.some((f) => f.path === targetPath)) {
-        setFlowFiles((prev) => [...prev, { path: targetPath, content: starter }]);
-      }
+      setFlowFiles(appendIfMissing);
       setActiveFlowPath(targetPath);
     }
     setDirtyPaths((prev) => ({ ...prev, [targetPath]: true }));
-    setCreatingKind(null);
-    setNewFileStem('');
+    setStatusError('');
+    setStatusMsg(`已创建 ${targetPath}（请按 ⌘S 保存）`);
+    return null;
+  }
+
+  function handleQuickCreateFlow() {
+    const err = handleCreateFile('flow', newFlowStem || 'new_flow');
+    if (err) {
+      setStatusError(err);
+      return;
+    }
+    setCreatingFlowInline(false);
+    setNewFlowStem('');
   }
 
   async function handleCompile() {
@@ -152,7 +177,9 @@ export function FlowLangEditorPane({
     setCompiling(true);
     setStatusError('');
     try {
-      const res = await compileFlowLangSpec(activeApi.path, activeApi.content, activeFlow.path, activeFlow.content, apiSourcesMap);
+      const res = await compileFlowLangSpec(activeApi.path, activeApi.content, activeFlow.path, activeFlow.content, apiSourcesMap, {
+        apiSources: apiSourcesMap, fnSources: fnSourcesMap, flowSources: flowSourcesMap, moduleConfig,
+      });
       setCompileRes(res);
       setInspectorTab('plan');
     } finally {
@@ -160,54 +187,58 @@ export function FlowLangEditorPane({
     }
   }
 
-  const apiDiagnostics = (compileRes?.diagnostics ?? []).filter((d) => !d.span?.file || d.span.file.endsWith('.api'));
+  const requestCompletions = (fileKind: FlowLangFileKind, source: string) => (prefix: string, line: number, col: number) =>
+    completeFlowLang({
+      fileKind, apiSources: apiSourcesMap, fnSources: fnSourcesMap, flowSources: flowSourcesMap,
+      moduleConfig, flowSource: source, envKeys, prefix, line, col,
+    }).then((r) => r.items);
+
+  const moduleDiagnostics = (compileRes?.diagnostics ?? []).filter((d) =>
+    !d.span?.file || d.span.file.endsWith(effectiveModuleKind === 'fn' ? '.fn' : '.api'),
+  );
   const flowDiagnostics = (compileRes?.diagnostics ?? []).filter((d) => !d.span?.file || d.span.file.endsWith('.flow'));
 
   return (
     <section
       data-testid="flowlang-editor-pane"
-      style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) 360px', gap: 14, minHeight: '100%' }}
+      style={{ display: 'grid', gridTemplateColumns: '220px minmax(0, 1fr) minmax(0, 1fr) 340px', gap: 12, minHeight: '100%' }}
     >
+      <FlowLangFileTree
+        apis={apiFiles} fns={fnFiles} flows={flowFiles}
+        activeModulePath={activeModuleFile?.path} activeFlowPath={activeFlow?.path}
+        dirtyPaths={dirtyPaths} onSelectFile={handleSelectTreeFile} onCreateFile={handleCreateFile}
+      />
+
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
         <div className="inline-header" style={{ marginBottom: 0, flexWrap: 'wrap', gap: 6 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <strong>接口契约</strong>
-            <select
-              aria-label="选择 API 契约文件"
-              value={activeApi?.path ?? ''}
-              onChange={(e) => setActiveApiPath(e.target.value)}
-              className="mono"
-              style={{ fontSize: 12, padding: '2px 6px' }}
-            >
-              {apiFiles.map((f) => (
-                <option key={f.path} value={f.path}>{f.path}{dirtyPaths[f.path] ? ' ●' : ''}</option>
-              ))}
-            </select>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+            <strong>{effectiveModuleKind === 'fn' ? '函数库' : '接口契约'}</strong>
+            <code className="mono" data-testid="flowlang-active-module-path" style={{ fontSize: 12 }}>
+              {activeModuleFile?.path ?? ''}{activeModuleFile && dirtyPaths[activeModuleFile.path] ? ' ●' : ''}
+            </code>
             <span className="pill pill-info">{packTitle}</span>
           </div>
           <div className="button-strip">
-            <button type="button" className="btn-ghost btn-sm" onClick={() => setCreatingKind('api')}>+ 新建 .api</button>
             <button type="button" className="btn-ghost btn-sm" onClick={() => setShowImportBox((v) => !v)}>
               导入 OpenAPI / HAR / curl → .api
             </button>
-            {activeApi && (
+            {activeModuleFile && (
               <>
-                <button type="button" className="btn-ghost btn-sm" onClick={() => void handleFormatFile('api', activeApi)}>格式化</button>
-                <button type="button" className="btn-secondary btn-sm" aria-label="保存 API 文件" onClick={() => void handleSaveFile(activeApi.path, activeApi.content)}>
-                  保存 (⌘S){dirtyPaths[activeApi.path] ? ' ●' : ''}
+                <button type="button" className="btn-ghost btn-sm" onClick={() => void handleFormatFile(effectiveModuleKind, activeModuleFile)}>
+                  格式化
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  aria-label={effectiveModuleKind === 'fn' ? '保存 Fn 文件' : '保存 API 文件'}
+                  onClick={() => void handleSaveFile(activeModuleFile.path, activeModuleFile.content)}
+                >
+                  保存 (⌘S){dirtyPaths[activeModuleFile.path] ? ' ●' : ''}
                 </button>
               </>
             )}
           </div>
         </div>
-
-        {creatingKind === 'api' && (
-          <div className="input-row">
-            <input type="text" aria-label="新建 API 文件名" placeholder="输入模块名（如 payment）" value={newFileStem} onChange={(e) => setNewFileStem(e.target.value)} className="mono" />
-            <button type="button" className="btn-sm" onClick={handleCreateFile}>创建</button>
-            <button type="button" className="btn-ghost btn-sm" onClick={() => setCreatingKind(null)}>取消</button>
-          </div>
-        )}
 
         {showImportBox && (
           <FlowLangImportApiBox
@@ -220,6 +251,7 @@ export function FlowLangEditorPane({
                   ? prev.map((f) => (f.path === targetPath ? { ...f, content: apiSource } : f))
                   : [...prev, { path: targetPath, content: apiSource }],
               );
+              setActiveModuleKind('api');
               setActiveApiPath(targetPath);
               setDirtyPaths((prev) => ({ ...prev, [targetPath]: true }));
               setShowImportBox(false);
@@ -228,42 +260,35 @@ export function FlowLangEditorPane({
           />
         )}
 
-        {activeApi && (
+        {activeModuleFile && (
           <FlowLangCodeEditor
-            value={activeApi.content}
-            onChange={(next) => updateFileContent('api', activeApi.path, next)}
-            ariaLabel="FlowLang API 契约源码"
-            testId="flowlang-api-editor"
-            diagnostics={apiDiagnostics}
-            onSave={() => void handleSaveFile(activeApi.path, activeApi.content)}
-            onRequestCompletions={(prefix, line, col) =>
-              completeFlowLang({ fileKind: 'api', apiSources: apiSourcesMap, envKeys, prefix, line, col }).then((r) => r.items)
-            }
+            kind={effectiveModuleKind}
+            value={activeModuleFile.content}
+            onChange={(next) => updateFileContent(effectiveModuleKind, activeModuleFile.path, next)}
+            ariaLabel={effectiveModuleKind === 'fn' ? 'FlowLang 函数库源码' : 'FlowLang API 契约源码'}
+            testId={effectiveModuleKind === 'fn' ? 'flowlang-fn-editor' : 'flowlang-api-editor'}
+            diagnostics={moduleDiagnostics}
+            onSave={() => void handleSaveFile(activeModuleFile.path, activeModuleFile.content)}
+            onRequestCompletions={requestCompletions(effectiveModuleKind, activeModuleFile.content)}
           />
         )}
       </div>
 
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
         <div className="inline-header" style={{ marginBottom: 0, flexWrap: 'wrap', gap: 6 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
             <strong>声明式编排</strong>
-            <select
-              aria-label="选择 Flow 编排文件"
-              value={activeFlow?.path ?? ''}
-              onChange={(e) => setActiveFlowPath(e.target.value)}
-              className="mono"
-              style={{ fontSize: 12, padding: '2px 6px' }}
-            >
-              {flowFiles.map((f) => (
-                <option key={f.path} value={f.path}>{f.path}{dirtyPaths[f.path] ? ' ●' : ''}</option>
-              ))}
-            </select>
+            <code className="mono" data-testid="flowlang-active-flow-path" style={{ fontSize: 12 }}>
+              {activeFlow?.path ?? ''}{activeFlow && dirtyPaths[activeFlow.path] ? ' ●' : ''}
+            </code>
           </div>
           <div className="button-strip">
-            <button type="button" className="btn-ghost btn-sm" onClick={() => setCreatingKind('flow')}>+ 新建 .flow</button>
+            <button type="button" className="btn-ghost btn-sm" onClick={() => setCreatingFlowInline((v) => !v)}>+ 新建 .flow</button>
             {activeFlow && (
               <>
-                <button type="button" className="btn-ghost btn-sm" aria-label="格式化 Flow" onClick={() => void handleFormatFile('flow', activeFlow)}>格式化</button>
+                <button type="button" className="btn-ghost btn-sm" aria-label="格式化 Flow" onClick={() => void handleFormatFile('flow', activeFlow)}>
+                  格式化
+                </button>
                 <button type="button" className="btn-secondary btn-sm" aria-label="保存 Flow 文件" onClick={() => void handleSaveFile(activeFlow.path, activeFlow.content)}>
                   保存 (⌘S){dirtyPaths[activeFlow.path] ? ' ●' : ''}
                 </button>
@@ -275,11 +300,18 @@ export function FlowLangEditorPane({
           </div>
         </div>
 
-        {creatingKind === 'flow' && (
+        {creatingFlowInline && (
           <div className="input-row">
-            <input type="text" aria-label="新建 Flow 文件名" placeholder="输入编排名（如 refund_check）" value={newFileStem} onChange={(e) => setNewFileStem(e.target.value)} className="mono" />
-            <button type="button" className="btn-sm" onClick={handleCreateFile}>创建</button>
-            <button type="button" className="btn-ghost btn-sm" onClick={() => setCreatingKind(null)}>取消</button>
+            <input
+              type="text"
+              aria-label="新建 Flow 文件名"
+              placeholder="输入编排路径（如 sub/refund_check）"
+              value={newFlowStem}
+              onChange={(e) => setNewFlowStem(e.target.value)}
+              className="mono"
+            />
+            <button type="button" className="btn-sm" onClick={handleQuickCreateFlow}>创建</button>
+            <button type="button" className="btn-ghost btn-sm" onClick={() => setCreatingFlowInline(false)}>取消</button>
           </div>
         )}
 
@@ -301,23 +333,14 @@ export function FlowLangEditorPane({
 
         {activeFlow && (
           <FlowLangCodeEditor
+            kind="flow"
             value={activeFlow.content}
             onChange={(next) => updateFileContent('flow', activeFlow.path, next)}
             ariaLabel="FlowLang 编排源码"
             testId="flowlang-flow-editor"
             diagnostics={flowDiagnostics}
             onSave={() => void handleSaveFile(activeFlow.path, activeFlow.content)}
-            onRequestCompletions={(prefix, line, col) =>
-              completeFlowLang({
-                fileKind: 'flow',
-                apiSources: apiSourcesMap,
-                flowSource: activeFlow.content,
-                envKeys,
-                prefix,
-                line,
-                col,
-              }).then((r) => r.items)
-            }
+            onRequestCompletions={requestCompletions('flow', activeFlow.content)}
           />
         )}
 
@@ -334,13 +357,9 @@ export function FlowLangEditorPane({
       </div>
 
       <FlowLangInspectorPanel
-        activeTab={inspectorTab}
-        onTabChange={setInspectorTab}
-        compileRes={compileRes}
-        apiSourcesMap={apiSourcesMap}
-        flowPath={activeFlow?.path}
-        flowContent={activeFlow?.content}
-        envKeys={envKeys}
+        activeTab={inspectorTab} onTabChange={setInspectorTab} compileRes={compileRes}
+        apiSourcesMap={apiSourcesMap} fnSourcesMap={fnSourcesMap} flowSourcesMap={flowSourcesMap}
+        moduleConfig={moduleConfig} flowPath={activeFlow?.path} flowContent={activeFlow?.content} envKeys={envKeys}
       />
     </section>
   );

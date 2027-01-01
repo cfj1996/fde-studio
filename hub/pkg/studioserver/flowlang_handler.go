@@ -11,10 +11,13 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/cfj1996/fde-studio/hub/pkg/bizpack"
 	"github.com/cfj1996/flowlang"
 )
 
-// FlowLangFileEntry represents one .api or .flow source file inside a pack directory.
+const maxStudioFlowLangFolderDepth = 4
+
+// FlowLangFileEntry represents one .api, .fn, or .flow source file inside a pack directory.
 type FlowLangFileEntry struct {
 	Path    string `json:"path"`
 	Content string `json:"content"`
@@ -22,9 +25,11 @@ type FlowLangFileEntry struct {
 
 // FlowLangFilesResponse is returned by GET /api/v1/flowlang/files (and /studio/v2/flowlang/files).
 type FlowLangFilesResponse struct {
-	PackDir string              `json:"pack_dir"`
-	APIs    []FlowLangFileEntry `json:"apis"`
-	Flows   []FlowLangFileEntry `json:"flows"`
+	PackDir      string                 `json:"pack_dir"`
+	APIs         []FlowLangFileEntry    `json:"apis"`
+	Fns          []FlowLangFileEntry    `json:"fns"`
+	Flows        []FlowLangFileEntry    `json:"flows"`
+	ModuleConfig *flowlang.ModuleConfig `json:"module_config,omitempty"`
 }
 
 // FlowLangSaveRequest is accepted by POST /api/v1/flowlang/files/save.
@@ -102,34 +107,52 @@ func (h *Handler) handleFlowLangFilesSave(w http.ResponseWriter, r *http.Request
 	writeResult(w, resp, err)
 }
 
-// ListFlowLangFiles reads apis/*.api and flows/*.flow under packDir without creating any files.
+// ListFlowLangFiles recursively reads apis/**/*.api, fns/**/*.fn, and flows/**/*.flow
+// (or configured pack.yaml roots) under packDir without creating any directories or files.
 func (s *Service) ListFlowLangFiles(packDir string) (*FlowLangFilesResponse, error) {
 	cleanDir, err := s.cleanDir(packDir, "pack_dir")
 	if err != nil {
 		return nil, err
 	}
-	apis, err := scanFlowLangSubdir(cleanDir, "apis", ".api")
+	modCfg, err := bizpack.LoadFlowLangModuleConfig(os.DirFS(cleanDir))
+	if err != nil {
+		return nil, &ServiceError{Status: http.StatusBadRequest, Code: "invalid_pack_manifest", Message: err.Error()}
+	}
+	apiRoot, fnRoot, flowRoot := resolveStudioModuleRoots(modCfg)
+	apis, err := scanFlowLangSubdir(cleanDir, apiRoot, ".api")
 	if err != nil {
 		return nil, err
 	}
-	flows, err := scanFlowLangSubdir(cleanDir, "flows", ".flow")
+	fns, err := scanFlowLangSubdir(cleanDir, fnRoot, ".fn")
+	if err != nil {
+		return nil, err
+	}
+	flows, err := scanFlowLangSubdir(cleanDir, flowRoot, ".flow")
 	if err != nil {
 		return nil, err
 	}
 	return &FlowLangFilesResponse{
-		PackDir: cleanDir,
-		APIs:    apis,
-		Flows:   flows,
+		PackDir:      cleanDir,
+		APIs:         apis,
+		Fns:          fns,
+		Flows:        flows,
+		ModuleConfig: modCfg,
 	}, nil
 }
 
-// SaveFlowLangFile validates path and secret redlines, then atomically writes apis/*.api or flows/*.flow.
+// SaveFlowLangFile validates path (apis/**/*.api, fns/**/*.fn, flows/**/*.flow; depth <= 4)
+// and secret redlines, then atomically writes the file, safely creating subfolders.
 func (s *Service) SaveFlowLangFile(req FlowLangSaveRequest) (*FlowLangSaveResponse, error) {
 	cleanDir, err := s.cleanDir(req.PackDir, "pack_dir")
 	if err != nil {
 		return nil, err
 	}
-	cleanRel, err := validateFlowLangSavePath(req.Path)
+	modCfg, cfgErr := bizpack.LoadFlowLangModuleConfig(os.DirFS(cleanDir))
+	if cfgErr != nil {
+		modCfg = nil
+	}
+	apiRoot, fnRoot, flowRoot := resolveStudioModuleRoots(modCfg)
+	cleanRel, err := validateFlowLangSavePath(req.Path, apiRoot, fnRoot, flowRoot)
 	if err != nil {
 		return nil, &ServiceError{Status: http.StatusBadRequest, Code: "invalid_path", Message: err.Error()}
 	}
@@ -156,8 +179,27 @@ func (s *Service) SaveFlowLangFile(req FlowLangSaveRequest) (*FlowLangSaveRespon
 	}, nil
 }
 
+func resolveStudioModuleRoots(cfg *flowlang.ModuleConfig) (apiRoot, fnRoot, flowRoot string) {
+	apiRoot = bizpack.DefaultFlowLangAPIRoot
+	fnRoot = bizpack.DefaultFlowLangFnRoot
+	flowRoot = bizpack.DefaultFlowLangFlowRoot
+	if cfg == nil {
+		return apiRoot, fnRoot, flowRoot
+	}
+	if v := strings.Trim(strings.TrimSpace(cfg.Roots.API), "/"); v != "" {
+		apiRoot = v
+	}
+	if v := strings.Trim(strings.TrimSpace(cfg.Roots.Fn), "/"); v != "" {
+		fnRoot = v
+	}
+	if v := strings.Trim(strings.TrimSpace(cfg.Roots.Flow), "/"); v != "" {
+		flowRoot = v
+	}
+	return apiRoot, fnRoot, flowRoot
+}
+
 func scanFlowLangSubdir(cleanRoot, subdir, ext string) ([]FlowLangFileEntry, error) {
-	dirPath := filepath.Join(cleanRoot, subdir)
+	dirPath := filepath.Join(cleanRoot, filepath.FromSlash(subdir))
 	info, err := os.Lstat(dirPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -176,15 +218,32 @@ func scanFlowLangSubdir(cleanRoot, subdir, ext string) ([]FlowLangFileEntry, err
 		if d.Type()&fs.ModeSymlink != 0 {
 			return fmt.Errorf("symbolic link forbidden at %s", p)
 		}
+		if p == dirPath {
+			return nil
+		}
 		name := d.Name()
-		if p != dirPath && strings.HasPrefix(name, ".") {
+		if strings.HasPrefix(name, ".") {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
 			return nil
 		}
-		if d.IsDir() || strings.ToLower(filepath.Ext(name)) != ext {
+		relUnderSub, err := filepath.Rel(dirPath, p)
+		if err != nil {
+			return err
+		}
+		subSegs := strings.Split(filepath.ToSlash(relUnderSub), "/")
+		if d.IsDir() {
+			if len(subSegs) > maxStudioFlowLangFolderDepth {
+				return fmt.Errorf("directory %s exceeds max folder depth %d beneath %s/", filepath.ToSlash(relUnderSub), maxStudioFlowLangFolderDepth, subdir)
+			}
 			return nil
+		}
+		if strings.ToLower(filepath.Ext(name)) != ext {
+			return nil
+		}
+		if len(subSegs)-1 > maxStudioFlowLangFolderDepth {
+			return fmt.Errorf("file %s exceeds max folder depth %d beneath %s/", filepath.ToSlash(relUnderSub), maxStudioFlowLangFolderDepth, subdir)
 		}
 		resolved, err := filepath.EvalSymlinks(p)
 		if err != nil || !isPathWithin(resolved, cleanRoot) {
@@ -213,31 +272,37 @@ func scanFlowLangSubdir(cleanRoot, subdir, ext string) ([]FlowLangFileEntry, err
 	return entries, nil
 }
 
-func validateFlowLangSavePath(raw string) (string, error) {
+func validateFlowLangSavePath(raw, apiRoot, fnRoot, flowRoot string) (string, error) {
 	p := strings.TrimSpace(raw)
 	if p == "" || strings.HasPrefix(p, "/") || strings.HasSuffix(p, "/") ||
 		strings.ContainsAny(p, `\:`+"\x00") || hasControlOrTraversal(p) {
 		return "", fmt.Errorf("unsafe flowlang file path %q", raw)
 	}
-	isAPI := strings.HasPrefix(p, "apis/") && strings.HasSuffix(p, ".api")
-	isFlow := strings.HasPrefix(p, "flows/") && strings.HasSuffix(p, ".flow")
-	if !isAPI && !isFlow {
-		return "", fmt.Errorf("path %q must match apis/*.api or flows/*.flow", raw)
+	var rootPrefix, ext string
+	switch {
+	case strings.HasPrefix(p, apiRoot+"/") && strings.HasSuffix(p, ".api"):
+		rootPrefix, ext = apiRoot+"/", ".api"
+	case strings.HasPrefix(p, fnRoot+"/") && strings.HasSuffix(p, ".fn"):
+		rootPrefix, ext = fnRoot+"/", ".fn"
+	case strings.HasPrefix(p, flowRoot+"/") && strings.HasSuffix(p, ".flow"):
+		rootPrefix, ext = flowRoot+"/", ".flow"
+	default:
+		return "", fmt.Errorf("path %q must match %s/**/*.api, %s/**/*.fn, or %s/**/*.flow", raw, apiRoot, fnRoot, flowRoot)
 	}
-	segs := strings.Split(p, "/")
-	if len(segs) < 2 {
-		return "", fmt.Errorf("invalid flowlang file path %q", raw)
-	}
-	for _, seg := range segs {
+	for _, seg := range strings.Split(p, "/") {
 		if seg == "" || seg == "." || seg == ".." || strings.HasPrefix(seg, ".") {
 			return "", fmt.Errorf("forbidden path segment %q in %q", seg, raw)
 		}
 	}
-	extLen := 4
-	if isFlow {
-		extLen = 5
+	sub := strings.TrimPrefix(p, rootPrefix)
+	subSegs := strings.Split(sub, "/")
+	if len(subSegs) == 0 {
+		return "", fmt.Errorf("invalid flowlang file path %q", raw)
 	}
-	if len(segs[len(segs)-1]) <= extLen {
+	if folderDepth := len(subSegs) - 1; folderDepth > maxStudioFlowLangFolderDepth {
+		return "", fmt.Errorf("path %q exceeds max folder depth %d beneath %s (got %d)", raw, maxStudioFlowLangFolderDepth, rootPrefix, folderDepth)
+	}
+	if len(subSegs[len(subSegs)-1]) <= len(ext) {
 		return "", fmt.Errorf("empty filename stem in %q", raw)
 	}
 	return p, nil

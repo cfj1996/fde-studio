@@ -404,3 +404,197 @@ describe('Wave 2: FlowLang Online IDE, SVG DAG, Mock Dry-Run, AI Diff & Hub Rele
     expect(screen.getByTestId('publish-decision-note')).toHaveTextContent('请先完成预发环境压测并补充回滚预案');
   });
 });
+
+describe('Wave 3: FlowLang 3-Root Subfolder IDE, .fn Editing & Logical Import Autocomplete', () => {
+  beforeEach(() => {
+    resetDemoFlowLangStore();
+  });
+
+  it('renders collapsible 3-root tree (apis/, fns/, flows/) with nested subfolders and opens .fn files in CodeMirror 6', async () => {
+    const user = userEvent.setup();
+    const packDir = '/tmp/wave3-nested';
+    await saveFlowLangFile(packDir, 'apis/order/core.api', 'connector order_svc { protocol: http }\n');
+    await saveFlowLangFile(packDir, 'fns/pricing/discount.fn', 'fn vip_discount(fen: int) -> decimal = fen * 0.85 / 100\n');
+    await saveFlowLangFile(packDir, 'flows/sub/order_enrich.flow', 'import order from "api/order/core"\nflow order_enrich { return { ok: true } }\n');
+
+    render(<FlowLangEditorPane packDir={packDir} packTitle="Wave 3 商城" envKeys={['tenant_id']} />);
+
+    const tree = await screen.findByTestId('flowlang-file-tree');
+    expect(within(tree).getByTestId('flowlang-root-api')).toHaveTextContent('apis/');
+    expect(within(tree).getByTestId('flowlang-root-fn')).toHaveTextContent('fns/');
+    expect(within(tree).getByTestId('flowlang-root-flow')).toHaveTextContent('flows/');
+
+    // Nested subfolders and files are grouped under their respective roots
+    expect(await screen.findByTestId('flowlang-folder-apis/order')).toBeInTheDocument();
+    expect(screen.getByTestId('flowlang-file-apis/order/core.api')).toBeInTheDocument();
+    expect(screen.getByTestId('flowlang-folder-fns/pricing')).toBeInTheDocument();
+    expect(screen.getByTestId('flowlang-file-fns/pricing/discount.fn')).toBeInTheDocument();
+    expect(screen.getByTestId('flowlang-folder-flows/sub')).toBeInTheDocument();
+    expect(screen.getByTestId('flowlang-file-flows/sub/order_enrich.flow')).toBeInTheDocument();
+
+    // Collapse & re-expand nested subfolder
+    const pricingFolderBtn = within(screen.getByTestId('flowlang-folder-fns/pricing')).getByRole('button', { name: /pricing\// });
+    expect(pricingFolderBtn).toHaveAttribute('aria-expanded', 'true');
+    await user.click(pricingFolderBtn);
+    expect(pricingFolderBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('flowlang-file-fns/pricing/discount.fn')).toBeNull();
+    await user.click(pricingFolderBtn);
+    expect(screen.getByTestId('flowlang-file-fns/pricing/discount.fn')).toBeInTheDocument();
+
+    // Select nested .fn file -> switches module editor to FlowLang 函数库源码
+    await user.click(screen.getByTestId('flowlang-file-fns/pricing/discount.fn'));
+    expect(await screen.findByLabelText('FlowLang 函数库源码')).toBeInTheDocument();
+    expect(screen.getByTestId('flowlang-active-module-path')).toHaveTextContent('fns/pricing/discount.fn');
+
+    // Select nested .flow file -> switches flow editor path
+    await user.click(screen.getByTestId('flowlang-file-flows/sub/order_enrich.flow'));
+    expect(screen.getByTestId('flowlang-active-flow-path')).toHaveTextContent('flows/sub/order_enrich.flow');
+    expect(screen.getByLabelText('FlowLang 编排源码')).toBeInTheDocument();
+
+    // Select nested .api file -> switches back to FlowLang API 契约源码
+    await user.click(screen.getByTestId('flowlang-file-apis/order/core.api'));
+    expect(screen.getByLabelText('FlowLang API 契约源码')).toBeInTheDocument();
+    expect(screen.getByTestId('flowlang-active-module-path')).toHaveTextContent('apis/order/core.api');
+  });
+
+  it('creates and saves nested .fn file (pricing/vip -> fns/pricing/vip.fn) while rejecting ../evil, implicit index, and depth > 4', async () => {
+    const user = userEvent.setup();
+    const packDir = '/tmp/wave3-create-fn';
+    render(<FlowLangEditorPane packDir={packDir} packTitle="Wave 3 函数库" />);
+    await screen.findByTestId('flowlang-file-tree');
+
+    await user.click(screen.getByRole('button', { name: '+ 新建文件' }));
+    const rootSelect = screen.getByLabelText('新建文件根目录');
+    const pathInput = screen.getByLabelText('新建文件路径');
+    await user.selectOptions(rootSelect, 'fn');
+
+    // Reject path traversal ../evil
+    await user.type(pathInput, '../evil');
+    await user.click(screen.getByRole('button', { name: '确认创建' }));
+    expect(screen.getByTestId('flowlang-new-file-error')).toHaveTextContent('..');
+
+    // Reject depth > 4 beneath root (a/b/c/d/deep -> 5 segments under fns/)
+    await user.clear(pathInput);
+    await user.type(pathInput, 'a/b/c/d/deep');
+    await user.click(screen.getByRole('button', { name: '确认创建' }));
+    expect(screen.getByTestId('flowlang-new-file-error')).toHaveTextContent('深度超限');
+
+    // Reject implicit index module
+    await user.clear(pathInput);
+    await user.type(pathInput, 'pricing/index');
+    await user.click(screen.getByRole('button', { name: '确认创建' }));
+    expect(screen.getByTestId('flowlang-new-file-error')).toHaveTextContent('index');
+
+    // Also verify saveFlowLangFile directly rejects ../evil and depth > 4
+    await expect(saveFlowLangFile(packDir, 'fns/../evil.fn', 'fn x() -> int = 1\n')).rejects.toThrow();
+    await expect(saveFlowLangFile(packDir, 'fns/a/b/c/d/deep.fn', 'fn x() -> int = 1\n')).rejects.toThrow();
+
+    // Valid nested .fn path creates and saves fns/pricing/vip.fn
+    await user.clear(pathInput);
+    await user.type(pathInput, 'pricing/vip');
+    await user.click(screen.getByRole('button', { name: '确认创建' }));
+
+    expect(await screen.findByLabelText('FlowLang 函数库源码')).toBeInTheDocument();
+    expect(screen.getByTestId('flowlang-file-fns/pricing/vip.fn')).toBeInTheDocument();
+    await user.click(screen.getByLabelText('保存 Fn 文件'));
+    expect(await screen.findByTestId('flowlang-status-banner')).toHaveTextContent('已保存 fns/pricing/vip.fn');
+
+    const snap = await listFlowLangFiles(packDir);
+    expect(snap.fns.some((f) => f.path === 'fns/pricing/vip.fn')).toBe(true);
+    expect(snap.fns.some((f) => f.path === 'fns/common.fn')).toBe(true);
+  });
+
+  it('completes logical api/, fn/, flow/ paths inside from " without .. and forwards 3-root module_config to live protocol', async () => {
+    const apiSources = {
+      'apis/mall.api': 'endpoint mall.orders.list { effect: read }\n',
+      'apis/order/core.api': 'endpoint order.get { effect: read }\n',
+    };
+    const fnSources = {
+      'fns/common.fn': 'fn fen_to_yuan(fen: int) -> decimal = fen / 100\n',
+      'fns/pricing/discount.fn': 'fn vip_price(fen: int) -> decimal = fen / 100\n',
+    };
+    const flowSources = {
+      'flows/sub/order_enrich.flow': 'flow order_enrich { return {} }\n',
+    };
+
+    // Offline fallback: cursor right after `import x from "`
+    const flowLine = 'import x from "';
+    const allModules = await completeFlowLang(
+      {
+        fileKind: 'flow',
+        apiSources,
+        fnSources,
+        flowSources,
+        flowSource: flowLine,
+        prefix: '',
+        line: 1,
+        col: flowLine.length + 1,
+      },
+      { baseUrl: '' },
+    );
+    const labels = allModules.items.map((it) => it.label);
+    expect(labels).toContain('api/mall');
+    expect(labels).toContain('api/order/core');
+    expect(labels).toContain('fn/common');
+    expect(labels).toContain('fn/pricing/discount');
+    expect(labels).toContain('flow/sub/order_enrich');
+    expect(labels.every((l) => !l.includes('..'))).toBe(true);
+
+    // Filtered `from "fn/` prefix returns only fn/* logical modules
+    const fnOnly = await completeFlowLang(
+      {
+        fileKind: 'flow',
+        apiSources,
+        fnSources,
+        flowSources,
+        flowSource: 'import p from "fn/',
+        prefix: 'fn/',
+        line: 1,
+        col: 19,
+      },
+      { baseUrl: '' },
+    );
+    expect(fnOnly.items.map((it) => it.label)).toEqual(['fn/common', 'fn/pricing/discount']);
+
+    // Imported `.fn` alias. completion works offline too
+    const aliasComp = await completeFlowLang(
+      {
+        fileKind: 'flow',
+        apiSources,
+        fnSources,
+        flowSources,
+        flowSource: 'import pricing from "fn/pricing/discount"\npricing.',
+        prefix: 'pricing.',
+        line: 2,
+        col: 9,
+      },
+      { baseUrl: '' },
+    );
+    expect(aliasComp.items.some((it) => it.label === 'pricing.vip_price')).toBe(true);
+
+    // Live protocol forwarding sends api_sources, fn_sources, flow_sources, and module_config
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const liveFetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as { method: string; params: Record<string, unknown> };
+      capturedBodies.push(parsed);
+      return { ok: true, json: async () => ({ version: 'v1', ok: true, result: { items: [], steps: [] } }) };
+    });
+    const moduleConfig = { roots: { api: 'apis', fn: 'fns', flow: 'flows' } };
+    const liveOpts = { baseUrl: 'http://127.0.0.1:8093', fetchImpl: liveFetch as unknown as typeof fetch };
+
+    await completeFlowLang({ fileKind: 'flow', apiSources, fnSources, flowSources, moduleConfig, prefix: 'fn/' }, liveOpts);
+    await compileFlowLangSpec('apis/mall.api', apiSources['apis/mall.api'], 'flows/main.flow', 'flow main { return {} }', undefined, {
+      ...liveOpts,
+      apiSources,
+      fnSources,
+      flowSources,
+      moduleConfig,
+    });
+
+    expect((capturedBodies[0].params as Record<string, unknown>).fn_sources).toEqual(fnSources);
+    expect((capturedBodies[0].params as Record<string, unknown>).flow_sources).toEqual(flowSources);
+    expect((capturedBodies[0].params as Record<string, unknown>).module_config).toEqual(moduleConfig);
+    expect((capturedBodies[1].params as Record<string, unknown>).fn_sources).toEqual(fnSources);
+    expect((capturedBodies[1].params as Record<string, unknown>).module_config).toEqual(moduleConfig);
+  });
+});

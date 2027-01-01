@@ -27,21 +27,27 @@ type ideImportAPIReq struct {
 }
 
 type ideCompleteReq struct {
-	FileKind    string            `json:"file_kind"`
-	APISources  map[string]string `json:"api_sources"`
-	FlowSource  string            `json:"flow_source"`
-	EnvKeys     []string          `json:"env_keys"`
-	ExternFuncs []FuncManifest    `json:"extern_funcs,omitempty"`
-	Prefix      string            `json:"prefix"`
-	Line        int               `json:"line"`
-	Col         int               `json:"col"`
+	FileKind     string            `json:"file_kind"`
+	APISources   map[string]string `json:"api_sources"`
+	FnSources    map[string]string `json:"fn_sources,omitempty"`
+	FlowSources  map[string]string `json:"flow_sources,omitempty"`
+	ModuleConfig *ModuleConfig     `json:"module_config,omitempty"`
+	FlowSource   string            `json:"flow_source"`
+	EnvKeys      []string          `json:"env_keys"`
+	ExternFuncs  []FuncManifest    `json:"extern_funcs,omitempty"`
+	Prefix       string            `json:"prefix"`
+	Line         int               `json:"line"`
+	Col          int               `json:"col"`
 }
 
 type ideHoverReq struct {
-	Symbol      string            `json:"symbol"`
-	APISources  map[string]string `json:"api_sources"`
-	EnvKeys     []string          `json:"env_keys"`
-	ExternFuncs []FuncManifest    `json:"extern_funcs,omitempty"`
+	Symbol       string            `json:"symbol"`
+	APISources   map[string]string `json:"api_sources"`
+	FnSources    map[string]string `json:"fn_sources,omitempty"`
+	FlowSources  map[string]string `json:"flow_sources,omitempty"`
+	ModuleConfig *ModuleConfig     `json:"module_config,omitempty"`
+	EnvKeys      []string          `json:"env_keys"`
+	ExternFuncs  []FuncManifest    `json:"extern_funcs,omitempty"`
 }
 
 func handleIDEOpFlat(op string, raw []byte) []byte {
@@ -139,6 +145,11 @@ func handleIDEComplete(raw []byte) (map[string]any, []Diagnostic, string) {
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return nil, nil, "invalid complete request: " + err.Error()
 	}
+	if impPrefix, isImport := detectImportPathContext(req); isImport {
+		items := collectImportPathCompletions(req)
+		filtered := filterAndSortCompletions(items, impPrefix)
+		return map[string]any{"items": filtered}, nil, ""
+	}
 	prefix := strings.TrimSpace(req.Prefix)
 	if prefix == "" && req.Line > 0 && req.Col > 0 && req.FlowSource != "" {
 		prefix = extractPrefixAtPos(req.FlowSource, req.Line, req.Col)
@@ -210,12 +221,15 @@ func collectIDECompletions(req ideCompleteReq) []IDECompletionItem {
 	// 3) Core builtins + registered platform extern_funcs from func_registry
 	items = append(items, collectBuiltinCompletions(req.ExternFuncs)...)
 
-	// 4) Flow-local symbols
+	// 4) Imported module symbols (alias.<fn>, alias.<Type>, sub-flow aliases)
+	items = append(items, collectImportedModuleSymbolCompletions(req)...)
+
+	// 5) Flow-local symbols
 	if req.FlowSource != "" {
 		items = append(items, collectFlowLocalCompletions(req.FlowSource)...)
 	}
 
-	// 5) Keywords
+	// 6) Keywords
 	items = append(items, collectKeywordCompletions(kind)...)
 	return items
 }
@@ -283,6 +297,16 @@ func collectFlowLocalCompletions(flowSrc string) []IDECompletionItem {
 				InsertText: f.ID,
 			})
 		}
+		for _, st := range ff.Flow.Steps {
+			if st.Kind == "use" && st.Use != nil {
+				items = append(items, IDECompletionItem{
+					Label:      st.Use.ID,
+					Kind:       "variable",
+					Detail:     "use " + st.Use.SubflowRef,
+					InsertText: st.Use.ID,
+				})
+			}
+		}
 	}
 	return items
 }
@@ -291,13 +315,13 @@ func collectKeywordCompletions(fileKind string) []IDECompletionItem {
 	var kws []string
 	if fileKind == "api" {
 		kws = []string{
-			"connector", "endpoint", "type", "protocol", "effect", "method",
+			"import", "from", "connector", "endpoint", "type", "protocol", "effect", "method",
 			"path", "input", "output", "body", "pagination", "envelope",
 			"read", "write", "destructive", "string", "int", "decimal", "bool", "list", "map", "any",
 		}
 	} else {
 		kws = []string{
-			"import", "from", "type", "fn", "flow", "inputs", "fetch", "parallel",
+			"import", "from", "type", "fn", "flow", "inputs", "fetch", "use", "parallel",
 			"let", "view", "rules", "return", "output", "commit", "with", "when",
 			"on_error", "paginate", "for_each_batch", "transform", "where",
 			"attach", "attach_many", "on", "as", "derive", "select", "omit",

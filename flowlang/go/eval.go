@@ -12,13 +12,14 @@ type evalEnv struct {
 	rounding  RoundingMode
 	maxFnDep  int
 	fnDepth   int
-	builtins  BuiltinRegistry
-	funcs     map[string]FnDecl
-	fnTypes   map[string][]ParamTypeSpec
-	globals   map[string]Value // input, fetch, batch, fetch names, view names
-	locals    map[string]Value // fn parameter bindings
-	row       *Value           // active row map inside clause evaluation
-	win       *windowState     // active scan state inside window clause
+	builtins    BuiltinRegistry
+	funcs       map[string]FnDecl
+	fnTypes     map[string][]ParamTypeSpec
+	callTargets map[*CallExpr]string
+	globals     map[string]Value // input, fetch, batch, fetch names, view names
+	locals      map[string]Value // fn parameter bindings
+	row         *Value           // active row map inside clause evaluation
+	win         *windowState     // active scan state inside window clause
 }
 
 type ParamTypeSpec struct {
@@ -413,7 +414,13 @@ func (e *evalEnv) evalCall(c *CallExpr) (Value, error) {
 	if isWindowFuncName(c.Name) {
 		return e.evalWindowFunc(c, args)
 	}
-	if fn, ok := e.funcs[c.Name]; ok {
+	fnKey := c.Name
+	if e.callTargets != nil {
+		if target, ok := e.callTargets[c]; ok {
+			fnKey = target
+		}
+	}
+	if fn, ok := e.funcs[fnKey]; ok {
 		maxDepth := e.maxFnDep
 		if maxDepth <= 0 {
 			maxDepth = DefaultCheckPolicy().MaxFnCallDepth

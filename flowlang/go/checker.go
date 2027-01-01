@@ -19,6 +19,8 @@ type CheckedFlow struct {
 	fnParamTypes    map[string][]ParamTypeSpec
 	fnReturnTypes   map[string]*Type
 	fnTaintFlows    map[string][]bool // whether return depends on param[i] taint
+	callTargets     map[*CallExpr]string
+	usedSubflows    map[string]*loadedSubflow
 	outputType      *Type
 	usedEndpoints   map[string]*EndpointSpec
 	usedExternFuncs map[string]FuncManifest
@@ -37,25 +39,34 @@ type CheckedExpr struct {
 
 type flowChecker struct {
 	file            *FlowFile
+	modGraph        *loadedModuleGraph
+	activeFnMod     *fnModuleRecord
 	catalog         EndpointCatalog
 	policy          CheckPolicy
 	builtins        BuiltinRegistry
 	annotations     AnnotationRegistry
 	localTypes      map[string]*ObjectType
+	localFnNames    map[string]bool
+	fnOwnerMod      map[string]*fnModuleRecord
+	allFunctions    []FnDecl
 	funcs           map[string]FnDecl
 	fnParamTypes    map[string][]ParamTypeSpec
 	fnReturnTypes   map[string]*Type
 	fnTaintFlows    map[string][]bool
+	callTargets     map[*CallExpr]string
 	inputType       *ObjectType
 	fetchTypes      map[string]*Type
 	viewTypes       map[string]*Type
 	letTypes        map[string]*Type
+	useTypes        map[string]*Type
+	usedSubflows    map[string]*loadedSubflow
 	commitType      *Type
 	usedEndpoints   map[string]*EndpointSpec
 	usedExternFuncs map[string]FuncManifest
 	usedFeatures    map[string]bool
 	taintTraces     []TaintTrace
 	earlyReturns    []earlyReturnSpec
+	isSubflow       bool
 	diags           []Diagnostic
 }
 
@@ -66,6 +77,10 @@ type earlyReturnSpec struct {
 
 // CheckFlow performs complete zero-network syntax/semantic/type/security validation on file.
 func CheckFlow(file *FlowFile, opts CheckOptions) (*CheckedFlow, []Diagnostic) {
+	return checkFlowInternal(file, opts, nil, 0, false)
+}
+
+func checkFlowInternal(file *FlowFile, opts CheckOptions, visiting []string, subflowDepth int, isSubflow bool) (*CheckedFlow, []Diagnostic) {
 	if file == nil || file.Flow == nil {
 		return nil, []Diagnostic{newErrorDiag(CodeSyntaxUnexpected, Span{}, "missing flow declaration", "define a flow <name> { ... } block")}
 	}
@@ -74,8 +89,8 @@ func CheckFlow(file *FlowFile, opts CheckOptions) (*CheckedFlow, []Diagnostic) {
 		return nil, []Diagnostic{newErrorDiag(CodePolicyInvalid, file.Flow.Span, err.Error(), "")}
 	}
 	annReg := compositeAnnotationRegistry{primary: opts.Annotations, fallback: DefaultAnnotations()}
-	cat, resolvedFile, impDiags := loadImportedSources(file, opts.Catalog, opts.SourceLoader, annReg)
-	fc := newFlowChecker(resolvedFile, cat, policy, opts.Builtins, annReg, impDiags)
+	modGraph, impDiags := loadModuleGraph(file, opts, policy, annReg, visiting, subflowDepth)
+	fc := newFlowChecker(file, modGraph, policy, opts.Builtins, annReg, impDiags, isSubflow)
 
 	fc.checkASTBudget()
 	fc.checkLocalTypes()
@@ -83,34 +98,45 @@ func CheckFlow(file *FlowFile, opts CheckOptions) (*CheckedFlow, []Diagnostic) {
 	fc.checkFlowAnnotationsAndDocs()
 	fc.checkInputs()
 
-	if _, cycle := buildFetchDAGStages(resolvedFile.Flow.Fetches); len(cycle) > 0 {
-		fc.diags = append(fc.diags, newErrorDiag(CodeCycleDAG, resolvedFile.Flow.Span, fmt.Sprintf("cyclic dependency among fetch nodes: %s", strings.Join(cycle, " -> ")), "break the circular fetch dependency"))
+	if _, cycle := buildFetchDAGStages(file.Flow.Fetches); len(cycle) > 0 {
+		fc.diags = append(fc.diags, newErrorDiag(CodeCycleDAG, file.Flow.Span, fmt.Sprintf("cyclic dependency among fetch nodes: %s", strings.Join(cycle, " -> ")), "break the circular fetch dependency"))
 		return nil, fc.diags
 	}
-	steps := normalizeFlowSteps(resolvedFile.Flow)
+	steps := normalizeFlowSteps(file.Flow)
 	stages := buildExplicitFetchStages(steps)
 	outType := fc.checkFlowBody(steps, stages)
 	return fc.buildCheckedFlow(stages, outType), fc.diags
 }
 
-func newFlowChecker(file *FlowFile, cat EndpointCatalog, policy CheckPolicy, builtins BuiltinRegistry, annReg AnnotationRegistry, impDiags []Diagnostic) *flowChecker {
+func newFlowChecker(file *FlowFile, modGraph *loadedModuleGraph, policy CheckPolicy, builtins BuiltinRegistry, annReg AnnotationRegistry, impDiags []Diagnostic, isSubflow bool) *flowChecker {
+	var cat EndpointCatalog = NewMemoryCatalog()
+	if modGraph != nil && modGraph.catalog != nil {
+		cat = modGraph.catalog
+	}
 	return &flowChecker{
 		file:            file,
+		modGraph:        modGraph,
 		catalog:         cat,
 		policy:          policy,
 		builtins:        compositeBuiltinRegistry{primary: builtins, fallback: DefaultBuiltins()},
 		annotations:     annReg,
 		localTypes:      make(map[string]*ObjectType),
+		localFnNames:    make(map[string]bool, len(file.Functions)),
+		fnOwnerMod:      make(map[string]*fnModuleRecord),
 		funcs:           make(map[string]FnDecl, len(file.Functions)),
 		fnParamTypes:    make(map[string][]ParamTypeSpec, len(file.Functions)),
 		fnReturnTypes:   make(map[string]*Type, len(file.Functions)),
 		fnTaintFlows:    make(map[string][]bool, len(file.Functions)),
+		callTargets:     make(map[*CallExpr]string),
 		fetchTypes:      make(map[string]*Type),
 		viewTypes:       make(map[string]*Type),
 		letTypes:        make(map[string]*Type),
+		useTypes:        make(map[string]*Type),
+		usedSubflows:    make(map[string]*loadedSubflow),
 		usedEndpoints:   make(map[string]*EndpointSpec),
 		usedExternFuncs: make(map[string]FuncManifest),
 		usedFeatures:    make(map[string]bool),
+		isSubflow:       isSubflow,
 		diags:           impDiags,
 	}
 }
@@ -135,7 +161,9 @@ func (fc *flowChecker) checkFlowBody(steps []FlowStep, stages [][]FetchDecl) *Ty
 		outType = fc.checkOutput(fc.file.Flow.Output)
 	}
 	fc.checkWorstCaseBudget(stages)
-	fc.auditOutputSensitivity(outType, fc.file.Flow.Span)
+	if !fc.isSubflow {
+		fc.auditOutputSensitivity(outType, fc.file.Flow.Span)
+	}
 	outType = fc.unifyEarlyReturns(outType)
 	return outType
 }
@@ -147,8 +175,14 @@ func (fc *flowChecker) buildCheckedFlow(stages [][]FetchDecl, outType *Type) *Ch
 			dynWarns = append(dynWarns, d)
 		}
 	}
+	resolvedFile := fc.file
+	if len(fc.allFunctions) != len(fc.file.Functions) {
+		cp := *fc.file
+		cp.Functions = append([]FnDecl(nil), fc.allFunctions...)
+		resolvedFile = &cp
+	}
 	return &CheckedFlow{
-		file:            fc.file,
+		file:            resolvedFile,
 		catalog:         fc.catalog,
 		policy:          fc.policy,
 		annotations:     fc.annotations,
@@ -159,6 +193,8 @@ func (fc *flowChecker) buildCheckedFlow(stages [][]FetchDecl, outType *Type) *Ch
 		fnParamTypes:    fc.fnParamTypes,
 		fnReturnTypes:   fc.fnReturnTypes,
 		fnTaintFlows:    fc.fnTaintFlows,
+		callTargets:     fc.callTargets,
+		usedSubflows:    fc.usedSubflows,
 		outputType:      outType,
 		usedEndpoints:   fc.usedEndpoints,
 		usedExternFuncs: fc.usedExternFuncs,
@@ -203,74 +239,6 @@ func CheckExpr(expr Expr, env StaticEnv, expected *Type, opts ExprCheckOptions) 
 	return &CheckedExpr{expr: expr, env: env, outType: outType, policy: policy}, fc.diags
 }
 
-func loadImportedSources(file *FlowFile, base EndpointCatalog, loader SourceLoader, annReg AnnotationRegistry) (EndpointCatalog, *FlowFile, []Diagnostic) {
-	var diags []Diagnostic
-	var apiFiles []*APIFile
-	var importedTypes []TypeDecl
-	var importedFuncs []FnDecl
-	seenPaths := make(map[string]bool)
-	for _, imp := range file.Imports {
-		clean, err := sanitizeImportPath(imp.Path)
-		if err != nil {
-			diags = append(diags, newErrorDiag(CodeImportInvalid, imp.Span, err.Error(), "use a relative path without '..'"))
-			continue
-		}
-		if seenPaths[clean] {
-			continue
-		}
-		seenPaths[clean] = true
-		if loader == nil {
-			if base != nil && !strings.HasSuffix(clean, ".fn") {
-				continue
-			}
-			diags = append(diags, newErrorDiag(CodeImportInvalid, imp.Span, fmt.Sprintf("cannot resolve import %q without SourceLoader", imp.Path), "configure CheckOptions.SourceLoader or pre-build CheckOptions.Catalog"))
-			continue
-		}
-		fname, src, err := loader.Load(clean)
-		if err != nil {
-			diags = append(diags, newErrorDiag(CodeImportInvalid, imp.Span, err.Error(), ""))
-			continue
-		}
-		if strings.HasSuffix(clean, ".fn") {
-			lib, pDiags := ParseFnLib(fname, src)
-			diags = append(diags, pDiags...)
-			if lib != nil {
-				importedTypes = append(importedTypes, lib.Types...)
-				importedFuncs = append(importedFuncs, lib.Functions...)
-			}
-			continue
-		}
-		af, pDiags := ParseAPI(fname, src)
-		diags = append(diags, pDiags...)
-		if af != nil {
-			apiFiles = append(apiFiles, af)
-		}
-	}
-	resolved := mergeImportedFnLib(file, importedTypes, importedFuncs)
-	if len(apiFiles) == 0 {
-		if base != nil {
-			return base, resolved, diags
-		}
-		return NewMemoryCatalog(), resolved, diags
-	}
-	built, bDiags := BuildCatalogWithAnnotations(annReg, apiFiles...)
-	diags = append(diags, bDiags...)
-	if base != nil {
-		return compositeCatalog{primary: built, fallback: base}, resolved, diags
-	}
-	return built, resolved, diags
-}
-
-func mergeImportedFnLib(file *FlowFile, types []TypeDecl, funcs []FnDecl) *FlowFile {
-	if len(types) == 0 && len(funcs) == 0 {
-		return file
-	}
-	cp := *file
-	cp.Types = append(append([]TypeDecl(nil), types...), file.Types...)
-	cp.Functions = append(append([]FnDecl(nil), funcs...), file.Functions...)
-	return &cp
-}
-
 func (fc *flowChecker) checkASTBudget() {
 	totalNodes := 0
 	maxDep := 0
@@ -279,6 +247,16 @@ func (fc *flowChecker) checkASTBudget() {
 		totalNodes += n
 		if d > maxDep {
 			maxDep = d
+		}
+	}
+	if fc.modGraph != nil {
+		for _, fm := range fc.modGraph.fnOrder {
+			if fm.lib == nil {
+				continue
+			}
+			for _, fn := range fm.lib.Functions {
+				visit(fn.Body)
+			}
 		}
 	}
 	for _, fn := range fc.file.Functions {
@@ -310,6 +288,10 @@ func (fc *flowChecker) checkASTBudget() {
 		if st.Kind == "return" && st.Return != nil {
 			visit(st.Return.When)
 			visit(st.Return.Value)
+		}
+		if st.Kind == "use" && st.Use != nil {
+			visit(st.Use.When)
+			visit(st.Use.With)
 		}
 	}
 	for _, r := range fl.Rules {
@@ -351,43 +333,72 @@ func (fc *flowChecker) combinedCatalog() EndpointCatalog {
 	if len(fc.localTypes) == 0 {
 		return fc.catalog
 	}
+	if fc.modGraph != nil {
+		return &scopedCatalog{
+			ownTypes: fc.localTypes,
+			bindings: fc.modGraph.bindings,
+			fallback: fc.catalog,
+		}
+	}
 	local := &MemoryCatalog{Types: fc.localTypes}
 	return compositeCatalog{primary: local, fallback: fc.catalog}
 }
 
+func (fc *flowChecker) registerFnSignature(fn FnDecl, canon string, owner *fnModuleRecord, cat EndpointCatalog) {
+	fc.funcs[canon] = fn
+	fc.fnOwnerMod[canon] = owner
+	fc.allFunctions = append(fc.allFunctions, fn)
+	fc.diags = append(fc.diags, validateAnnotations(fn.Annotations, AnnTargetFn, nil, fc.annotations)...)
+	params := make([]ParamTypeSpec, len(fn.Params))
+	for i, pm := range fn.Params {
+		pt, d := resolveTypeRef(pm.Type, cat, fc.annotations)
+		fc.diags = append(fc.diags, d...)
+		if pm.Optional {
+			pt = pt.AsNullable()
+		}
+		params[i] = ParamTypeSpec{Name: pm.Name, Type: pt}
+	}
+	ret, d := resolveTypeRef(fn.ReturnType, cat, fc.annotations)
+	fc.diags = append(fc.diags, d...)
+	fc.fnParamTypes[canon] = params
+	fc.fnReturnTypes[canon] = ret
+}
+
 func (fc *flowChecker) checkFunctions() {
-	cat := fc.combinedCatalog()
+	if fc.modGraph != nil {
+		for _, fm := range fc.modGraph.fnOrder {
+			if fm.lib == nil {
+				continue
+			}
+			modCat := &scopedCatalog{ownTypes: fm.types, bindings: fm.bindings}
+			for _, fn := range fm.lib.Functions {
+				canon := fm.canonName[fn.Name]
+				if _, exists := fc.funcs[canon]; exists {
+					continue
+				}
+				fc.registerFnSignature(fm.funcs[fn.Name], canon, fm, modCat)
+			}
+		}
+	}
+	rootCat := fc.combinedCatalog()
 	for _, fn := range fc.file.Functions {
-		if _, dup := fc.funcs[fn.Name]; dup {
+		if fc.localFnNames[fn.Name] {
 			fc.diags = append(fc.diags, newErrorDiag(CodeSymbolDuplicate, fn.Span, fmt.Sprintf("duplicate function %q", fn.Name), ""))
 			continue
 		}
-		fc.funcs[fn.Name] = fn
-		fc.diags = append(fc.diags, validateAnnotations(fn.Annotations, AnnTargetFn, nil, fc.annotations)...)
-		params := make([]ParamTypeSpec, len(fn.Params))
-		for i, pm := range fn.Params {
-			pt, d := resolveTypeRef(pm.Type, cat, fc.annotations)
-			fc.diags = append(fc.diags, d...)
-			if pm.Optional {
-				pt = pt.AsNullable()
-			}
-			params[i] = ParamTypeSpec{Name: pm.Name, Type: pt}
-		}
-		ret, d := resolveTypeRef(fn.ReturnType, cat, fc.annotations)
-		fc.diags = append(fc.diags, d...)
-		fc.fnParamTypes[fn.Name] = params
-		fc.fnReturnTypes[fn.Name] = ret
+		fc.localFnNames[fn.Name] = true
+		fc.registerFnSignature(fn, fn.Name, nil, rootCat)
 	}
 	fc.checkFnCyclesAndDepth()
-	for _, fn := range fc.file.Functions {
+	for _, fn := range fc.allFunctions {
+		fc.activeFnMod = fc.fnOwnerMod[fn.Name]
 		envMap := make(StaticEnv, len(fn.Params))
 		taintFlags := make([]bool, len(fn.Params))
 		for i, sp := range fc.fnParamTypes[fn.Name] {
 			envMap[sp.Name] = sp.Type.Clone()
-			taintFlags[i] = true // conservative: pure fn propagates param taint unless cleared by mask*
+			taintFlags[i] = true
 		}
 		bodyType := fc.inferExpr(fn.Body, newExprScope(envMap, nil, nil))
-		// Check if body explicitly clears taint via top-level mask*
 		if call, ok := fn.Body.(*CallExpr); ok {
 			if bf, okB := fc.builtins.Lookup(call.Name); okB && bf.ClearsTaint {
 				for i := range taintFlags {
@@ -404,19 +415,23 @@ func (fc *flowChecker) checkFunctions() {
 			fc.diags = append(fc.diags, newErrorDiag(CodeTypeMismatch, fn.Body.GetSpan(), fmt.Sprintf("fn %s body returns %s, declared %s", fn.Name, bodyType.String(), ret.String()), ""))
 		}
 	}
+	fc.activeFnMod = nil
 }
 
 func (fc *flowChecker) checkFnCyclesAndDepth() {
 	adj := make(map[string][]string, len(fc.funcs))
-	for name, fn := range fc.funcs {
+	for canon, fn := range fc.funcs {
+		owner := fc.fnOwnerMod[canon]
 		var callees []string
 		collectCallNames(fn.Body, func(c string) {
-			if _, ok := fc.funcs[c]; ok {
-				callees = append(callees, c)
+			if target, ok, _ := fc.resolveFnTarget(owner, c, fn.Span); ok {
+				if _, exists := fc.funcs[target]; exists {
+					callees = append(callees, target)
+				}
 			}
 		})
 		sort.Strings(callees)
-		adj[name] = callees
+		adj[canon] = callees
 	}
 	state := make(map[string]int) // 0=unvisited, 1=visiting, 2=done
 	memoDepth := make(map[string]int)
@@ -444,7 +459,7 @@ func (fc *flowChecker) checkFnCyclesAndDepth() {
 		}
 		return best
 	}
-	for _, fn := range fc.file.Functions {
+	for _, fn := range fc.allFunctions {
 		dfs(fn.Name)
 	}
 }

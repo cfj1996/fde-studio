@@ -6,6 +6,7 @@ import "fmt"
 type CheckOptions struct {
 	Catalog      EndpointCatalog
 	SourceLoader SourceLoader
+	ModuleConfig *ModuleConfig
 	Policy       *CheckPolicy
 	Builtins     BuiltinRegistry
 	Annotations  AnnotationRegistry
@@ -28,6 +29,8 @@ type CompiledFlow struct {
 	policy       CheckPolicy
 	stages       [][]FetchDecl
 	fnParamTypes map[string][]ParamTypeSpec
+	callTargets  map[*CallExpr]string
+	subflows     map[string]*CompiledFlow
 	plan         *ExecutionPlan
 	irJSON       []byte
 	digest       string
@@ -121,6 +124,8 @@ func CompileFlow(filename, src string, opts CheckOptions) (*CompiledFlow, []Diag
 		policy:       checked.policy,
 		stages:       checked.stages,
 		fnParamTypes: checked.fnParamTypes,
+		callTargets:  checked.callTargets,
+		subflows:     checked.compiledSubflows(),
 		plan:         plan,
 		irJSON:       irBytes,
 		digest:       digest,

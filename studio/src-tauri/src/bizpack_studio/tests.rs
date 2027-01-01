@@ -31,16 +31,43 @@ fn s1_minimal_create_generates_six_layer_skeleton_without_env_or_secrets() {
     assert_eq!(summary.name, "KP Mall");
     assert_eq!(summary.version, "0.1.0");
     assert!(pack_dir.join("pack.yaml").is_file());
-    for layer in ["shared", "requests", "objects", "operations", "ui", "evidence", "tests"] {
+    for layer in ["apis", "fns", "flows", "objects", "operations", "ui", "evidence", "tests"] {
         assert!(pack_dir.join(layer).is_dir(), "missing layer dir {layer}");
     }
+    assert!(!pack_dir.join("shared").exists(), "legacy shared/ must not be scaffolded");
+    assert!(!pack_dir.join("requests").exists(), "legacy requests/ must not be scaffolded");
 
     let yaml = fs::read_to_string(pack_dir.join("pack.yaml")).expect("read pack.yaml");
     assert!(yaml.contains("apiVersion: bizpack.fde.dev/v0.2"));
+    assert!(yaml.contains("flowlang:"));
+    assert!(yaml.contains("api: apis"));
+    assert!(yaml.contains("fn: fns"));
+    assert!(yaml.contains("flow: flows"));
     assert!(!yaml.contains("baseUrl"));
     assert!(!yaml.contains("base_url"));
     assert!(!yaml.contains("Bearer"));
     assert!(!pack_dir.join(".fde-local.json").exists());
+
+    // Starter FlowLang files exist and contain valid minimal declarations
+    let main_api = fs::read_to_string(pack_dir.join("apis/main.api")).expect("read apis/main.api");
+    assert!(main_api.contains("connector main_api"));
+    assert!(main_api.contains("type Item"));
+    assert!(main_api.contains("endpoint main.items.list"));
+    assert!(main_api.contains("effect: read"));
+
+    let common_fn = fs::read_to_string(pack_dir.join("fns/common.fn")).expect("read fns/common.fn");
+    assert!(common_fn.contains("fn format_label("));
+
+    let main_flow = fs::read_to_string(pack_dir.join("flows/main.flow")).expect("read flows/main.flow");
+    assert!(main_flow.contains("import main from \"api/main\""));
+    assert!(main_flow.contains("import common from \"fn/common\""));
+    assert!(main_flow.contains("flow main"));
+
+    // Workspace loader stays backward-compatible when legacy requests/ directory is absent
+    let vault = LocalSecretVault::with_dir(root.join("vault"));
+    let ws = load_bizpack_workspace(&pack_dir, &vault).expect("load modern workspace");
+    assert!(ws.requests.is_empty());
+
     assert_no_env_or_secrets_in_pack_dir(&pack_dir).expect("pack_dir must be clean");
 
     let _ = fs::remove_dir_all(&root);
@@ -778,58 +805,115 @@ fn ui_section_and_ui_view_roundtrip_and_secret_guard() {
 #[test]
 fn s_flowlang_files_list_save_and_guards() {
     let root = make_temp_dir("flowlang-files");
+
+    // 1. Listing a bare pack_dir returns empty arrays and creates NO apis/, fns/, or flows/ dirs
+    let bare_dir = root.join("bare-pack");
+    fs::create_dir_all(&bare_dir).expect("create bare dir");
+    let empty: FlowLangFilesListing =
+        bizpack_list_flowlang_files(bare_dir.to_string_lossy().into_owned()).expect("list bare");
+    assert!(empty.apis.is_empty());
+    assert!(empty.fns.is_empty());
+    assert!(empty.flows.is_empty());
+    assert!(!bare_dir.join("apis").exists());
+    assert!(!bare_dir.join("fns").exists());
+    assert!(!bare_dir.join("flows").exists());
+
+    // 2. Scaffolded project includes starter files across apis/, fns/, flows/
     let pack_dir = root.join("mall-pack");
     create_bizpack_project("Mall FlowLang", &pack_dir).expect("create pack");
+    let pack_dir_str = pack_dir.to_string_lossy().into_owned();
+    let initial = bizpack_list_flowlang_files(pack_dir_str.clone()).expect("list starter");
+    assert_eq!(initial.apis.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["apis/main.api"]);
+    assert_eq!(initial.fns.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["fns/common.fn"]);
+    assert_eq!(initial.flows.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["flows/main.flow"]);
 
-    // Listing empty pack_dir returns empty arrays and creates NO apis/ or flows/ dirs
-    let empty = bizpack_list_flowlang_files(pack_dir.to_string_lossy().into_owned())
-        .expect("list empty");
-    assert!(empty.apis.is_empty());
-    assert!(empty.flows.is_empty());
-    assert!(!pack_dir.join("apis").exists());
-    assert!(!pack_dir.join("flows").exists());
+    // 3. Recursive save & list across nested subfolders for all 3 roots (plus depth-4 boundary)
+    let api_src = "connector order_svc { protocol: http }\ntype Order { id: string }\n";
+    let fn_src = "fn calc_discount(fen: int, rate: decimal) -> decimal = decimal(fen) * rate\n";
+    let flow_src = "import order_api from \"api/order/core\"\nimport pricing from \"fn/pricing/discount\"\nflow order_enrich { output { ok: true } }\n";
+    let edge4_src = "connector deep4 { protocol: http }\n";
 
-    // Saving valid .api and .flow files succeeds atomically
-    let api_src = "connector mall_erp { protocol: http }\ntype Order { id: string }\n";
-    let flow_src = "import mall from \"./mall.api\"\nflow orders { output { ok: true } }\n";
     let saved_api = bizpack_save_flowlang_file(
-        pack_dir.to_string_lossy().into_owned(),
-        "apis/mall.api".into(),
+        pack_dir_str.clone(),
+        "apis/order/core.api".into(),
         api_src.into(),
     )
-    .expect("save apis/mall.api");
-    assert_eq!(saved_api.path, "apis/mall.api");
+    .expect("save apis/order/core.api");
+    assert_eq!(saved_api.path, "apis/order/core.api");
+
+    let saved_fn = bizpack_save_flowlang_file(
+        pack_dir_str.clone(),
+        "fns/pricing/discount.fn".into(),
+        fn_src.into(),
+    )
+    .expect("save fns/pricing/discount.fn");
+    assert_eq!(saved_fn.path, "fns/pricing/discount.fn");
+
     let saved_flow = bizpack_save_flowlang_file(
-        pack_dir.to_string_lossy().into_owned(),
-        "flows/orders.flow".into(),
+        pack_dir_str.clone(),
+        "flows/sub/order_enrich.flow".into(),
         flow_src.into(),
     )
-    .expect("save flows/orders.flow");
-    assert_eq!(saved_flow.path, "flows/orders.flow");
+    .expect("save flows/sub/order_enrich.flow");
+    assert_eq!(saved_flow.path, "flows/sub/order_enrich.flow");
 
-    let snap = bizpack_list_flowlang_files(pack_dir.to_string_lossy().into_owned())
-        .expect("list saved");
-    assert_eq!(snap.apis.len(), 1);
-    assert_eq!(snap.apis[0].path, "apis/mall.api");
-    assert_eq!(snap.apis[0].content, api_src);
-    assert_eq!(snap.flows.len(), 1);
-    assert_eq!(snap.flows[0].path, "flows/orders.flow");
-    assert_eq!(snap.flows[0].content, flow_src);
+    let saved_depth4 = bizpack_save_flowlang_file(
+        pack_dir_str.clone(),
+        "apis/a/b/c/edge4.api".into(),
+        edge4_src.into(),
+    )
+    .expect("save depth-4 file apis/a/b/c/edge4.api");
+    assert_eq!(saved_depth4.path, "apis/a/b/c/edge4.api");
 
-    // Path traversal, wrong prefix/ext, hidden files rejected
+    let snap = bizpack_list_flowlang_files(pack_dir_str.clone()).expect("list nested");
+    assert_eq!(
+        snap.apis.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+        vec!["apis/a/b/c/edge4.api", "apis/main.api", "apis/order/core.api"]
+    );
+    assert_eq!(
+        snap.apis.iter().find(|f| f.path == "apis/order/core.api").unwrap().content,
+        api_src
+    );
+    assert_eq!(
+        snap.fns.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+        vec!["fns/common.fn", "fns/pricing/discount.fn"]
+    );
+    assert_eq!(
+        snap.fns.iter().find(|f| f.path == "fns/pricing/discount.fn").unwrap().content,
+        fn_src
+    );
+    assert_eq!(
+        snap.flows.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+        vec!["flows/main.flow", "flows/sub/order_enrich.flow"]
+    );
+    assert_eq!(
+        snap.flows.iter().find(|f| f.path == "flows/sub/order_enrich.flow").unwrap().content,
+        flow_src
+    );
+
+    // 4. Depth > 4, path traversal (..), wrong prefix/ext, hidden segments rejected on save
     for bad_path in [
+        "apis/a/b/c/d/too_deep.api",
+        "fns/a/b/c/d/too_deep.fn",
+        "flows/a/b/c/d/too_deep.flow",
         "../evil.api",
         "apis/../evil.api",
+        "fns/../evil.fn",
+        "flows/sub/../../evil.flow",
         "apis/bad.txt",
+        "apis/bad.fn",
+        "fns/bad.api",
         "flows/bad.api",
         "objects/prod.yaml",
         "apis/.api",
+        "fns/.fn",
         "apis/.hidden.api",
+        "fns/.hidden/discount.fn",
         "/etc/passwd.api",
     ] {
         assert!(
             bizpack_save_flowlang_file(
-                pack_dir.to_string_lossy().into_owned(),
+                pack_dir_str.clone(),
                 bad_path.into(),
                 "connector x { protocol: http }\n".into(),
             )
@@ -838,7 +922,7 @@ fn s_flowlang_files_list_save_and_guards() {
         );
     }
 
-    // Secret / base_url literals rejected and not written to disk
+    // 5. Secret / base_url literals rejected and never written to disk
     for bad_content in [
         "base_url: https://prod.corp.com\n",
         "// Bearer eyJhbGciOiJIUzI1NiJ9.abcdef\n",
@@ -846,15 +930,55 @@ fn s_flowlang_files_list_save_and_guards() {
     ] {
         assert!(
             bizpack_save_flowlang_file(
-                pack_dir.to_string_lossy().into_owned(),
-                "apis/secret.api".into(),
+                pack_dir_str.clone(),
+                "fns/pricing/secret.fn".into(),
                 bad_content.into(),
             )
             .is_err(),
             "expected secret content to be rejected"
         );
     }
-    assert!(!pack_dir.join("apis/secret.api").exists());
+    assert!(!pack_dir.join("fns/pricing/secret.fn").exists());
+
+    // 6. Listing rejects depth > 4 files on disk and hidden segments on disk
+    let deep_pack = root.join("deep-pack");
+    fs::create_dir_all(deep_pack.join("apis/a/b/c/d")).expect("create depth-5 dir");
+    fs::write(deep_pack.join("apis/a/b/c/d/too_deep.api"), "connector x { protocol: http }\n")
+        .expect("write depth-5 file");
+    let deep_err = bizpack_list_flowlang_files(deep_pack.to_string_lossy().into_owned())
+        .expect_err("depth > 4 must be rejected during listing");
+    assert!(deep_err.contains("maximum depth"), "unexpected depth err: {deep_err}");
+
+    let hidden_pack = root.join("hidden-pack");
+    fs::create_dir_all(hidden_pack.join("fns/.secret")).expect("create hidden dir");
+    fs::write(hidden_pack.join("fns/.secret/x.fn"), "fn x() -> int = 1\n").unwrap();
+    assert!(
+        bizpack_list_flowlang_files(hidden_pack.to_string_lossy().into_owned()).is_err(),
+        "hidden subfolder must be rejected during listing"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let sym_pack = root.join("sym-pack");
+        fs::create_dir_all(sym_pack.join("flows")).unwrap();
+        let outside = root.join("outside.flow");
+        fs::write(&outside, "flow evil { output { ok: true } }\n").unwrap();
+        symlink(&outside, sym_pack.join("flows/link.flow")).unwrap();
+        assert!(
+            bizpack_list_flowlang_files(sym_pack.to_string_lossy().into_owned()).is_err(),
+            "symlink must be rejected during listing"
+        );
+        assert!(
+            bizpack_save_flowlang_file(
+                sym_pack.to_string_lossy().into_owned(),
+                "flows/link.flow".into(),
+                "flow ok { output { ok: true } }\n".into(),
+            )
+            .is_err(),
+            "overwriting symlink must be rejected"
+        );
+    }
 
     let _ = fs::remove_dir_all(&root);
 }

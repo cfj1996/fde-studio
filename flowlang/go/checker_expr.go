@@ -307,20 +307,27 @@ func (fc *flowChecker) inferCall(c *CallExpr, scope *exprScope) *Type {
 	if isWindowFuncName(c.Name) {
 		return fc.inferWindowFunc(c, argTypes, scope)
 	}
-	if fn, ok := fc.funcs[c.Name]; ok {
+	if canon, ok, diag := fc.resolveCallFn(c); diag != nil {
+		fc.diags = append(fc.diags, *diag)
+		return AnyType()
+	} else if ok {
+		if fc.callTargets != nil {
+			fc.callTargets[c] = canon
+		}
+		fn := fc.funcs[canon]
 		fc.usedFeatures["fn."+c.Name] = true
 		for _, ann := range fn.Annotations {
 			if ann.Name == "deprecated" {
 				fc.diags = append(fc.diags, newWarnDiag(CodeWarnDeprecated, c.Span, fmt.Sprintf("function %q is deprecated", c.Name), ""))
 			}
 		}
-		params := fc.fnParamTypes[c.Name]
+		params := fc.fnParamTypes[canon]
 		if len(argTypes) != len(params) {
 			fc.diags = append(fc.diags, newErrorDiag(CodeTypeMismatch, c.Span, fmt.Sprintf("fn %s expects %d args, got %d", c.Name, len(params), len(argTypes)), ""))
-			return fc.fnReturnTypes[c.Name].Clone()
+			return fc.fnReturnTypes[canon].Clone()
 		}
 		outSens := SensPublic
-		flows := fc.fnTaintFlows[c.Name]
+		flows := fc.fnTaintFlows[canon]
 		for i, sp := range params {
 			switch CheckAssignable(argTypes[i], sp.Type) {
 			case AssignNullableViolation:
@@ -334,7 +341,7 @@ func (fc *flowChecker) inferCall(c *CallExpr, scope *exprScope) *Type {
 				outSens = MaxSensitivity(outSens, argTypes[i].Sensitivity)
 			}
 		}
-		return fc.fnReturnTypes[c.Name].Clone().WithSensitivity(outSens)
+		return fc.fnReturnTypes[canon].Clone().WithSensitivity(outSens)
 	}
 	if bf, ok := fc.builtins.Lookup(c.Name); ok {
 		fc.usedFeatures["builtin."+c.Name] = true

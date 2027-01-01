@@ -91,6 +91,10 @@ func (fc *flowChecker) checkOrderedSteps(steps []FlowStep) {
 			if st.Return != nil {
 				fc.checkReturnStep(*st.Return)
 			}
+		case "use":
+			if st.Use != nil {
+				fc.checkUse(*st.Use)
+			}
 		}
 	}
 }
@@ -185,7 +189,9 @@ func (fc *flowChecker) checkReturnStep(ret ReturnStep) {
 	fc.requireBool(ret.When.GetSpan(), condT, "return.when")
 	valScope := scope.withNarrowed(extractNonNullWhenTrue(ret.When))
 	valT := fc.inferExpr(ret.Value, valScope)
-	fc.auditOutputSensitivity(valT, ret.Span)
+	if !fc.isSubflow {
+		fc.auditOutputSensitivity(valT, ret.Span)
+	}
 	fc.earlyReturns = append(fc.earlyReturns, earlyReturnSpec{typ: valT, span: ret.Span})
 	fc.narrowFlowVars(extractNonNullWhenFalse(ret.When))
 }
@@ -200,6 +206,9 @@ func (fc *flowChecker) narrowFlowVars(paths []string) {
 		}
 		if t, ok := fc.viewTypes[p]; ok && t != nil && t.Nullable {
 			fc.viewTypes[p] = t.AsNonNull()
+		}
+		if t, ok := fc.useTypes[p]; ok && t != nil && t.Nullable {
+			fc.useTypes[p] = t.AsNonNull()
 		}
 	}
 }
@@ -339,6 +348,9 @@ func (fc *flowChecker) isFlowSymbolTaken(id string) bool {
 		return true
 	}
 	if _, ok := fc.letTypes[id]; ok {
+		return true
+	}
+	if _, ok := fc.useTypes[id]; ok {
 		return true
 	}
 	return false

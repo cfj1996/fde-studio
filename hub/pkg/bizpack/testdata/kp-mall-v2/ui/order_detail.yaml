@@ -1,0 +1,6 @@
+apiVersion: bizpack.fde.dev/v0.2
+kind: ui_section
+id: mall.ui.order_detail_section
+for_operation: mall.order.detail_quote
+extends: auto
+preferred_surface: side_panel

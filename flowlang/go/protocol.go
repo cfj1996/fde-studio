@@ -30,11 +30,16 @@ type protoParseParams struct {
 }
 
 type protoFlowParams struct {
-	Filename    string            `json:"filename"`
-	Src         string            `json:"src"`
-	Files       map[string]string `json:"files,omitempty"`
-	Policy      json.RawMessage   `json:"policy,omitempty"`
-	ExternFuncs []FuncManifest    `json:"extern_funcs,omitempty"`
+	Filename     string            `json:"filename"`
+	Src          string            `json:"src"`
+	FlowSource   string            `json:"flow_source,omitempty"`
+	Files        map[string]string `json:"files,omitempty"`
+	APISources   map[string]string `json:"api_sources,omitempty"`
+	FnSources    map[string]string `json:"fn_sources,omitempty"`
+	FlowSources  map[string]string `json:"flow_sources,omitempty"`
+	ModuleConfig *ModuleConfig     `json:"module_config,omitempty"`
+	Policy       json.RawMessage   `json:"policy,omitempty"`
+	ExternFuncs  []FuncManifest    `json:"extern_funcs,omitempty"`
 }
 
 type protoEvalParams struct {
@@ -81,7 +86,7 @@ func HandleProtocolJSON(reqJSON []byte) []byte {
 		return handleProtoParseAPI(probe.Params)
 	case "parse_flow":
 		return handleProtoParseFlow(probe.Params)
-	case "check_flow":
+	case "check", "check_flow":
 		return handleProtoCheckOrPlan(probe.Params, false, false)
 	case "plan":
 		return handleProtoCheckOrPlan(probe.Params, true, false)
@@ -137,9 +142,9 @@ func handleProtoCheckOrPlan(raw json.RawMessage, withPlan, withIR bool) []byte {
 	if err != nil {
 		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Error: err.Error()})
 	}
-	opts := CheckOptions{Policy: pol}
-	if len(p.Files) > 0 {
-		opts.SourceLoader = MapSourceLoader{Files: p.Files}
+	opts := CheckOptions{Policy: pol, ModuleConfig: p.ModuleConfig}
+	if merged := mergeSourceMaps(p.Files, p.APISources, p.FnSources, p.FlowSources); len(merged) > 0 {
+		opts.SourceLoader = MapSourceLoader{Files: merged}
 	}
 	if len(p.ExternFuncs) > 0 {
 		reg, err := NewManifestOnlyRegistry(p.ExternFuncs)
@@ -148,7 +153,11 @@ func handleProtoCheckOrPlan(raw json.RawMessage, withPlan, withIR bool) []byte {
 		}
 		opts.Builtins = reg
 	}
-	compiled, diags := CompileFlow(p.Filename, p.Src, opts)
+	src := p.Src
+	if src == "" {
+		src = p.FlowSource
+	}
+	compiled, diags := CompileFlow(p.Filename, src, opts)
 	if HasErrors(diags) || compiled == nil {
 		return marshalProtoResp(ProtocolResponse{Version: "v1", OK: false, Diagnostics: diags})
 	}

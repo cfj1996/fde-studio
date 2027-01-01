@@ -49,6 +49,10 @@ func normalizePackInPlace(p *Pack) error {
 	if err := sortSliceByID(p.Manifest.Scope, func(s ScopeItem) string { return s.ID }); err != nil {
 		return err
 	}
+	for k, exp := range p.Manifest.Exports {
+		exp.Symbols = dedupSortStrings(exp.Symbols)
+		p.Manifest.Exports[k] = exp
+	}
 
 	p.Shared = ensureNonNil(p.Shared)
 	p.Requests = ensureNonNil(p.Requests)

@@ -110,7 +110,7 @@ func (r *Runtime) Run(ctx context.Context, flow *CompiledFlow, req RunRequest) (
 	if flow == nil || flow.file == nil || flow.file.Flow == nil {
 		return nil, errors.New("flowlang: nil compiled flow")
 	}
-	if r.transport == nil && (len(flow.file.Flow.Fetches) > 0 || flow.file.Flow.Commit != nil) {
+	if r.transport == nil && flowHasTransportCalls(flow) {
 		return nil, errors.New("flowlang: runtime transport is required for flow execution")
 	}
 	start := r.now()
@@ -169,7 +169,7 @@ func (r *Runtime) DryRun(ctx context.Context, flow *CompiledFlow, req RunRequest
 	if flow == nil || flow.file == nil || flow.file.Flow == nil {
 		return nil, errors.New("flowlang: nil compiled flow")
 	}
-	if r.transport == nil && len(flow.file.Flow.Fetches) > 0 {
+	if r.transport == nil && flowHasTransportCalls(flow) {
 		return nil, errors.New("flowlang: runtime transport is required for dry-run")
 	}
 	start := r.now()
@@ -263,15 +263,16 @@ func (r *Runtime) EvalExpr(ctx context.Context, expr *CompiledExpr, vars map[str
 func (r *Runtime) prepareFlowState(ctx context.Context, flow *CompiledFlow, req RunRequest) (*evalEnv, *ExecutionBudget, stepOutcome, error) {
 	budget := NewExecutionBudget(flow.policy.MaxReadCalls, flow.policy.MaxWriteCalls, r.limits)
 	env := &evalEnv{
-		ctx:      ctx,
-		budget:   budget,
-		divScale: flow.policy.DecimalDivScale,
-		rounding: flow.policy.DecimalRounding,
-		maxFnDep: flow.policy.MaxFnCallDepth,
-		builtins: r.builtins,
-		funcs:    indexFnDecls(flow.file.Functions),
-		fnTypes:  flow.fnParamTypes,
-		globals:  make(map[string]Value),
+		ctx:         ctx,
+		budget:      budget,
+		divScale:    flow.policy.DecimalDivScale,
+		rounding:    flow.policy.DecimalRounding,
+		maxFnDep:    flow.policy.MaxFnCallDepth,
+		builtins:    r.builtins,
+		funcs:       indexFnDecls(flow.file.Functions),
+		fnTypes:     flow.fnParamTypes,
+		callTargets: flow.callTargets,
+		globals:     make(map[string]Value),
 	}
 	inputMap, err := r.bindAndValidateInputs(env, flow, req.Inputs)
 	if err != nil {
@@ -281,7 +282,7 @@ func (r *Runtime) prepareFlowState(ctx context.Context, flow *CompiledFlow, req 
 	fetchBag := make(map[string]Value, len(flow.file.Flow.Fetches))
 	env.globals["fetch"] = MapValue(fetchBag)
 
-	out, err := r.execFlowSteps(ctx, env, req.Principal, flow.catalog, flow.file.Flow, fetchBag)
+	out, err := r.execFlowSteps(ctx, env, req.Principal, flow, fetchBag)
 	if err != nil {
 		return nil, budget, stepOutcome{}, err
 	}

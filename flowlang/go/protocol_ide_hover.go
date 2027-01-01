@@ -19,6 +19,9 @@ func handleIDEHover(raw []byte) (map[string]any, []Diagnostic, string) {
 	if res, ok := lookupHoverFromAPI(sym, req.APISources); ok {
 		return res, nil, ""
 	}
+	if res, ok := lookupHoverFromModuleSources(sym, req); ok {
+		return res, nil, ""
+	}
 	if res, ok := lookupHoverFromEnv(sym, req.EnvKeys); ok {
 		return res, nil, ""
 	}
@@ -162,6 +165,7 @@ var builtinDocMap = map[string]string{
 
 var keywordDocs = map[string]string{
 	"fetch":     "Declares a read-only external endpoint call in a flow.",
+	"use":       "Invokes an imported read-only sub-flow (zero writes) and binds its output.",
 	"parallel":  "Runs multiple independent read-only fetch calls concurrently with bounded concurrency and timeout.",
 	"let":       "Binds an immutable intermediate expression or summary object.",
 	"view":      "Defines a pure in-memory pipeline transformation over a fetched list.",

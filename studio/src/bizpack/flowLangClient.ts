@@ -12,6 +12,12 @@ import {
   resetDemoFlowLangStore,
 } from './flowLangOffline';
 import {
+  buildFlowLangFilesMap,
+  normalizeSourceMap,
+  resolveNewFlowLangPath,
+  validateFlowLangPath,
+} from './flowLangPaths';
+import {
   normalizeExecutionPlan,
   type FlowLangCompileResponse,
   type FlowLangCompleteResponse,
@@ -21,15 +27,26 @@ import {
   type FlowLangDryRunResponse,
   type FlowLangDryRunStep,
   type FlowLangEvalResponse,
+  type FlowLangFileKind,
   type FlowLangFormatResponse,
   type FlowLangHoverResponse,
   type FlowLangImportAPIResponse,
+  type FlowLangModuleConfig,
 } from './flowLangTypes';
 
 export * from './flowLangTypes';
-export { listFlowLangFiles, resetDemoFlowLangStore, saveFlowLangFile };
+export { listFlowLangFiles, resetDemoFlowLangStore, resolveNewFlowLangPath, saveFlowLangFile, validateFlowLangPath };
 
 export type FlowLangClientOptions = FlowLangFilesClientOptions;
+
+export interface FlowLangModuleSources {
+  apiSources?: Record<string, string>;
+  fnSources?: Record<string, string>;
+  flowSources?: Record<string, string>;
+  moduleConfig?: FlowLangModuleConfig;
+}
+
+export type FlowLangCompileOptions = FlowLangClientOptions & FlowLangModuleSources;
 
 interface RawProtocolEnvelope {
   ok?: boolean;
@@ -77,33 +94,37 @@ async function callProtocol(
   return { kind: 'ok', data };
 }
 
-function buildFilesMap(apiFilename: string, apiSrc: string, extraFiles?: Record<string, string>): Record<string, string> {
-  const files: Record<string, string> = {};
-  const addEntry = (path: string, content: string) => {
-    const clean = path.replace(/^\.\//, '');
-    files[clean] = content;
-    const base = clean.split('/').pop() || clean;
-    files[base] = content;
-    files[`./${base}`] = content;
-  };
-  if (extraFiles) {
-    for (const [k, v] of Object.entries(extraFiles)) addEntry(k, v);
-  }
-  addEntry(apiFilename, apiSrc);
-  return files;
-}
-
 export async function compileFlowLangSpec(
   apiFilename: string,
   apiSrc: string,
   flowFilename: string,
   flowSrc: string,
   extraFiles?: Record<string, string>,
-  opts?: FlowLangClientOptions,
+  opts?: FlowLangCompileOptions,
 ): Promise<FlowLangCompileResponse> {
+  const apiSources = normalizeSourceMap(opts?.apiSources);
+  const fnSources = normalizeSourceMap(opts?.fnSources);
+  const flowSources = normalizeSourceMap(opts?.flowSources);
+  for (const [k, v] of Object.entries(extraFiles ?? {})) {
+    const clean = k.replace(/\\/g, '/').replace(/^\.\//, '');
+    if (clean.endsWith('.fn')) fnSources[clean] = v;
+    else if (clean.endsWith('.flow')) flowSources[clean] = v;
+    else apiSources[clean] = v;
+  }
+  if (apiFilename) apiSources[apiFilename.replace(/^\.\//, '')] = apiSrc;
+  if (flowFilename) flowSources[flowFilename.replace(/^\.\//, '')] = flowSrc;
+
   const outcome = await callProtocol(
     'compile_flow',
-    { filename: flowFilename, src: flowSrc, files: buildFilesMap(apiFilename, apiSrc, extraFiles) },
+    {
+      filename: flowFilename,
+      src: flowSrc,
+      files: buildFlowLangFilesMap(apiFilename, apiSrc, [extraFiles, opts?.apiSources, opts?.fnSources, opts?.flowSources]),
+      api_sources: apiSources,
+      fn_sources: fnSources,
+      flow_sources: flowSources,
+      ...(opts?.moduleConfig ? { module_config: opts.moduleConfig } : {}),
+    },
     opts,
   );
   if (outcome.kind === 'unreachable') {
@@ -218,8 +239,11 @@ export async function importFlowLangAPI(
 
 export async function completeFlowLang(
   req: {
-    fileKind: 'api' | 'flow';
+    fileKind: FlowLangFileKind;
     apiSources: Record<string, string>;
+    fnSources?: Record<string, string>;
+    flowSources?: Record<string, string>;
+    moduleConfig?: FlowLangModuleConfig;
     flowSource?: string;
     envKeys?: string[];
     prefix?: string;
@@ -233,6 +257,9 @@ export async function completeFlowLang(
     {
       file_kind: req.fileKind,
       api_sources: req.apiSources,
+      fn_sources: req.fnSources ?? {},
+      flow_sources: req.flowSources ?? {},
+      ...(req.moduleConfig ? { module_config: req.moduleConfig } : {}),
       flow_source: req.flowSource ?? '',
       env_keys: req.envKeys ?? [],
       prefix: req.prefix ?? '',
@@ -245,7 +272,7 @@ export async function completeFlowLang(
     return {
       ok: true,
       mode: 'offline_fallback',
-      items: offlineCompleteFallback(req.fileKind, req.apiSources, req.envKeys ?? [], req.prefix ?? ''),
+      items: offlineCompleteFallback(req),
     };
   }
   if (outcome.kind === 'http_error') {
@@ -261,12 +288,26 @@ export async function completeFlowLang(
 }
 
 export async function hoverFlowLang(
-  req: { symbol: string; apiSources: Record<string, string>; envKeys?: string[] },
+  req: {
+    symbol: string;
+    apiSources: Record<string, string>;
+    fnSources?: Record<string, string>;
+    flowSources?: Record<string, string>;
+    moduleConfig?: FlowLangModuleConfig;
+    envKeys?: string[];
+  },
   opts?: FlowLangClientOptions,
 ): Promise<FlowLangHoverResponse> {
   const outcome = await callProtocol(
     'hover',
-    { symbol: req.symbol, api_sources: req.apiSources, env_keys: req.envKeys ?? [] },
+    {
+      symbol: req.symbol,
+      api_sources: req.apiSources,
+      fn_sources: req.fnSources ?? {},
+      flow_sources: req.flowSources ?? {},
+      ...(req.moduleConfig ? { module_config: req.moduleConfig } : {}),
+      env_keys: req.envKeys ?? [],
+    },
     opts,
   );
   if (outcome.kind === 'unreachable') {
@@ -289,6 +330,9 @@ export async function hoverFlowLang(
 export async function dryRunFlowLang(
   req: {
     apiSources: Record<string, string>;
+    fnSources?: Record<string, string>;
+    flowSources?: Record<string, string>;
+    moduleConfig?: FlowLangModuleConfig;
     flowName: string;
     flowSource: string;
     inputs: Record<string, unknown>;
@@ -302,13 +346,16 @@ export async function dryRunFlowLang(
     const clean = k.replace(/^\.\//, '');
     normalizedApis[clean] = v;
     const base = clean.split('/').pop() || clean;
-    normalizedApis[base] = v;
-    normalizedApis[`./${base}`] = v;
+    if (!normalizedApis[base]) normalizedApis[base] = v;
+    if (!normalizedApis[`./${base}`]) normalizedApis[`./${base}`] = v;
   }
   const outcome = await callProtocol(
     'dry_run_flow',
     {
       api_sources: normalizedApis,
+      fn_sources: normalizeSourceMap(req.fnSources),
+      flow_sources: normalizeSourceMap(req.flowSources),
+      ...(req.moduleConfig ? { module_config: req.moduleConfig } : {}),
       flow_name: req.flowName,
       flow_source: req.flowSource,
       inputs: req.inputs,

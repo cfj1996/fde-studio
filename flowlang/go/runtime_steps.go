@@ -14,7 +14,9 @@ type stepOutcome struct {
 	output     Value
 }
 
-func (r *Runtime) execFlowSteps(flowCtx context.Context, env *evalEnv, principal Principal, cat EndpointCatalog, fl *FlowDecl, fetchBag map[string]Value) (stepOutcome, error) {
+func (r *Runtime) execFlowSteps(flowCtx context.Context, env *evalEnv, principal Principal, flow *CompiledFlow, fetchBag map[string]Value) (stepOutcome, error) {
+	cat := flow.catalog
+	fl := flow.file.Flow
 	steps := normalizeFlowSteps(fl)
 	for _, st := range steps {
 		if err := flowCtx.Err(); err != nil {
@@ -29,6 +31,16 @@ func (r *Runtime) execFlowSteps(flowCtx context.Context, env *evalEnv, principal
 				}
 				env.globals[st.Fetch.ID] = val
 				fetchBag[st.Fetch.ID] = val
+			}
+		case "use":
+			if st.Use != nil {
+				uOut, err := r.execUseStep(flowCtx, env, principal, flow, *st.Use)
+				if err != nil {
+					return stepOutcome{}, err
+				}
+				if len(uOut.violations) > 0 {
+					return uOut, nil
+				}
 			}
 		case "parallel":
 			if st.Parallel != nil {

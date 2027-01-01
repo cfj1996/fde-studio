@@ -108,3 +108,46 @@ func (p *parser) parseReturnStep() ReturnStep {
 		Span:  MergeSpan(start.Span, spanOf(val, spanOf(cond, start.Span))),
 	}
 }
+
+func (p *parser) parseUseDecl(doc string, anns []AnnotationSpec) UseDecl {
+	start := p.advance() // use
+	idTok, _ := p.expectIdentLike()
+	ud := UseDecl{ID: idTok.Text, Doc: doc, Annotations: anns, Span: MergeSpan(start.Span, idTok.Span)}
+	if _, ok := p.expect(TokAssign); !ok {
+		p.syncToFlowStmt()
+		return ud
+	}
+	ud.SubflowRef, _ = p.parseQualifiedIdent()
+	if _, ok := p.expect(TokLBrace); !ok {
+		p.syncToFlowStmt()
+		return ud
+	}
+	p.skipSep()
+	for p.cur().Kind != TokRBrace && p.cur().Kind != TokEOF {
+		before := p.pos
+		switch p.cur().Kind {
+		case TokWith:
+			p.advance()
+			if p.cur().Kind == TokColon {
+				p.advance()
+			}
+			ud.With = p.parseObjectLit()
+		case TokWhen:
+			p.advance()
+			p.expect(TokColon)
+			ud.When = p.parseExpr(1)
+		default:
+			t := p.advance()
+			p.addErr(CodeSyntaxUnexpected, t.Span, fmt.Sprintf("unexpected attribute %q in use block", t.Text), "expected with or when")
+			p.syncToLineOrBlockEnd()
+		}
+		if p.cur().Kind == TokComma {
+			p.advance()
+		}
+		p.skipSep()
+		p.ensureProgress(before)
+	}
+	end, _ := p.expect(TokRBrace)
+	ud.Span = MergeSpan(start.Span, end.Span)
+	return ud
+}

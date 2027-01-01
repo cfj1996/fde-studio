@@ -1,0 +1,31 @@
+apiVersion: bizpack.fde.dev/v0.2
+kind: operation
+id: mall.order.detail_quote
+object: mall.order
+role: get
+aspect: quote
+domain: order
+exposure: primary
+title: 查询订单折后含税报价
+when_to_use: 查看订单明细、VIP 折后价及增值税计算结果
+permission_keys:
+  all_of: ["order:read"]
+input:
+  type: object
+  required: [order_id]
+  additionalProperties: false
+  properties:
+    order_id: { type: string, title: 订单编号 }
+    rate: { type: string, format: decimal, scale: 2, title: 折扣率 }
+output_schema:
+  type: object
+  required: [order_id, grand_total]
+  properties:
+    order_id: { type: string }
+    customer_tier: { type: string }
+    subtotal: { type: string, format: decimal, scale: 2 }
+    discounted: { type: string, format: decimal, scale: 2 }
+    vip_final: { type: string, format: decimal, scale: 2 }
+    vat_amount: { type: string, format: decimal, scale: 2 }
+    grand_total: { type: string, format: decimal, scale: 2 }
+evidence: [mall.ev.order_v2_contract]

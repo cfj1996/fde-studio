@@ -50,6 +50,7 @@ type ExecutionPlan struct {
 	Inputs              []PlanInput       `json:"inputs"`
 	OutputType          string            `json:"output_type"`
 	Stages              [][]PlanCall      `json:"stages"`
+	Subflows            []PlanSubflow     `json:"subflows,omitempty"`
 	WorstCaseReadCalls  int               `json:"worst_case_read_calls"`
 	WorstCaseWriteCalls int               `json:"worst_case_write_calls"`
 	HasCommit           bool              `json:"has_commit"`
@@ -65,7 +66,7 @@ func BuildExecutionPlan(cf *CheckedFlow) (*ExecutionPlan, error) {
 		return nil, errors.New("flowlang: nil CheckedFlow")
 	}
 	fl := cf.file.Flow
-	stages, worstRead, worstWrite := buildPlanStages(cf)
+	stages, subflows, worstRead, worstWrite := buildPlanStages(cf)
 	return &ExecutionPlan{
 		FlowName:            fl.Name,
 		Title:               extractFlowTitle(fl.Annotations),
@@ -73,6 +74,7 @@ func BuildExecutionPlan(cf *CheckedFlow) (*ExecutionPlan, error) {
 		Inputs:              buildPlanInputs(cf),
 		OutputType:          cf.outputType.String(),
 		Stages:              stages,
+		Subflows:            subflows,
 		WorstCaseReadCalls:  worstRead,
 		WorstCaseWriteCalls: worstWrite,
 		HasCommit:           fl.Commit != nil,
@@ -107,33 +109,67 @@ func buildPlanInputs(cf *CheckedFlow) []PlanInput {
 	return inputs
 }
 
-func buildPlanStages(cf *CheckedFlow) ([][]PlanCall, int, int) {
-	stages := make([][]PlanCall, 0, len(cf.stages)+1)
-	degradable := collectDegradableFetches(normalizeFlowSteps(cf.file.Flow))
+func buildPlanStages(cf *CheckedFlow) ([][]PlanCall, []PlanSubflow, int, int) {
+	steps := normalizeFlowSteps(cf.file.Flow)
+	stages := make([][]PlanCall, 0, len(cf.stages)+len(cf.usedSubflows)+1)
+	var subflows []PlanSubflow
+	degradable := collectDegradableFetches(steps)
 	worstRead := 0
-	for _, st := range cf.stages {
-		calls := make([]PlanCall, 0, len(st))
-		for _, fd := range st {
-			ep := cf.usedEndpoints[fd.EndpointID]
-			proto, eff := "http", EffectRead
-			if ep != nil {
-				proto, eff = ep.Protocol, ep.Effect
-			}
-			wc := worstCaseFetchCalls(fd)
-			worstRead += wc
-			calls = append(calls, PlanCall{
-				NodeID: fd.ID, Kind: "fetch", EndpointID: fd.EndpointID,
-				Protocol: proto, Effect: eff, WorstCaseCalls: wc,
-				Concurrency: maxInt(1, batchConc(fd)), Degradable: degradable[fd.ID], Doc: fd.Doc,
-			})
+
+	lookupEP := func(id string) *EndpointSpec {
+		if ep := cf.usedEndpoints[id]; ep != nil {
+			return ep
 		}
-		stages = append(stages, calls)
+		if cf.catalog != nil {
+			if ep, ok := cf.catalog.LookupEndpoint(id); ok {
+				return ep
+			}
+		}
+		return nil
+	}
+	makeFetchCall := func(fd FetchDecl) PlanCall {
+		ep := lookupEP(fd.EndpointID)
+		proto, eff := "http", EffectRead
+		if ep != nil {
+			proto, eff = ep.Protocol, ep.Effect
+		}
+		wc := worstCaseFetchCalls(fd)
+		worstRead += wc
+		return PlanCall{
+			NodeID: fd.ID, Kind: "fetch", EndpointID: fd.EndpointID,
+			Protocol: proto, Effect: eff, WorstCaseCalls: wc,
+			Concurrency: maxInt(1, batchConc(fd)), Degradable: degradable[fd.ID], Doc: fd.Doc,
+		}
+	}
+
+	for _, st := range steps {
+		switch st.Kind {
+		case "fetch":
+			if st.Fetch != nil {
+				stages = append(stages, []PlanCall{makeFetchCall(*st.Fetch)})
+			}
+		case "parallel":
+			if st.Parallel != nil && len(st.Parallel.Fetches) > 0 {
+				calls := make([]PlanCall, 0, len(st.Parallel.Fetches))
+				for _, fd := range st.Parallel.Fetches {
+					calls = append(calls, makeFetchCall(fd))
+				}
+				stages = append(stages, calls)
+			}
+		case "use":
+			if st.Use != nil {
+				call, info, wc := buildUsePlanStageAndInfo(cf, *st.Use)
+				worstRead += wc
+				stages = append(stages, []PlanCall{call})
+				subflows = append(subflows, info)
+			}
+		}
 	}
 	worstWrite := 0
 	if cd := cf.file.Flow.Commit; cd != nil {
 		worstWrite = 1
 		proto, eff := "http", EffectWrite
-		if ep := cf.usedEndpoints[cd.EndpointID]; ep != nil {
+		if ep := lookupEP(cd.EndpointID); ep != nil {
 			proto, eff = ep.Protocol, ep.Effect
 		}
 		stages = append(stages, []PlanCall{{
@@ -141,7 +177,7 @@ func buildPlanStages(cf *CheckedFlow) ([][]PlanCall, int, int) {
 			Protocol: proto, Effect: eff, WorstCaseCalls: 1, Concurrency: 1, Doc: cd.Doc,
 		}})
 	}
-	return stages, worstRead, worstWrite
+	return stages, subflows, worstRead, worstWrite
 }
 
 func sortTaintTraces(in []TaintTrace) []TaintTrace {

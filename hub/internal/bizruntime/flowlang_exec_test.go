@@ -2,10 +2,14 @@ package bizruntime
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -504,5 +508,96 @@ func TestFlowLangExecutorDryRunCommitGateAndAudit(t *testing.T) {
 	}
 	if intents != 2 || results != 1 {
 		t.Fatalf("expected 2 write_intent and 1 succeeded write_result, got intents=%d results=%d", intents, results)
+	}
+}
+
+func TestFlowLangExecutorKpMallV2ModularArchive(t *testing.T) {
+	pack, err := bizpack.LoadDir(os.DirFS(filepath.Join("..", "..", "pkg", "bizpack", "testdata", "kp-mall-v2")))
+	if err != nil {
+		t.Fatalf("LoadDir(kp-mall-v2): %v", err)
+	}
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	archiveBytes, err := bizpack.BuildArchive(pack, bizpack.BuildOptions{
+		KeyID:      "hub-test-key",
+		PrivateKey: priv,
+		VerifiedAt: time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("BuildArchive(kp-mall-v2): %v", err)
+	}
+	verified, err := bizpack.VerifyAndLoadArchive(archiveBytes, map[string]ed25519.PublicKey{"hub-test-key": pub}, 2)
+	if err != nil {
+		t.Fatalf("VerifyAndLoadArchive(kp-mall-v2): %v", err)
+	}
+
+	var getCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v2/orders/ORD-77" {
+			getCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"ORD-77","subtotal":200.00,"customer_tier":"svip"}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	exec, err := NewFlowLangExecutor(verified.Pack, FlowLangExecConfig{
+		RoundTripper: srv.Client().Transport,
+		Principal:    flowlang.Principal{TenantID: "t-v2", UserID: "u-v2"},
+	})
+	if err != nil {
+		t.Fatalf("NewFlowLangExecutor(kp-mall-v2): %v", err)
+	}
+
+	res, err := exec.ExecuteFlow(
+		context.Background(),
+		"order/detail",
+		map[string]any{"order_id": "ORD-77", "rate": "0.80"},
+		map[string]string{"connector.mall_erp.base_url": srv.URL},
+	)
+	if err != nil {
+		t.Fatalf("ExecuteFlow(order/detail): %v", err)
+	}
+	if res.Status != flowlang.StatusOK {
+		t.Fatalf("status = %s, want ok", res.Status)
+	}
+	// Called once directly by detail.flow + once inside sub-flow order_enrich
+	if getCalls.Load() != 2 {
+		t.Fatalf("getCalls = %d, want 2", getCalls.Load())
+	}
+	if got := res.Output.Map["order_id"].Str; got != "ORD-77" {
+		t.Fatalf("order_id = %q, want ORD-77", got)
+	}
+	if got := res.Output.Map["discounted"].Dec.String(); got != "160.00" {
+		t.Fatalf("discounted = %s, want 160.00", got)
+	}
+	if got := res.Output.Map["vip_final"].Dec.String(); got != "152.00" {
+		t.Fatalf("vip_final = %s, want 152.00", got)
+	}
+	if got := res.Output.Map["vat_amount"].Dec.String(); got != "19.76" {
+		t.Fatalf("vat_amount = %s, want 19.76", got)
+	}
+	if got := res.Output.Map["grand_total"].Dec.String(); got != "171.76" {
+		t.Fatalf("grand_total = %s, want 171.76", got)
+	}
+
+	// Verify unexported vendor symbol is rejected at compile time
+	verified.Pack.FlowFiles["flows/order/bad_vendor.flow"] = `
+import tax from "@isv/china-tax/fn/vat"
+flow bad_vendor {
+  inputs { x: decimal }
+  output { v: tax.internal_round(input.x) }
+}
+`
+	badExec, err := NewFlowLangExecutor(verified.Pack, FlowLangExecConfig{RoundTripper: srv.Client().Transport})
+	if err != nil {
+		t.Fatalf("NewFlowLangExecutor(bad): %v", err)
+	}
+	if _, err := badExec.CompileFlow("order/bad_vendor"); err == nil || !strings.Contains(err.Error(), "E_SYMBOL_NOT_EXPORTED") {
+		t.Fatalf("expected E_SYMBOL_NOT_EXPORTED for unexported vendor symbol, got: %v", err)
 	}
 }

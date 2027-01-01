@@ -35,8 +35,14 @@ const (
 	CodeResolutionIncomplete = "resolution_incomplete"     // Task 5
 	CodeEvidenceMissing      = "evidence_missing"          // Task 3 & Task 5
 	CodeUnapprovedLocalEv    = "unapproved_local_evidence" // Task 5
-	CodeInvalidAuthBinding   = "invalid_auth_binding"
-	CodeQuerySecretWarning   = "query_secret_warning"
+	CodeInvalidAuthBinding     = "invalid_auth_binding"
+	CodeQuerySecretWarning     = "query_secret_warning"
+	CodeInvalidModuleConfig    = "invalid_module_config"
+	CodeInvalidDependency      = "invalid_dependency"
+	CodeLockMismatch           = "lock_mismatch"
+	CodeInvalidExport          = "invalid_export"
+	CodeFlowCompileError       = "flow_compile_error"
+	CodeLegacyYAMLLayerWarning = "W_LEGACY_YAML_LAYER"
 )
 
 type issueCollector struct {

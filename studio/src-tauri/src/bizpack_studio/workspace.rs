@@ -14,7 +14,67 @@ use crate::bizpack_studio::yaml_codec::{
     serialize_object_yaml, serialize_operation_yaml, ymap_of, ystr, yvec,
 };
 
-const LAYER_DIRS: &[&str] = &["shared", "requests", "objects", "operations", "ui", "evidence", "tests"];
+const LAYER_DIRS: &[&str] = &[
+    "apis",
+    "fns",
+    "flows",
+    "objects",
+    "operations",
+    "ui",
+    "evidence",
+    "tests",
+];
+
+const STARTER_MAIN_API: &str = r#"/// Primary service connector (never place environment URLs or secrets here)
+connector main_api {
+  protocol: http
+}
+
+/// Starter item record
+type Item {
+  id: string
+  name: string
+}
+
+/// List items from primary service
+endpoint main.items.list {
+  connector: main_api
+  effect: read
+  method: GET
+  path: "/items"
+  input {
+    keyword?: string
+  }
+  output: list<Item>
+}
+"#;
+
+const STARTER_COMMON_FN: &str = r#"/// Normalize display label by trimming surrounding whitespace
+fn format_label(name: string) -> string = trim(name)
+"#;
+
+const STARTER_MAIN_FLOW: &str = r#"import main from "api/main"
+import common from "fn/common"
+
+/// Starter read-only flow
+flow main {
+  inputs {
+    keyword?: string
+  }
+
+  fetch items = main.items.list {
+    with {
+      keyword: input.keyword
+    }
+  }
+
+  output items {
+    derive {
+      label: format_label(name)
+    }
+  }
+}
+"#;
 
 pub fn assert_no_env_or_secrets_in_content(label: &str, content: &str) -> Result<(), String> {
     let rules: &[(&str, &str)] = &[
@@ -75,12 +135,20 @@ pub fn create_bizpack_project(name: &str, pack_dir: &Path) -> Result<BizPackProj
     }
     let id = slugify_id(title);
     let pack_yaml = format!(
-        "apiVersion: {BIZPACK_API_VERSION}\nkind: pack\nid: {id}\nversion: 0.1.0\nsecurity_epoch: 1\ntitle: {}\nincludes: []\nscope: []\nlimits:\n  compose_max_depth: 2\n  foreach_max: 50\n  max_writes_per_confirm: 50\n  query_page_max: 100\n",
+        "apiVersion: {BIZPACK_API_VERSION}\nkind: pack\nid: {id}\nversion: 0.1.0\nsecurity_epoch: 1\ntitle: {}\nflowlang:\n  roots:\n    api: apis\n    fn: fns\n    flow: flows\nincludes: []\nscope: []\nlimits:\n  compose_max_depth: 2\n  foreach_max: 50\n  max_writes_per_confirm: 50\n  query_page_max: 100\n",
         yaml_quote_if_needed(title)
     );
-    assert_no_env_or_secrets_in_content("pack.yaml", &pack_yaml)?;
-    fs::write(pack_dir.join("pack.yaml"), &pack_yaml).map_err(|e| e.to_string())?;
-    created_files.push("pack.yaml".into());
+    let starter_files: &[(&str, &str)] = &[
+        ("pack.yaml", &pack_yaml),
+        ("apis/main.api", STARTER_MAIN_API),
+        ("fns/common.fn", STARTER_COMMON_FN),
+        ("flows/main.flow", STARTER_MAIN_FLOW),
+    ];
+    for (rel, content) in starter_files {
+        assert_no_env_or_secrets_in_content(rel, content)?;
+        fs::write(pack_dir.join(rel), content).map_err(|e| e.to_string())?;
+        created_files.push((*rel).into());
+    }
     assert_no_env_or_secrets_in_pack_dir(pack_dir)?;
     Ok(BizPackProjectSummary {
         id, name: title.into(), pack_dir: pack_dir.to_string_lossy().into(),

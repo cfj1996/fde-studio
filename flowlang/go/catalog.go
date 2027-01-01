@@ -351,7 +351,14 @@ func resolveTypeRef(ref TypeRef, cat EndpointCatalog, reg AnnotationRegistry) (*
 		case "any", "":
 			out = AnyType()
 		default:
-			if cat != nil {
+			if dc, okDC := cat.(diagCatalog); okDC {
+				if named, diag, ok := dc.LookupTypeWithDiag(ref.Name, ref.Span); ok {
+					out = named.Clone()
+				} else if diag != nil {
+					diags = append(diags, *diag)
+					out = AnyType()
+				}
+			} else if cat != nil {
 				if named, ok := cat.LookupType(ref.Name); ok {
 					out = named.Clone()
 				}

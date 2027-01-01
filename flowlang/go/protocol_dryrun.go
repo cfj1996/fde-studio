@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path"
 	"sort"
 	"strings"
 	"sync"
@@ -30,13 +29,16 @@ type dryRunMock struct {
 }
 
 type ideDryRunFlowReq struct {
-	APISources  map[string]string     `json:"api_sources"`
-	FlowName    string                `json:"flow_name"`
-	FlowSource  string                `json:"flow_source"`
-	Inputs      map[string]any        `json:"inputs"`
-	Env         map[string]any        `json:"env"`
-	Mocks       map[string]dryRunMock `json:"mocks"`
-	ExternFuncs []FuncManifest        `json:"extern_funcs,omitempty"`
+	APISources   map[string]string     `json:"api_sources"`
+	FnSources    map[string]string     `json:"fn_sources,omitempty"`
+	FlowSources  map[string]string     `json:"flow_sources,omitempty"`
+	ModuleConfig *ModuleConfig         `json:"module_config,omitempty"`
+	FlowName     string                `json:"flow_name"`
+	FlowSource   string                `json:"flow_source"`
+	Inputs       map[string]any        `json:"inputs"`
+	Env          map[string]any        `json:"env"`
+	Mocks        map[string]dryRunMock `json:"mocks"`
+	ExternFuncs  []FuncManifest        `json:"extern_funcs,omitempty"`
 }
 
 func handleIDEDryRunFlow(raw []byte) (map[string]any, []Diagnostic, string) {
@@ -101,7 +103,7 @@ func handleIDEDryRunFlow(raw []byte) (map[string]any, []Diagnostic, string) {
 }
 
 func buildDryRunCheckOptions(flowName string, req ideDryRunFlowReq) (CheckOptions, []Diagnostic, error) {
-	opts := CheckOptions{}
+	opts := CheckOptions{ModuleConfig: req.ModuleConfig}
 	if len(req.ExternFuncs) > 0 {
 		reg, err := NewManifestOnlyRegistry(req.ExternFuncs)
 		if err != nil {
@@ -109,18 +111,14 @@ func buildDryRunCheckOptions(flowName string, req ideDryRunFlowReq) (CheckOption
 		}
 		opts.Builtins = reg
 	}
-	if len(req.APISources) == 0 {
+	merged := mergeSourceMaps(req.APISources, req.FnSources, req.FlowSources)
+	if len(merged) == 0 {
 		return opts, nil, nil
 	}
-	normFiles := make(map[string]string, len(req.APISources))
-	for k, v := range req.APISources {
-		normFiles[path.Clean(k)] = v
-		normFiles[k] = v
-	}
-	opts.SourceLoader = MapSourceLoader{Files: normFiles}
+	opts.SourceLoader = MapSourceLoader{Files: merged}
 
 	ff, _ := ParseFlow(flowName, req.FlowSource)
-	if ff != nil && len(ff.Imports) == 0 {
+	if ff != nil && len(ff.Imports) == 0 && len(req.APISources) > 0 {
 		keys := make([]string, 0, len(req.APISources))
 		for k := range req.APISources {
 			keys = append(keys, k)

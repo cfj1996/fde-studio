@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { dryRunFlowLang, evalFlowLangExpression } from '../flowLangClient';
-import type { FlowLangCompileResponse, FlowLangEvalResponse } from '../flowLangTypes';
+import type { FlowLangCompileResponse, FlowLangEvalResponse, FlowLangModuleConfig } from '../flowLangTypes';
 import { FlowLangDagView } from './FlowLangDagView';
 import { FlowLangDryRunPanel } from './FlowLangDryRunPanel';
 
@@ -11,6 +11,9 @@ export interface FlowLangInspectorPanelProps {
   onTabChange: (tab: FlowLangInspectorTab) => void;
   compileRes: FlowLangCompileResponse | null;
   apiSourcesMap: Record<string, string>;
+  fnSourcesMap?: Record<string, string>;
+  flowSourcesMap?: Record<string, string>;
+  moduleConfig?: FlowLangModuleConfig;
   flowPath?: string;
   flowContent?: string;
   envKeys: string[];
@@ -21,6 +24,9 @@ export function FlowLangInspectorPanel({
   onTabChange,
   compileRes,
   apiSourcesMap,
+  fnSourcesMap,
+  flowSourcesMap,
+  moduleConfig,
   flowPath,
   flowContent,
   envKeys,
@@ -97,6 +103,9 @@ export function FlowLangInspectorPanel({
       {activeTab === 'dryrun' && flowPath && flowContent !== undefined && (
         <FlowLangDryRunPanel
           apiSources={apiSourcesMap}
+          fnSources={fnSourcesMap}
+          flowSources={flowSourcesMap}
+          moduleConfig={moduleConfig}
           flowName={flowPath}
           flowSource={flowContent}
           envKeys={envKeys}

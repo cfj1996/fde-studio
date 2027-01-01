@@ -44,15 +44,16 @@ type FlowLangExecConfig struct {
 
 // FlowLangExecutor compiles and executes FlowLang .flow files embedded in a verified bizpack.Pack.
 type FlowLangExecutor struct {
-	pack       *bizpack.Pack
-	runtime    *flowlang.Runtime
-	loader     flowlang.SourceLoader
-	builtins   flowlang.BuiltinRegistry
-	principal  flowlang.Principal
-	meta       map[string]any
-	mu         sync.RWMutex
-	compiled   map[string]*flowlang.CompiledFlow
-	flowByDecl map[string]string
+	pack         *bizpack.Pack
+	runtime      *flowlang.Runtime
+	loader       flowlang.SourceLoader
+	moduleConfig *flowlang.ModuleConfig
+	builtins     flowlang.BuiltinRegistry
+	principal    flowlang.Principal
+	meta         map[string]any
+	mu           sync.RWMutex
+	compiled     map[string]*flowlang.CompiledFlow
+	flowByDecl   map[string]string
 }
 
 // NewFlowLangExecutor constructs a FlowLangExecutor wired to pack and Hub SPI bridges.
@@ -79,10 +80,15 @@ func NewFlowLangExecutor(pack *bizpack.Pack, cfg FlowLangExecConfig) (*FlowLangE
 	metaCopy := make(map[string]any, len(cfg.Meta))
 	maps.Copy(metaCopy, cfg.Meta)
 	return &FlowLangExecutor{
-		pack: pack, runtime: rt, loader: buildPackSourceLoader(pack), builtins: builtins,
-		principal: cfg.Principal, meta: metaCopy,
-		compiled:   make(map[string]*flowlang.CompiledFlow),
-		flowByDecl: indexFlowDeclarations(pack.FlowFiles),
+		pack:         pack,
+		runtime:      rt,
+		loader:       bizpack.BuildFlowLangSourceLoader(pack),
+		moduleConfig: bizpack.BuildFlowLangModuleConfig(pack),
+		builtins:     builtins,
+		principal:    cfg.Principal,
+		meta:         metaCopy,
+		compiled:     make(map[string]*flowlang.CompiledFlow),
+		flowByDecl:   indexFlowDeclarations(pack.FlowFiles),
 	}, nil
 }
 
@@ -101,6 +107,7 @@ func (e *FlowLangExecutor) CompileFlow(flowName string) (*flowlang.CompiledFlow,
 
 	compiled, diags := flowlang.CompileFlow(relPath, src, flowlang.CheckOptions{
 		SourceLoader: e.loader,
+		ModuleConfig: e.moduleConfig,
 		Builtins:     e.builtins,
 	})
 	if flowlang.HasErrors(diags) || compiled == nil {
@@ -143,7 +150,11 @@ func (e *FlowLangExecutor) resolveFlowSource(flowName string) (string, string, e
 	if key == "" {
 		return "", "", fmt.Errorf("%w: flow name is required", ErrInvalidInput)
 	}
-	for _, cand := range []string{key, "flows/" + key, "flows/" + key + ".flow", key + ".flow"} {
+	flowRoot := bizpack.DefaultFlowLangFlowRoot
+	if e.moduleConfig != nil && strings.TrimSpace(e.moduleConfig.Roots.Flow) != "" {
+		flowRoot = strings.Trim(strings.TrimSpace(e.moduleConfig.Roots.Flow), "/")
+	}
+	for _, cand := range []string{key, flowRoot + "/" + key, flowRoot + "/" + key + ".flow", key + ".flow"} {
 		if src, ok := e.pack.FlowFiles[cand]; ok {
 			return cand, src, nil
 		}
@@ -154,25 +165,6 @@ func (e *FlowLangExecutor) resolveFlowSource(flowName string) (string, string, e
 		}
 	}
 	return "", "", fmt.Errorf("%w: flow %q not found in pack", ErrNotFound, flowName)
-}
-
-func buildPackSourceLoader(pack *bizpack.Pack) flowlang.SourceLoader {
-	files := make(map[string]string, len(pack.APIFiles)*2)
-	keys := make([]string, 0, len(pack.APIFiles))
-	shortCounts := make(map[string]int, len(pack.APIFiles))
-	for k := range pack.APIFiles {
-		keys = append(keys, k)
-		shortCounts[strings.TrimPrefix(k, "apis/")]++
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		src := pack.APIFiles[k]
-		files[k] = src
-		if short := strings.TrimPrefix(k, "apis/"); short != k && shortCounts[short] == 1 {
-			files[short] = src
-		}
-	}
-	return flowlang.MapSourceLoader{Files: files}
 }
 
 func indexFlowDeclarations(flowFiles map[string]string) map[string]string {

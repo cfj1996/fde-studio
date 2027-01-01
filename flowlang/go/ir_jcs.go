@@ -21,7 +21,13 @@ type canonicalClosureIR struct {
 	Output      any                         `json:"output,omitempty"`
 	Commit      *irCommit                   `json:"commit,omitempty"`
 	Endpoints   map[string]irEndpointSnap   `json:"endpoints"`
+	Subflows    map[string]irSubflowSnap    `json:"subflows,omitempty"`
 	ExternFuncs map[string]irExternFuncSnap `json:"extern_funcs,omitempty"`
+}
+
+type irSubflowSnap struct {
+	FlowName string `json:"flow_name"`
+	IRDigest string `json:"ir_digest"`
 }
 
 type irExternFuncSnap struct {
@@ -100,6 +106,7 @@ type irEndpointSnap struct {
 
 func buildCanonicalClosureIR(cf *CheckedFlow, _ *ExecutionPlan) ([]byte, string, error) {
 	fl := cf.file.Flow
+	targets := cf.callTargets
 	ir := canonicalClosureIR{
 		Version:  "v1",
 		FlowName: fl.Name,
@@ -107,15 +114,16 @@ func buildCanonicalClosureIR(cf *CheckedFlow, _ *ExecutionPlan) ([]byte, string,
 			DivScale: cf.policy.DecimalDivScale,
 			Rounding: cf.policy.DecimalRounding,
 		},
-		Inputs:      buildIRInputs(cf),
-		Functions:   buildIRFunctions(cf),
-		Steps:       buildIRSteps(fl),
-		Fetches:     buildIRFetches(fl.Fetches),
-		Views:       buildIRViews(fl.Views),
-		Rules:       buildIRRules(fl.Rules),
-		Output:      buildIROutput(fl.Output),
-		Commit:      buildIRCommit(fl.Commit),
+		Inputs:      buildIRInputs(cf, targets),
+		Functions:   buildIRFunctions(cf, targets),
+		Steps:       buildIRSteps(fl, targets),
+		Fetches:     buildIRFetches(fl.Fetches, targets),
+		Views:       buildIRViews(fl.Views, targets),
+		Rules:       buildIRRules(fl.Rules, targets),
+		Output:      buildIROutput(fl.Output, targets),
+		Commit:      buildIRCommit(fl.Commit, targets),
 		Endpoints:   buildIREndpoints(cf.usedEndpoints),
+		Subflows:    buildIRSubflows(cf.usedSubflows),
 		ExternFuncs: buildIRExternFuncs(cf.usedExternFuncs),
 	}
 	raw, err := json.Marshal(ir)
@@ -130,7 +138,23 @@ func buildCanonicalClosureIR(cf *CheckedFlow, _ *ExecutionPlan) ([]byte, string,
 	return jcs, "sha256:" + hex.EncodeToString(sum[:]), nil
 }
 
-func buildIRInputs(cf *CheckedFlow) []irField {
+func buildIRSubflows(used map[string]*loadedSubflow) map[string]irSubflowSnap {
+	if len(used) == 0 {
+		return nil
+	}
+	out := make(map[string]irSubflowSnap, len(used))
+	for id, sub := range used {
+		if sub != nil && sub.compiled != nil {
+			out[id] = irSubflowSnap{
+				FlowName: sub.compiled.file.Flow.Name,
+				IRDigest: sub.compiled.digest,
+			}
+		}
+	}
+	return out
+}
+
+func buildIRInputs(cf *CheckedFlow, targets map[*CallExpr]string) []irField {
 	out := make([]irField, 0, len(cf.file.Flow.Inputs))
 	for _, fd := range cf.file.Flow.Inputs {
 		spec := cf.inputType.Fields[fd.Name]
@@ -138,14 +162,14 @@ func buildIRInputs(cf *CheckedFlow) []irField {
 			Name:        fd.Name,
 			Optional:    spec.Optional,
 			Type:        spec.Type.String(),
-			Default:     exprToIR(fd.Default),
+			Default:     exprToIRWithTargets(fd.Default, targets),
 			Annotations: semanticAnnsToIR(fd.Annotations, cf.annotations),
 		})
 	}
 	return out
 }
 
-func buildIRFunctions(cf *CheckedFlow) []irFn {
+func buildIRFunctions(cf *CheckedFlow, targets map[*CallExpr]string) []irFn {
 	out := make([]irFn, 0, len(cf.file.Functions))
 	for _, fn := range cf.file.Functions {
 		ps := make([]irField, len(fn.Params))
@@ -156,23 +180,23 @@ func buildIRFunctions(cf *CheckedFlow) []irFn {
 			Name:   fn.Name,
 			Params: ps,
 			Return: cf.fnReturnTypes[fn.Name].String(),
-			Body:   exprToIR(fn.Body),
+			Body:   exprToIRWithTargets(fn.Body, targets),
 		})
 	}
 	return out
 }
 
-func buildIRFetches(fetches []FetchDecl) []irFetch {
+func buildIRFetches(fetches []FetchDecl, targets map[*CallExpr]string) []irFetch {
 	out := make([]irFetch, 0, len(fetches))
 	for _, fd := range fetches {
 		fIR := irFetch{
 			ID:         fd.ID,
 			EndpointID: fd.EndpointID,
-			With:       exprToIR(fd.With),
-			When:       exprToIR(fd.When),
+			With:       exprToIRWithTargets(fd.With, targets),
+			When:       exprToIRWithTargets(fd.When, targets),
 			TimeoutMs:  fd.TimeoutMs,
 			OnError:    fd.OnError,
-			Transform:  clausesToIR(fd.Transform),
+			Transform:  clausesToIR(fd.Transform, targets),
 		}
 		if fd.Paginate != nil {
 			fIR.MaxPages = fd.Paginate.MaxPages
@@ -193,37 +217,37 @@ func buildIRFetches(fetches []FetchDecl) []irFetch {
 	return out
 }
 
-func buildIRViews(views []ViewDecl) []irView {
+func buildIRViews(views []ViewDecl, targets map[*CallExpr]string) []irView {
 	out := make([]irView, 0, len(views))
 	for _, vd := range views {
-		out = append(out, irView{ID: vd.ID, Source: vd.Source, Clauses: clausesToIR(vd.Clauses)})
+		out = append(out, irView{ID: vd.ID, Source: vd.Source, Clauses: clausesToIR(vd.Clauses, targets)})
 	}
 	return out
 }
 
-func buildIRRules(rules []RuleDecl) []irRule {
+func buildIRRules(rules []RuleDecl, targets map[*CallExpr]string) []irRule {
 	out := make([]irRule, 0, len(rules))
 	for _, rd := range rules {
-		out = append(out, irRule{ID: rd.ID, Check: exprToIR(rd.Check), Message: exprToIR(rd.Message)})
+		out = append(out, irRule{ID: rd.ID, Check: exprToIRWithTargets(rd.Check, targets), Message: exprToIRWithTargets(rd.Message, targets)})
 	}
 	return out
 }
 
-func buildIROutput(out *OutputDecl) any {
+func buildIROutput(out *OutputDecl, targets map[*CallExpr]string) any {
 	if out == nil {
 		return nil
 	}
 	if out.Object != nil {
-		return map[string]any{"kind": "object", "expr": exprToIR(out.Object)}
+		return map[string]any{"kind": "object", "expr": exprToIRWithTargets(out.Object, targets)}
 	}
-	return map[string]any{"kind": "pipe", "source": out.Source, "clauses": clausesToIR(out.Clauses)}
+	return map[string]any{"kind": "pipe", "source": out.Source, "clauses": clausesToIR(out.Clauses, targets)}
 }
 
-func buildIRCommit(cd *CommitDecl) *irCommit {
+func buildIRCommit(cd *CommitDecl, targets map[*CallExpr]string) *irCommit {
 	if cd == nil {
 		return nil
 	}
-	return &irCommit{EndpointID: cd.EndpointID, With: exprToIR(cd.With), When: exprToIR(cd.When)}
+	return &irCommit{EndpointID: cd.EndpointID, With: exprToIRWithTargets(cd.With, targets), When: exprToIRWithTargets(cd.When, targets)}
 }
 
 func buildIREndpoints(used map[string]*EndpointSpec) map[string]irEndpointSnap {
@@ -315,7 +339,7 @@ func typeToIR(t *Type) any {
 	return m
 }
 
-func clausesToIR(clauses []Clause) []any {
+func clausesToIR(clauses []Clause, targets map[*CallExpr]string) []any {
 	if len(clauses) == 0 {
 		return nil
 	}
@@ -323,7 +347,7 @@ func clausesToIR(clauses []Clause) []any {
 	for _, cl := range clauses {
 		switch c := cl.(type) {
 		case *WhereClause:
-			out = append(out, map[string]any{"op": "where", "cond": exprToIR(c.Cond)})
+			out = append(out, map[string]any{"op": "where", "cond": exprToIRWithTargets(c.Cond, targets)})
 		case *AttachClause:
 			op := "attach"
 			if c.Many {
@@ -331,9 +355,9 @@ func clausesToIR(clauses []Clause) []any {
 			}
 			out = append(out, map[string]any{"op": op, "target": c.Target, "left": c.LeftKey, "right": c.RightKey, "as": c.Alias})
 		case *DeriveClause:
-			out = append(out, map[string]any{"op": "derive", "fields": exprToIR(c.Fields)})
+			out = append(out, map[string]any{"op": "derive", "fields": exprToIRWithTargets(c.Fields, targets)})
 		case *SelectClause:
-			out = append(out, map[string]any{"op": "select", "fields": exprToIR(c.Fields)})
+			out = append(out, map[string]any{"op": "select", "fields": exprToIRWithTargets(c.Fields, targets)})
 		case *OmitClause:
 			out = append(out, map[string]any{"op": "omit", "paths": c.Paths})
 		case *DistinctClause:
@@ -341,15 +365,15 @@ func clausesToIR(clauses []Clause) []any {
 		case *SortClause:
 			items := make([]any, len(c.Items))
 			for i, it := range c.Items {
-				items[i] = map[string]any{"expr": exprToIR(it.Expr), "desc": it.Desc}
+				items[i] = map[string]any{"expr": exprToIRWithTargets(it.Expr, targets), "desc": it.Desc}
 			}
 			out = append(out, map[string]any{"op": "sort", "items": items})
 		case *TakeClause:
-			out = append(out, map[string]any{"op": "take", "count": exprToIR(c.Count)})
+			out = append(out, map[string]any{"op": "take", "count": exprToIRWithTargets(c.Count, targets)})
 		case *SkipClause:
-			out = append(out, map[string]any{"op": "skip", "count": exprToIR(c.Count)})
+			out = append(out, map[string]any{"op": "skip", "count": exprToIRWithTargets(c.Count, targets)})
 		case *GroupByClause:
-			gm := map[string]any{"op": "group_by", "key": c.KeyPath, "fields": exprToIR(c.Fields)}
+			gm := map[string]any{"op": "group_by", "key": c.KeyPath, "fields": exprToIRWithTargets(c.Fields, targets)}
 			if len(c.Keys) > 1 {
 				gm["keys"] = c.Keys
 			}
@@ -357,13 +381,13 @@ func clausesToIR(clauses []Clause) []any {
 		case *FlattenClause:
 			out = append(out, map[string]any{"op": "flatten", "field": c.FieldPath, "as": c.Alias})
 		case *WindowClause:
-			out = append(out, map[string]any{"op": "window", "fields": exprToIR(c.Fields)})
+			out = append(out, map[string]any{"op": "window", "fields": exprToIRWithTargets(c.Fields, targets)})
 		}
 	}
 	return out
 }
 
-func exprToIR(e Expr) any {
+func exprToIRWithTargets(e Expr, targets map[*CallExpr]string) any {
 	if e == nil {
 		return nil
 	}
@@ -376,25 +400,31 @@ func exprToIR(e Expr) any {
 	case *IdentExpr:
 		return map[string]any{"kind": "ident", "name": n.Name}
 	case *MemberExpr:
-		return map[string]any{"kind": "member", "obj": exprToIR(n.Object), "field": n.Field, "opt": n.Optional}
+		return map[string]any{"kind": "member", "obj": exprToIRWithTargets(n.Object, targets), "field": n.Field, "opt": n.Optional}
 	case *IndexExpr:
-		return map[string]any{"kind": "index", "obj": exprToIR(n.Object), "idx": exprToIR(n.Index)}
+		return map[string]any{"kind": "index", "obj": exprToIRWithTargets(n.Object, targets), "idx": exprToIRWithTargets(n.Index, targets)}
 	case *UnaryExpr:
-		return map[string]any{"kind": "unary", "op": string(n.Op), "arg": exprToIR(n.Arg)}
+		return map[string]any{"kind": "unary", "op": string(n.Op), "arg": exprToIRWithTargets(n.Arg, targets)}
 	case *BinaryExpr:
-		return map[string]any{"kind": "binary", "op": string(n.Op), "left": exprToIR(n.Left), "right": exprToIR(n.Right)}
+		return map[string]any{"kind": "binary", "op": string(n.Op), "left": exprToIRWithTargets(n.Left, targets), "right": exprToIRWithTargets(n.Right, targets)}
 	case *TernaryExpr:
-		return map[string]any{"kind": "ternary", "cond": exprToIR(n.Cond), "then": exprToIR(n.Then), "else": exprToIR(n.Else)}
+		return map[string]any{"kind": "ternary", "cond": exprToIRWithTargets(n.Cond, targets), "then": exprToIRWithTargets(n.Then, targets), "else": exprToIRWithTargets(n.Else, targets)}
 	case *CallExpr:
 		args := make([]any, len(n.Args))
 		for i, a := range n.Args {
-			args[i] = exprToIR(a)
+			args[i] = exprToIRWithTargets(a, targets)
 		}
-		return map[string]any{"kind": "call", "name": n.Name, "args": args}
+		name := n.Name
+		if targets != nil {
+			if canon, ok := targets[n]; ok {
+				name = canon
+			}
+		}
+		return map[string]any{"kind": "call", "name": name, "args": args}
 	case *ListLitExpr:
 		els := make([]any, len(n.Elems))
 		for i, el := range n.Elems {
-			els[i] = exprToIR(el)
+			els[i] = exprToIRWithTargets(el, targets)
 		}
 		return map[string]any{"kind": "list", "elems": els}
 	case *ObjectLitExpr:
@@ -403,19 +433,19 @@ func exprToIR(e Expr) any {
 		}
 		fields := make([]any, len(n.Fields))
 		for i, f := range n.Fields {
-			fields[i] = map[string]any{"k": f.Key, "v": exprToIR(f.Val)}
+			fields[i] = map[string]any{"k": f.Key, "v": exprToIRWithTargets(f.Val, targets)}
 		}
 		return map[string]any{"kind": "object", "fields": fields}
 	case *HasExpr:
 		if n == nil {
 			return nil
 		}
-		return map[string]any{"kind": "has", "target": exprToIR(n.Target)}
+		return map[string]any{"kind": "has", "target": exprToIRWithTargets(n.Target, targets)}
 	case *ListCompExpr:
 		if n == nil {
 			return nil
 		}
-		return map[string]any{"kind": "comp", "op": n.Op, "var": n.Var, "list": exprToIR(n.List), "body": exprToIR(n.Body)}
+		return map[string]any{"kind": "comp", "op": n.Op, "var": n.Var, "list": exprToIRWithTargets(n.List, targets), "body": exprToIRWithTargets(n.Body, targets)}
 	default:
 		return nil
 	}

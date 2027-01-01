@@ -111,6 +111,10 @@ func (p *parser) parseFlowDecl(doc string, anns []AnnotationSpec) FlowDecl {
 			fl.Fetches = append(fl.Fetches, fd)
 			fdCopy := fd
 			fl.Steps = append(fl.Steps, FlowStep{Kind: "fetch", Fetch: &fdCopy})
+		case TokUse:
+			ud := p.parseUseDecl(sDoc, sAnns)
+			udCopy := ud
+			fl.Steps = append(fl.Steps, FlowStep{Kind: "use", Use: &udCopy})
 		case TokParallel:
 			pd := p.parseParallelDecl(sDoc, sAnns)
 			fl.Fetches = append(fl.Fetches, pd.Fetches...)
@@ -144,7 +148,7 @@ func (p *parser) parseFlowDecl(doc string, anns []AnnotationSpec) FlowDecl {
 			fl.Commit = &c
 		default:
 			t := p.advance()
-			p.addErr(CodeSyntaxUnexpected, t.Span, fmt.Sprintf("unexpected token %q in flow block", t.Text), "expected inputs, fetch, parallel, let, view, rules, return, output, or commit")
+			p.addErr(CodeSyntaxUnexpected, t.Span, fmt.Sprintf("unexpected token %q in flow block", t.Text), "expected inputs, fetch, use, parallel, let, view, rules, return, output, or commit")
 			p.syncToFlowStmt()
 		}
 	}

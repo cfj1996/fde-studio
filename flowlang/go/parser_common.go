@@ -377,7 +377,7 @@ func spanOf(e Expr, fallback Span) Span {
 
 func isFlowStmtSyncKeyword(k TokenKind) bool {
 	switch k {
-	case TokInputs, TokFetch, TokParallel, TokLet, TokView, TokRules,
+	case TokInputs, TokFetch, TokUse, TokParallel, TokLet, TokView, TokRules,
 		TokReturn, TokOutput, TokCommit, TokEndpoint, TokType, TokFlow, TokFn:
 		return true
 	default:
@@ -391,7 +391,7 @@ func (p *parser) syncToTopAPI() {
 		case TokSemi, TokRBrace:
 			p.advance()
 			return
-		case TokConnector, TokType, TokEndpoint, TokDocComment, TokAt:
+		case TokImport, TokConnector, TokType, TokEndpoint, TokDocComment, TokAt:
 			return
 		default:
 			p.advance()

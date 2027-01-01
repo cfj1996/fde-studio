@@ -1,0 +1,35 @@
+import ord from "api/order/core"
+import pricing from "fn/pricing/discount"
+import tax from "@isv/china-tax/fn/vat"
+import enrich from "flow/sub/order_enrich"
+
+flow order_detail_quote {
+  inputs {
+    order_id: string
+    rate: decimal = 0.85
+  }
+
+  fetch direct_order = ord.mall.order.get {
+    with { id: input.order_id }
+  }
+
+  use enriched = enrich {
+    with {
+      order_id: input.order_id
+      rate: input.rate
+    }
+  }
+
+  let vip_extra = pricing.apply_discount(enriched.discounted, 0.95)
+  let vat_amount = tax.calc_vat(vip_extra.discounted)
+
+  output {
+    order_id: direct_order.id
+    customer_tier: direct_order.customer_tier
+    subtotal: direct_order.subtotal
+    discounted: enriched.discounted
+    vip_final: vip_extra.discounted
+    vat_amount: vat_amount
+    grand_total: round(vip_extra.discounted + vat_amount, 2)
+  }
+}

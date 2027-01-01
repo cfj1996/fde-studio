@@ -32,6 +32,7 @@ type FieldDecl struct {
 // APIFile is the root AST node of a .api contract file.
 type APIFile struct {
 	File       string
+	Imports    []ImportDecl
 	Connectors []ConnectorDecl
 	Types      []TypeDecl
 	Endpoints  []EndpointDecl
@@ -133,15 +134,16 @@ type FlowDecl struct {
 	Span        Span
 }
 
-// FlowStep represents one ordered step in a flow body: fetch, parallel, let, view, rules, or return.
+// FlowStep represents one ordered step in a flow body: fetch, parallel, let, view, rules, return, or use.
 type FlowStep struct {
-	Kind     string // "fetch" | "parallel" | "let" | "view" | "rules" | "return"
+	Kind     string // "fetch" | "parallel" | "let" | "view" | "rules" | "return" | "use"
 	Fetch    *FetchDecl
 	Parallel *ParallelDecl
 	Let      *LetDecl
 	View     *ViewDecl
 	Rules    []RuleDecl
 	Return   *ReturnStep
+	Use      *UseDecl
 }
 
 // ReturnStep declares a conditional early exit returning an isomorphic output expression (zero writes).

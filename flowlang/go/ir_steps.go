@@ -3,13 +3,21 @@ package flowlang
 import "fmt"
 
 type irStep struct {
-	Kind     string      `json:"kind"` // "fetch" | "parallel" | "let" | "view" | "rules" | "return"
+	Kind     string      `json:"kind"` // "fetch" | "parallel" | "let" | "view" | "rules" | "return" | "use"
 	Fetch    *irFetch    `json:"fetch,omitempty"`
 	Parallel *irParallel `json:"parallel,omitempty"`
 	Let      *irLet      `json:"let,omitempty"`
 	View     *irView     `json:"view,omitempty"`
 	Rules    []irRule    `json:"rules,omitempty"`
 	Return   *irReturn   `json:"return,omitempty"`
+	Use      *irUse      `json:"use,omitempty"`
+}
+
+type irUse struct {
+	ID         string `json:"id"`
+	SubflowRef string `json:"subflow_ref"`
+	With       any    `json:"with,omitempty"`
+	When       any    `json:"when,omitempty"`
 }
 
 type irReturn struct {
@@ -44,7 +52,7 @@ func hasExtendedSteps(fl *FlowDecl) bool {
 	seenRules := false
 	for _, st := range fl.Steps {
 		switch st.Kind {
-		case "parallel", "let", "return":
+		case "parallel", "let", "return", "use":
 			return true
 		case "view":
 			if seenRules {
@@ -62,7 +70,7 @@ func hasExtendedSteps(fl *FlowDecl) bool {
 	return false
 }
 
-func buildIRSteps(fl *FlowDecl) []irStep {
+func buildIRSteps(fl *FlowDecl, targets map[*CallExpr]string) []irStep {
 	if !hasExtendedSteps(fl) {
 		return nil
 	}
@@ -71,7 +79,7 @@ func buildIRSteps(fl *FlowDecl) []irStep {
 		switch st.Kind {
 		case "fetch":
 			if st.Fetch != nil {
-				f := buildIRFetches([]FetchDecl{*st.Fetch})[0]
+				f := buildIRFetches([]FetchDecl{*st.Fetch}, targets)[0]
 				out = append(out, irStep{Kind: "fetch", Fetch: &f})
 			}
 		case "parallel":
@@ -83,35 +91,47 @@ func buildIRSteps(fl *FlowDecl) []irStep {
 						TimeoutMs:   st.Parallel.TimeoutMs,
 						MinOK:       st.Parallel.MinOK,
 						OnError:     st.Parallel.OnError,
-						Fetches:     buildIRFetches(st.Parallel.Fetches),
+						Fetches:     buildIRFetches(st.Parallel.Fetches, targets),
 					},
 				})
 			}
 		case "let":
 			if st.Let != nil {
-				il := irLet{ID: st.Let.ID, Expr: exprToIR(st.Let.Expr)}
+				il := irLet{ID: st.Let.ID, Expr: exprToIRWithTargets(st.Let.Expr, targets)}
 				if len(st.Let.Fields) > 0 {
 					il.Fields = make([]irLetField, len(st.Let.Fields))
 					for i, f := range st.Let.Fields {
-						il.Fields[i] = irLetField{Key: f.Key, Val: exprToIR(f.Val)}
+						il.Fields[i] = irLetField{Key: f.Key, Val: exprToIRWithTargets(f.Val, targets)}
 					}
 				}
 				out = append(out, irStep{Kind: "let", Let: &il})
 			}
 		case "view":
 			if st.View != nil {
-				v := buildIRViews([]ViewDecl{*st.View})[0]
+				v := buildIRViews([]ViewDecl{*st.View}, targets)[0]
 				out = append(out, irStep{Kind: "view", View: &v})
 			}
 		case "rules":
 			if len(st.Rules) > 0 {
-				out = append(out, irStep{Kind: "rules", Rules: buildIRRules(st.Rules)})
+				out = append(out, irStep{Kind: "rules", Rules: buildIRRules(st.Rules, targets)})
 			}
 		case "return":
 			if st.Return != nil {
 				out = append(out, irStep{
 					Kind:   "return",
-					Return: &irReturn{When: exprToIR(st.Return.When), Value: exprToIR(st.Return.Value)},
+					Return: &irReturn{When: exprToIRWithTargets(st.Return.When, targets), Value: exprToIRWithTargets(st.Return.Value, targets)},
+				})
+			}
+		case "use":
+			if st.Use != nil {
+				out = append(out, irStep{
+					Kind: "use",
+					Use: &irUse{
+						ID:         st.Use.ID,
+						SubflowRef: st.Use.SubflowRef,
+						With:       exprToIRWithTargets(st.Use.With, targets),
+						When:       exprToIRWithTargets(st.Use.When, targets),
+					},
 				})
 			}
 		}
@@ -190,6 +210,20 @@ func irStepsToFlowSteps(steps []irStep) ([]FlowStep, error) {
 				return nil, err
 			}
 			out = append(out, FlowStep{Kind: "return", Return: &ReturnStep{When: wh, Value: val}})
+		case "use":
+			if st.Use == nil {
+				continue
+			}
+			w, err := irToExpr(st.Use.With)
+			if err != nil {
+				return nil, err
+			}
+			wh, err := irToExpr(st.Use.When)
+			if err != nil {
+				return nil, err
+			}
+			obj, _ := w.(*ObjectLitExpr)
+			out = append(out, FlowStep{Kind: "use", Use: &UseDecl{ID: st.Use.ID, SubflowRef: st.Use.SubflowRef, With: obj, When: wh}})
 		default:
 			return nil, fmt.Errorf("flowlang: unknown FlowIR step kind %q", st.Kind)
 		}

@@ -66,6 +66,34 @@ func sanitizeImportPath(raw string) (string, error) {
 	return cleaned, nil
 }
 
+// ModuleRoots defines logical directory roots for api/, fn/, and flow/ imports.
+type ModuleRoots struct {
+	API  string `json:"api,omitempty"`  // default "apis"
+	Fn   string `json:"fn,omitempty"`   // default "fns"
+	Flow string `json:"flow,omitempty"` // default "flows"
+}
+
+// VendorExportSpec defines one exported module entry from a third-party pack.yaml manifest.
+type VendorExportSpec struct {
+	From       string   `json:"from"`
+	Symbols    []string `json:"symbols,omitempty"`
+	Effect     string   `json:"effect,omitempty"` // "read" for flows
+	Deprecated string   `json:"deprecated,omitempty"`
+}
+
+// VendorPackageConfig describes a vendored third-party pack's root directory and export table.
+type VendorPackageConfig struct {
+	VendorDir string                      `json:"vendor_dir"` // e.g. "vendor/@isv/china-tax"
+	Exports   map[string]VendorExportSpec `json:"exports"`
+}
+
+// ModuleConfig configures logical roots, optional workspace aliases, and vendored package exports.
+type ModuleConfig struct {
+	Roots    ModuleRoots                    `json:"roots,omitempty"`
+	Aliases  map[string]string              `json:"aliases,omitempty"`  // e.g. "@common/*": "fns/common/*"
+	Packages map[string]VendorPackageConfig `json:"packages,omitempty"` // keyed by "@org/pkg"
+}
+
 // EndpointCatalog provides endpoint and named type metadata to the compiler and runtime.
 type EndpointCatalog interface {
 	LookupEndpoint(id string) (*EndpointSpec, bool)

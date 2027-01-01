@@ -1,0 +1,13 @@
+apiVersion: bizpack.fde.dev/v0.2
+kind: pack
+id: china-tax
+version: 1.0.0
+security_epoch: 1
+title: China VAT Tax Library
+auth:
+  type: none
+exports:
+  "fn/vat":
+    from: "fns/vat.fn"
+    symbols: ["calc_vat"]
+    summary: "China 13% VAT calculation"

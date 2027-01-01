@@ -17,6 +17,8 @@ func ParseAPI(filename, src string) (*APIFile, []Diagnostic) {
 			break
 		}
 		switch p.cur().Kind {
+		case TokImport:
+			af.Imports = append(af.Imports, p.parseImportDecl())
 		case TokConnector:
 			af.Connectors = append(af.Connectors, p.parseConnectorDecl(doc, anns))
 		case TokType:
@@ -25,7 +27,7 @@ func ParseAPI(filename, src string) (*APIFile, []Diagnostic) {
 			af.Endpoints = append(af.Endpoints, p.parseEndpointDecl(doc, anns))
 		default:
 			t := p.advance()
-			p.addErr(CodeSyntaxUnexpected, t.Span, fmt.Sprintf("unexpected top-level token %q in .api file", t.Text), "expected connector, type, or endpoint")
+			p.addErr(CodeSyntaxUnexpected, t.Span, fmt.Sprintf("unexpected top-level token %q in .api file", t.Text), "expected import, connector, type, or endpoint")
 			p.syncToTopAPI()
 		}
 	}
